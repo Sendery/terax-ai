@@ -99,7 +99,7 @@ describe("Agent Flow", () => {
   it.each(["down", "right"] as const)("places the coordinator before all %s terminal lanes", (direction) => {
     const other = { ...root, key: "short", sessionId: "short" };
     const tabs = [branchFor(root, [child, grandchild], null, new Map()), branchFor(other, [], null, new Map())];
-    const coordinator = branchFor({ ...root, key: "flow:terax", marker: "terax" }, [], null, new Map());
+    const coordinator = branchFor({ ...root, key: "flow:terax", marker: "coordinator" }, [], null, new Map());
     for (const compact of [false, true]) {
       const scene = makeScene([...tabs, coordinator], direction, "lanes", compact);
       const [rail, first, second] = scene.clusters;
@@ -234,7 +234,7 @@ describe("Agent Flow", () => {
     const resolved = resolveDeliveries([delivery], [pane], [], new Set(), null);
     const graph = relayGraph(resolved, [], new Set());
     expect(graph.links).toMatchObject([{ from: "flow:terax", to: `shell:${pane.shellKey}`, kind: "relay" }]);
-    expect(graph.markers.map(({ marker }) => marker)).toEqual(["terax", "shell"]);
+    expect(graph.markers.map(({ marker }) => marker)).toEqual(["coordinator", "shell"]);
     const traces = new Map();
     const timeline = buildTimeline(graph.markers.map((run) => branchFor(run, [], null, traces)), traces, resolved);
     expect(timeline.lanes.map(({ key }) => key)).toEqual([pane.shellKey]);

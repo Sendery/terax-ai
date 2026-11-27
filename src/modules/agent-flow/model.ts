@@ -66,7 +66,7 @@ export type FlowRun = {
   shellKey?: string;
   tabTitle: string;
   paneLabel?: string;
-  marker?: "shell" | "terax" | "background";
+  marker?: "shell" | "coordinator" | "background";
   color?: TabColor;
   startedAt: number;
   createdAt?: number;

@@ -127,7 +127,7 @@ export function relayGraph(
     const to = endpointRun(delivery.to, delivery.at);
     if (!to) continue;
     const from = delivery.from ? endpointRun(delivery.from, delivery.at) : {
-      key: "flow:terax", group: "flow:terax", marker: "terax" as const, tabTitle: TERAX_SOURCE_TITLE, name: "Command source",
+      key: "flow:terax", group: "flow:terax", marker: "coordinator" as const, tabTitle: TERAX_SOURCE_TITLE, name: "Command source",
       agent: "terax", harness: "generic" as const, startedAt: delivery.at, events: [],
     };
     if (!from || from.key === to.key) continue;
