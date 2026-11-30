@@ -19,7 +19,36 @@ export type RemoteCommandDeps = {
   write: (leafId: number, data: string) => boolean;
   getSessions: () => Record<number, AgentSession>;
   getDigests: () => Record<number, SessionDigest>;
+  /** Keeps the Agent Flow feed warm and returns its latest picture. */
+  requestFlow: (refresh: boolean) => unknown;
+  /** Whether the flow a phone sees includes this transcript. */
+  traceAllowed: (provider: string, id: string) => boolean;
+  readTrace: (provider: string, id: string, offset: number) => Promise<unknown>;
 };
+
+const TRACE_ID_MAX_CHARS = 128;
+
+/** Shape check only; Rust validates the id again before touching a file. */
+export function parseTraceRequest(payload: unknown): {
+  provider: string;
+  id: string;
+  offset: number;
+} {
+  if (typeof payload !== "object" || payload === null)
+    fail("invalid_payload", "Expected a trace request");
+  const { provider, id, offset } = payload as Record<string, unknown>;
+  if (typeof provider !== "string" || !/^[a-z]{1,16}$/.test(provider))
+    fail("invalid_payload", "provider must be an agent name");
+  if (
+    typeof id !== "string" ||
+    id.length === 0 ||
+    id.length > TRACE_ID_MAX_CHARS
+  )
+    fail("invalid_payload", "id must be a session id");
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0)
+    fail("invalid_payload", "offset must be a non-negative integer");
+  return { provider, id, offset };
+}
 
 const TEXT_PREVIEW_CHARS = 600;
 const MAX_TASKS = 8;
@@ -189,6 +218,23 @@ export function createRemoteCommands(deps: RemoteCommandDeps) {
         if (command === "remote.terminal.input")
           return { ok: true, value: await input(payload) };
         if (command === "remote.agents") return { ok: true, value: agents() };
+        if (command === "remote.flow.snapshot") {
+          const refresh =
+            typeof payload === "object" &&
+            payload !== null &&
+            (payload as { refresh?: unknown }).refresh === true;
+          const snapshot = deps.requestFlow(refresh) ?? null;
+          return { ok: true, value: { snapshot, warming: snapshot === null } };
+        }
+        if (command === "remote.flow.trace") {
+          const { provider, id, offset } = parseTraceRequest(payload);
+          if (!deps.traceAllowed(provider, id))
+            fail("command_failed", "That session is not in the shared flow");
+          return {
+            ok: true,
+            value: await deps.readTrace(provider, id, offset),
+          };
+        }
         return {
           ok: false,
           error: {

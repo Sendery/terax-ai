@@ -1,7 +1,11 @@
 import "@fontsource/jetbrains-mono/latin-400.css";
+import "@fontsource/jetbrains-mono/latin-700.css";
+import "@/styles/globals.css";
 import "./remote.css";
 
 import ReactDOM from "react-dom/client";
+import { applyTheme } from "@/modules/theme/applyTheme";
+import { getDefaultTheme } from "@/modules/theme/themes";
 import { tokenFromHash } from "./lib/view";
 import { RemoteApp } from "./RemoteApp";
 
@@ -30,6 +34,10 @@ function takeToken(): string | null {
   window.history.replaceState(null, "", window.location.pathname);
   return fromHash;
 }
+
+// Agent Flow draws with the desktop's theme variables.
+document.documentElement.classList.add("dark");
+applyTheme(getDefaultTheme(), "dark");
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <RemoteApp token={takeToken()} />,

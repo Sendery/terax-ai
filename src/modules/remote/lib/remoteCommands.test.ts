@@ -71,6 +71,9 @@ function setup(tabs: Tab[], overrides: Partial<RemoteCommandDeps> = {}) {
     write: vi.fn(() => true),
     getSessions: () => ({}),
     getDigests: () => ({}),
+    requestFlow: vi.fn(() => null),
+    traceAllowed: () => false,
+    readTrace: vi.fn(async () => ({ events: [] })),
     ...overrides,
   };
   return { state, deps, commands: createRemoteCommands(deps) };
@@ -332,5 +335,78 @@ describe("projectRemoteAgents", () => {
       ok: true,
       value: { agents: [{ leafId: 10 }] },
     });
+  });
+});
+
+describe("remote Agent Flow commands", () => {
+  it("reports a feed that is still warming up", async () => {
+    const { commands, deps } = setup([terminal(1, 10)]);
+    const result = await commands.call("remote.flow.snapshot", {
+      refresh: true,
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      value: { snapshot: null, warming: true },
+    });
+    expect(deps.requestFlow).toHaveBeenCalledWith(true);
+  });
+
+  it("asks for a refresh only when the phone says so", async () => {
+    const { commands, deps } = setup([terminal(1, 10)], {
+      requestFlow: vi.fn(() => ({ data: { runs: [] } })),
+    });
+    const result = await commands.call("remote.flow.snapshot", {
+      refresh: "yes",
+    });
+
+    expect(deps.requestFlow).toHaveBeenCalledWith(false);
+    expect(result).toMatchObject({ ok: true, value: { warming: false } });
+  });
+
+  it("reads a trace only for a session in the shared flow", async () => {
+    const readTrace = vi.fn(async () => ({ events: [1] }));
+    const allowed = setup([terminal(1, 10)], {
+      traceAllowed: (provider, id) => provider === "claude" && id === "abc",
+      readTrace,
+    });
+    expect(
+      await allowed.commands.call("remote.flow.trace", {
+        provider: "claude",
+        id: "abc",
+        offset: 0,
+      }),
+    ).toEqual({ ok: true, value: { events: [1] } });
+
+    const refused = await allowed.commands.call("remote.flow.trace", {
+      provider: "claude",
+      id: "other",
+      offset: 0,
+    });
+    expect(refused).toMatchObject({
+      ok: false,
+      error: { code: "command_failed" },
+    });
+    expect(readTrace).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses malformed trace requests before checking access", async () => {
+    const traceAllowed = vi.fn(() => true);
+    const { commands } = setup([terminal(1, 10)], { traceAllowed });
+    for (const payload of [
+      null,
+      { provider: "Claude", id: "a", offset: 0 },
+      { provider: "claude", id: "", offset: 0 },
+      { provider: "claude", id: "a".repeat(129), offset: 0 },
+      { provider: "claude", id: "a", offset: -1 },
+      { provider: "claude", id: "a", offset: 1.5 },
+      { provider: "claude", id: "a" },
+    ]) {
+      expect(
+        await commands.call("remote.flow.trace", payload),
+        JSON.stringify(payload),
+      ).toMatchObject({ ok: false, error: { code: "invalid_payload" } });
+    }
+    expect(traceAllowed).not.toHaveBeenCalled();
   });
 });

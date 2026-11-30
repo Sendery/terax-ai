@@ -36,7 +36,8 @@ body {
   overscroll-behavior: none;
 }
 
-button {
+/* Zero specificity and kept out of Agent Flow, whose controls style themselves. */
+:where(button):not(:where(.flow-host *)) {
   min-height: 40px;
   padding: 0 14px;
   border: 1px solid var(--line);
@@ -46,12 +47,11 @@ button {
   font: inherit;
 }
 
-button:disabled {
+:where(button:disabled):not(:where(.flow-host *)) {
   opacity: 0.45;
 }
 
-button:focus-visible,
-input:focus-visible {
+:where(button:focus-visible, input:focus-visible):not(:where(.flow-host *)) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -359,4 +359,43 @@ h3 {
   50% {
     opacity: 0.4;
   }
+}
+
+.agents {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.segmented {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+
+.segmented button {
+  flex: 1;
+  min-height: 34px;
+}
+
+.segmented button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.flow-host {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  margin-top: 8px;
+}
+
+.flow-host > .agent-flow {
+  flex: 1;
+  min-width: 0;
 }

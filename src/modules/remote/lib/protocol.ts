@@ -17,7 +17,17 @@ export const REMOTE_REGISTRY_COMMANDS = [
 export const REMOTE_ONLY_COMMANDS = [
   "remote.agents",
   "remote.terminal.input",
+  "remote.flow.snapshot",
+  "remote.flow.trace",
 ] as const;
+
+export type RemoteFlowSnapshotPayload = { refresh?: boolean };
+
+export type RemoteFlowTracePayload = {
+  provider: string;
+  id: string;
+  offset: number;
+};
 
 export type RemoteCommand =
   | (typeof REMOTE_REGISTRY_COMMANDS)[number]

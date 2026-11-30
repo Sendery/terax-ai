@@ -8,6 +8,11 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type RefObject, useEffect } from "react";
+import {
+  currentFlowFeed,
+  flowTraceAllowed,
+  requestFlowFeed,
+} from "./flow/flowFeed";
 import { REMOTE_COMMAND_EVENT } from "./lib/protocol";
 import { createRemoteCommands } from "./lib/remoteCommands";
 
@@ -39,6 +44,11 @@ export function useRemoteCommandBridge({
       write: writeToSession,
       getSessions: () => useAgentStore.getState().sessions,
       getDigests: () => useAgentStore.getState().digests,
+      requestFlow: (refresh) => requestFlowFeed(refresh),
+      traceAllowed: (provider, id) =>
+        flowTraceAllowed(currentFlowFeed(), provider, id),
+      readTrace: (provider, id, offset) =>
+        invoke("agent_flow_trace", { provider, id, offset }),
     });
     let disposed = false;
     const unsub = listen<RemoteCommandEvent>(REMOTE_COMMAND_EVENT, (event) => {

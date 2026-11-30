@@ -163,7 +163,13 @@ export function RemoteApp({ token }: { token: string | null }) {
           onOpen={open}
         />
       ) : (
-        <AgentsScreen agents={agents} panes={panes} now={now} onOpen={open} />
+        <AgentsScreen
+          api={api}
+          agents={agents}
+          panes={panes}
+          now={now}
+          onOpen={open}
+        />
       )}
 
       <nav className="tabs" aria-label="Sections">

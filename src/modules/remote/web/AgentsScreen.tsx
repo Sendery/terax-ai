@@ -1,14 +1,57 @@
+import { lazy, Suspense, useState } from "react";
 import type { RemoteAgent } from "@/modules/remote/lib/protocol";
+import type { RemoteApi } from "./api";
 import { agentStateLabel, type RemotePane, relativeAge } from "./lib/view";
 
+// The canvas is the desktop's whole Agent Flow module; load it only when asked.
+const FlowScreen = lazy(() => import("./FlowScreen"));
+
 type Props = {
+  api: RemoteApi;
   agents: RemoteAgent[];
   panes: RemotePane[];
   now: number;
   onOpen: (leafId: number) => void;
 };
 
-export function AgentsScreen({ agents, panes, now, onOpen }: Props) {
+export function AgentsScreen(props: Props) {
+  const [mode, setMode] = useState<"flow" | "list">("flow");
+  return (
+    <div className="agents">
+      <fieldset className="segmented" aria-label="Agents view">
+        <button
+          type="button"
+          aria-pressed={mode === "flow"}
+          onClick={() => setMode("flow")}
+        >
+          Flow
+        </button>
+        <button
+          type="button"
+          aria-pressed={mode === "list"}
+          onClick={() => setMode("list")}
+        >
+          List
+        </button>
+      </fieldset>
+      {mode === "flow" ? (
+        <Suspense
+          fallback={
+            <div className="list">
+              <p className="hint">Loading Agent Flow…</p>
+            </div>
+          }
+        >
+          <FlowScreen api={props.api} onOpen={props.onOpen} />
+        </Suspense>
+      ) : (
+        <AgentList {...props} />
+      )}
+    </div>
+  );
+}
+
+function AgentList({ agents, panes, now, onOpen }: Props) {
   if (agents.length === 0)
     return (
       <div className="list">
