@@ -15,6 +15,7 @@ import {
   COMPACT_SCALE, contextPercent, describeActor, edgeGeometry, eventLabel, fitFlowCamera, laneCamera, makeScene, nodeGeometry, overlaps, runOutcome, zoomFlowCamera,
   type Box, type Camera, type FlowArrangement, type FlowBranch, type FlowSelection, type Point,
 } from "@/modules/agent-flow/scene";
+import { type PointerPair, pinchStep } from "@/modules/agent-flow/pinch";
 import { traceKey, type FlowTrace } from "@/modules/agent-flow/traceReader";
 
 const number = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
@@ -229,6 +230,8 @@ export function FlowCanvas({
   const cameraRef = useRef(initialCamera);
   const frame = useRef<number | null>(null);
   const gesture = useRef<{ pointer: number; start: Point; camera: Camera } | null>(null);
+  const pointers = useRef(new Map<number, Point>());
+  const pinch = useRef<PointerPair | null>(null);
   const fitted = useRef("");
   const manualCamera = useRef(false);
   const fitAllRequested = useRef(false);
@@ -367,18 +370,44 @@ export function FlowCanvas({
     zoomAt({ x: size.width / 2, y: size.height / 2 }, factor, true);
   }
 
+  function pointerPair(): PointerPair | null {
+    const [a, b] = [...pointers.current.values()];
+    return a && b ? [a, b] : null;
+  }
+
   function panStart(event: PointerEvent<HTMLElement>) {
     if (event.button !== 0 && event.button !== 1) return;
     if (event.button === 0 && (event.target as HTMLElement).closest("button")) return;
     event.preventDefault();
     setAnimatingFit(false);
     manualCamera.current = true;
-    gesture.current = { pointer: event.pointerId, start: { x: event.clientX, y: event.clientY }, camera: cameraRef.current };
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     event.currentTarget.setPointerCapture(event.pointerId);
     event.currentTarget.dataset.dragging = "true";
+    // A second finger turns the drag into a pinch until one of them lifts.
+    if (pointers.current.size === 2) {
+      gesture.current = null;
+      pinch.current = pointerPair();
+      return;
+    }
+    gesture.current = { pointer: event.pointerId, start: { x: event.clientX, y: event.clientY }, camera: cameraRef.current };
   }
 
   function panMove(event: PointerEvent<HTMLElement>) {
+    if (pointers.current.has(event.pointerId))
+      pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const previous = pinch.current;
+    if (previous) {
+      const next = pointerPair();
+      if (!next) return;
+      pinch.current = next;
+      const rect = event.currentTarget.getBoundingClientRect();
+      const step = pinchStep(previous, next, { x: rect.left, y: rect.top });
+      const current = cameraRef.current;
+      commit({ ...current, x: current.x + step.pan.x, y: current.y + step.pan.y }, true);
+      if (step.factor !== 1) zoomAt(step.center, step.factor);
+      return;
+    }
     const drag = gesture.current;
     if (drag?.pointer !== event.pointerId) return;
     commit({
@@ -388,7 +417,17 @@ export function FlowCanvas({
   }
 
   function panEnd(event: PointerEvent<HTMLElement>) {
-    if (gesture.current?.pointer !== event.pointerId) return;
+    if (!pointers.current.delete(event.pointerId)) return;
+    if (pinch.current) {
+      pinch.current = null;
+      // The finger left behind keeps dragging from where it is.
+      const [rest] = [...pointers.current.entries()];
+      if (rest) {
+        gesture.current = { pointer: rest[0], start: rest[1], camera: cameraRef.current };
+        return;
+      }
+    }
+    if (pointers.current.size > 0) return;
     gesture.current = null;
     delete event.currentTarget.dataset.dragging;
   }
