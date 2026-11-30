@@ -36,3 +36,5 @@ If a guide conflicts with `TERAX.md`, `TERAX.md` wins.
 - [Pi Terax bridge](pi-terax.md) - usage, protocol, and security details of the `@crynta/pi-terax` package.
 - [Pi visual QA](pi-visual-qa.md) - semantic state checks, screenshots, recording, and SSIM baselines.
 - [Local releases](local-releases.md) - signing setup and cross-platform local release builds.
+- [Remote access and the companion app](remote-access.md) - reaching a running Terax from a phone over tailcat: pairing, protocol, security model and limits.
+- [Remote access test plan](remote-access-test-plan.md) - what was checked statically and the phases that verify the bridge, the tunnel and the Android app.

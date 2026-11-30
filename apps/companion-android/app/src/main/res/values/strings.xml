@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Terax Companion</string>
+
+    <string name="main_empty">No paired desktops yet.\n\nOpen Terax on your desktop, show the pairing QR code and scan it here.</string>
+
+    <string name="action_scan">Scan QR</string>
+    <string name="action_paste">Paste pairing code</string>
+    <string name="action_pair">Pair</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_ok">OK</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_remove_desktop">Remove this desktop</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_close">Close</string>
+
+    <string name="scan_prompt">Scan the pairing QR code shown by Terax</string>
+    <string name="paste_title">Paste pairing code</string>
+    <string name="paste_hint">terax://pair?...</string>
+
+    <string name="pair_confirm_title">Pair with this desktop?</string>
+    <string name="pair_confirm_message">A link wants to pair this phone with %1$s. Continue only if you opened it from your own desktop.</string>
+    <string name="pairing_title">Pairing</string>
+    <string name="pairing_preparing">Preparing this phone...</string>
+    <string name="pairing_connecting">Connecting to %1$s...</string>
+    <string name="pairing_success">Paired with %1$s</string>
+    <string name="pairing_failed_title">Pairing failed</string>
+    <string name="pairing_invalid_title">Invalid pairing code</string>
+
+    <string name="remove_title">Remove desktop</string>
+    <string name="remove_message">Remove %1$s from this phone? You can pair it again later.</string>
+
+    <string name="unnamed_desktop">Terax desktop</string>
+    <string name="device_fallback_name">Android phone</string>
+
+    <string name="desktop_connecting">Connecting to %1$s...</string>
+    <string name="desktop_revoked">This phone is no longer authorized on %1$s. Remove this desktop and pair it again.</string>
+    <string name="desktop_tunnel_failed">The tunnel could not be started.</string>
+    <string name="desktop_tunnel_stopped">The tunnel stopped unexpectedly (exit code %1$d).</string>
+    <string name="desktop_page_error">The page could not be loaded: %1$s</string>
+    <string name="desktop_renderer_gone">The web view stopped unexpectedly.</string>
+    <string name="log_empty">(no tailcat output)</string>
+</resources>

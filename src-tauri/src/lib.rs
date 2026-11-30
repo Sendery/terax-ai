@@ -4,7 +4,7 @@ use modules::{
     agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, fs, git, history, lsp, mcp, net, notify,
     oauth, pi,
     pisessions, privacy, profile,
-    pty, reader, scheduler, secrets, shell, slotmonit, tts, waker, workspace,
+    pty, reader, remote, scheduler, secrets, shell, slotmonit, tts, waker, workspace,
 };
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -295,6 +295,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_opener::init())
         .manage(pi::PiBridgeState::default())
+        .manage(remote::RemoteState::default())
         .setup(move |_app| {
             // Before any store is read: stores load lazily from the webview, and
             // the webview has not started yet.
@@ -331,6 +332,7 @@ pub fn run() {
             if let Err(err) = pi::start_bridge(_app.handle().clone()) {
                 log::warn!("pi bridge failed to start: {err}");
             }
+            remote::autostart(_app.handle());
             if pty::gterm::lab_autorun_requested() {
                 if let Err(err) = show_terminal_lab_window(_app.handle()) {
                     log::warn!("terminal lab autorun could not open its window: {err}");
@@ -490,6 +492,12 @@ pub fn run() {
             close_notes_window,
             open_terminal_lab_window,
             pi::external_command_respond,
+            remote::remote_status,
+            remote::remote_set_enabled,
+            remote::remote_pair_start,
+            remote::remote_pair_cancel,
+            remote::remote_device_revoke,
+            remote::remote_device_set_write,
             agent::agent_enable_claude_hooks,
             agent::agent_claude_hooks_status,
             agent_cli::agent_cli_which,
@@ -561,6 +569,8 @@ pub fn run() {
                 if let Some(state) = app.try_state::<tts::TtsState>() {
                     state.kill_all();
                 }
+                // tailcat children hold a tunnel open; none may outlive the app.
+                remote::shutdown(app);
             }
             // LSP servers exit on stdin EOF, but destructors are not guaranteed
             // on process exit; kill explicitly.

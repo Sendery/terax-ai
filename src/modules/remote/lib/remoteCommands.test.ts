@@ -1,0 +1,336 @@
+import type { AgentSession, SessionDigest } from "@/modules/agents/lib/types";
+import type { Tab } from "@/modules/tabs";
+import { describe, expect, it, vi } from "vitest";
+import { REMOTE_INPUT_MAX_CHARS, REMOTE_KEYS } from "./protocol";
+import {
+  createRemoteCommands,
+  encodeRemoteInput,
+  projectRemoteAgents,
+  type RemoteCommandDeps,
+} from "./remoteCommands";
+
+function terminal(
+  id: number,
+  leafId: number,
+  extra: Record<string, unknown> = {},
+): Tab {
+  return {
+    id,
+    kind: "terminal",
+    spaceId: "default",
+    title: "shell",
+    cwd: `/work/${id}`,
+    paneTree: { kind: "leaf", id: leafId, cwd: `/work/${id}` },
+    activeLeafId: leafId,
+    ...extra,
+  } as Tab;
+}
+
+function session(leafId: number, extra: Partial<AgentSession> = {}) {
+  return {
+    leafId,
+    tabId: 1,
+    agent: "claude",
+    status: "working",
+    startedAt: 1000,
+    lastActivityAt: 2000,
+    attentionSince: null,
+    lastSignal: "working",
+    lastReason: null,
+    sessionId: null,
+    ptyId: leafId,
+    integration: "claude-hook",
+    harness: "claude",
+    ...extra,
+  } as AgentSession;
+}
+
+function digest(extra: Partial<SessionDigest> = {}): SessionDigest {
+  return {
+    sessionId: null,
+    name: null,
+    recap: null,
+    recapAt: null,
+    lastReply: null,
+    lastReplyAt: null,
+    goal: null,
+    pendingQuestion: null,
+    prs: [],
+    artifacts: [],
+    tasks: [],
+    ...extra,
+  };
+}
+
+function setup(tabs: Tab[], overrides: Partial<RemoteCommandDeps> = {}) {
+  const state = { tabs };
+  const deps: RemoteCommandDeps = {
+    getTabs: () => state.tabs,
+    isMounted: () => true,
+    whenReady: vi.fn(async () => {}),
+    write: vi.fn(() => true),
+    getSessions: () => ({}),
+    getDigests: () => ({}),
+    ...overrides,
+  };
+  return { state, deps, commands: createRemoteCommands(deps) };
+}
+
+function errorOf(payload: unknown): { code: string; message: string } {
+  try {
+    encodeRemoteInput(payload);
+  } catch (error) {
+    return error as { code: string; message: string };
+  }
+  throw new Error("expected a refusal");
+}
+
+describe("encodeRemoteInput", () => {
+  it("types text as is and appends a carriage return on submit", () => {
+    expect(encodeRemoteInput({ leafId: 3, text: "ls -la" })).toEqual({
+      leafId: 3,
+      data: "ls -la",
+    });
+    expect(
+      encodeRemoteInput({ leafId: 3, text: "ls -la", submit: true }),
+    ).toEqual({ leafId: 3, data: "ls -la\r" });
+  });
+
+  it("lets an empty submit stand for a bare Enter", () => {
+    expect(encodeRemoteInput({ leafId: 3, text: "", submit: true })).toEqual({
+      leafId: 3,
+      data: "\r",
+    });
+    expect(errorOf({ leafId: 3, text: "" }).code).toBe("invalid_payload");
+  });
+
+  it("maps every named key to its terminal bytes", () => {
+    for (const [key, bytes] of Object.entries(REMOTE_KEYS)) {
+      expect(encodeRemoteInput({ leafId: 1, key })).toEqual({
+        leafId: 1,
+        data: bytes,
+      });
+    }
+    expect(REMOTE_KEYS.escape).toBe("\x1b");
+    expect(REMOTE_KEYS["ctrl-c"]).toBe("\x03");
+    expect(REMOTE_KEYS.up).toBe("\x1b[A");
+  });
+
+  it("refuses control characters smuggled in as text", () => {
+    for (const text of ["a\nb", "a\rb", "\x1b[2J", "a\tb", "a\x7f", "\x00"]) {
+      expect(errorOf({ leafId: 1, text }).code, JSON.stringify(text)).toBe(
+        "invalid_payload",
+      );
+    }
+  });
+
+  it("refuses anything that is not exactly one of text or key", () => {
+    for (const payload of [
+      null,
+      "ls",
+      {},
+      { leafId: 1 },
+      { leafId: 1, text: "a", key: "enter" },
+      { leafId: 1, key: "f13" },
+      { leafId: 1, key: "toString" },
+      { leafId: 1, key: "enter", submit: true },
+      { leafId: 1, text: 7 },
+      { leafId: 1, text: "a", submit: "yes" },
+      { leafId: "1", text: "a" },
+      { leafId: 1.5, text: "a" },
+      { leafId: -1, text: "a" },
+    ]) {
+      expect(errorOf(payload).code, JSON.stringify(payload)).toBe(
+        "invalid_payload",
+      );
+    }
+  });
+
+  it("caps the text length", () => {
+    const atCap = "a".repeat(REMOTE_INPUT_MAX_CHARS);
+    expect(encodeRemoteInput({ leafId: 1, text: atCap }).data).toBe(atCap);
+    expect(errorOf({ leafId: 1, text: `${atCap}a` }).code).toBe(
+      "invalid_payload",
+    );
+  });
+});
+
+describe("remote.terminal.input", () => {
+  it("writes to a started public pane", async () => {
+    const { commands, deps } = setup([terminal(1, 10)]);
+    const result = await commands.call("remote.terminal.input", {
+      leafId: 10,
+      key: "ctrl-c",
+    });
+
+    expect(result).toEqual({ ok: true, value: { leafId: 10, tabId: 1 } });
+    expect(deps.write).toHaveBeenCalledWith(10, "\x03");
+  });
+
+  it("never writes to a private pane", async () => {
+    const { commands, deps } = setup([terminal(1, 10, { private: true })]);
+    const result = await commands.call("remote.terminal.input", {
+      leafId: 10,
+      text: "whoami",
+      submit: true,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(deps.write).not.toHaveBeenCalled();
+  });
+
+  it("does not write to a pane that turned private while it got ready", async () => {
+    const { commands, deps, state } = setup([terminal(1, 10)], {
+      whenReady: vi.fn(async () => {
+        state.tabs = [terminal(1, 10, { private: true })];
+      }),
+    });
+    const result = await commands.call("remote.terminal.input", {
+      leafId: 10,
+      text: "whoami",
+    });
+
+    expect(result.ok).toBe(false);
+    expect(deps.write).not.toHaveBeenCalled();
+  });
+
+  it("refuses a pane that is missing, cold or not mounted", async () => {
+    const missing = setup([terminal(1, 10)]);
+    expect(
+      (
+        await missing.commands.call("remote.terminal.input", {
+          leafId: 99,
+          text: "a",
+        })
+      ).ok,
+    ).toBe(false);
+
+    const cold = setup([terminal(1, 10, { cold: true })]);
+    expect(
+      (
+        await cold.commands.call("remote.terminal.input", {
+          leafId: 10,
+          text: "a",
+        })
+      ).ok,
+    ).toBe(false);
+    expect(cold.deps.write).not.toHaveBeenCalled();
+
+    const unmounted = setup([terminal(1, 10)], { isMounted: () => false });
+    expect(
+      (
+        await unmounted.commands.call("remote.terminal.input", {
+          leafId: 10,
+          text: "a",
+        })
+      ).ok,
+    ).toBe(false);
+    expect(unmounted.deps.write).not.toHaveBeenCalled();
+  });
+
+  it("reports a pane that does not accept the write", async () => {
+    const { commands } = setup([terminal(1, 10)], {
+      write: vi.fn(() => false),
+    });
+    const result = await commands.call("remote.terminal.input", {
+      leafId: 10,
+      text: "a",
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "command_failed" },
+    });
+  });
+
+  it("answers an unknown remote command without throwing", async () => {
+    const { commands } = setup([terminal(1, 10)]);
+    expect(await commands.call("remote.shell", {})).toMatchObject({
+      ok: false,
+      error: { code: "unknown_command" },
+    });
+  });
+});
+
+describe("projectRemoteAgents", () => {
+  it("lists waiting agents first, then the most recently active", () => {
+    const tabs = [terminal(1, 10), terminal(2, 20), terminal(3, 30)];
+    const rows = projectRemoteAgents(
+      tabs,
+      {
+        10: session(10, { lastActivityAt: 5000 }),
+        20: session(20, {
+          status: "waiting",
+          lastReason: "question",
+          lastActivityAt: 1000,
+        }),
+        30: session(30, { lastActivityAt: 9000 }),
+      },
+      {},
+    );
+
+    expect(rows.map((row) => row.leafId)).toEqual([20, 30, 10]);
+    expect(rows[0]).toMatchObject({
+      tabId: 2,
+      status: "waiting",
+      reason: "question",
+    });
+  });
+
+  it("leaves out agents in private terminals and panes without a session", () => {
+    const tabs = [
+      terminal(1, 10, { private: true }),
+      terminal(2, 20),
+      terminal(3, 30),
+    ];
+    const rows = projectRemoteAgents(
+      tabs,
+      { 10: session(10), 20: session(20) },
+      { 10: digest({ recap: "secret work" }) },
+    );
+
+    expect(rows.map((row) => row.leafId)).toEqual([20]);
+    expect(JSON.stringify(rows)).not.toContain("secret work");
+  });
+
+  it("carries the digest, flattened and bounded", () => {
+    const rows = projectRemoteAgents(
+      [terminal(1, 10)],
+      { 10: session(10) },
+      {
+        10: digest({
+          name: "Companion app",
+          recap: `line one\n\n  line two ${"x".repeat(2000)}`,
+          pendingQuestion: "Deploy now?",
+          tasks: Array.from({ length: 20 }, (_, i) => ({
+            kind: "subagent" as const,
+            label: `task ${i}`,
+            startedAt: i,
+          })),
+          prs: [{ number: 7, url: "https://example.test/pr/7", repo: "a/b" }],
+        }),
+      },
+    );
+    const [row] = rows;
+
+    expect(row.name).toBe("Companion app");
+    expect(row.pendingQuestion).toBe("Deploy now?");
+    expect(row.recap?.startsWith("line one line two ")).toBe(true);
+    expect(row.recap?.length).toBe(600);
+    expect(row.tasks).toHaveLength(8);
+    expect(row.tasks[0]).toEqual({ kind: "subagent", label: "task 0" });
+    expect(row.prs).toEqual([{ number: 7, url: "https://example.test/pr/7" }]);
+  });
+
+  it("serves the projection through remote.agents", async () => {
+    const { commands } = setup([terminal(1, 10)], {
+      getSessions: () => ({ 10: session(10) }),
+    });
+    const result = await commands.call("remote.agents", undefined);
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: { agents: [{ leafId: 10 }] },
+    });
+  });
+});

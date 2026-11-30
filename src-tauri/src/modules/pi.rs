@@ -20,7 +20,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 pub const MAX_FRAME_BYTES: usize = 384 * 1024;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const UI_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
-const EVENT_EXTERNAL_COMMAND: &str = "terax:external-command";
+pub(crate) const EVENT_EXTERNAL_COMMAND: &str = "terax:external-command";
 const PROTOCOL_VERSION: u8 = 1;
 
 static REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -151,7 +151,7 @@ impl ProtocolError {
         }
     }
 
-    fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self {
             Self::Io(message) => message.clone(),
             Self::FrameTooLarge => "Frame exceeds maximum size".to_string(),
@@ -450,40 +450,51 @@ fn handle_client(app: AppHandle, mut stream: TcpStream, token: String) {
         }
     };
 
+    match dispatch_to_ui(
+        &app,
+        EVENT_EXTERNAL_COMMAND,
+        request.command,
+        request.payload,
+    ) {
+        Ok(result) => send_result(&mut stream, &request.id, result),
+        Err(err) => send_error(&mut stream, &request.id, err),
+    }
+}
+
+/// Hand one command to the main window and wait for its answer. The caller has
+/// already decided the command is allowed; this only carries it across.
+pub(crate) fn dispatch_to_ui(
+    app: &AppHandle,
+    event: &str,
+    command: String,
+    payload: Value,
+) -> Result<UiCommandResult, ProtocolError> {
     let bridge_id = next_request_id();
     let (tx, rx) = mpsc::channel();
     let state = app.state::<PiBridgeState>();
-    if let Ok(mut pending) = state.pending.lock() {
-        pending.insert(bridge_id.clone(), tx);
-    } else {
-        send_error(&mut stream, &request.id, ProtocolError::UiUnavailable);
-        return;
-    }
+    state
+        .pending
+        .lock()
+        .map_err(|_| ProtocolError::UiUnavailable)?
+        .insert(bridge_id.clone(), tx);
 
-    let payload = UiCommandRequest {
+    let request = UiCommandRequest {
         request_id: bridge_id.clone(),
-        command: request.command,
-        payload: request.payload,
+        command,
+        payload,
     };
-
-    if app
-        .emit_to("main", EVENT_EXTERNAL_COMMAND, payload)
-        .is_err()
-    {
+    if app.emit_to("main", event, request).is_err() {
         let _ = state.pending.lock().map(|mut p| p.remove(&bridge_id));
-        send_error(&mut stream, &request.id, ProtocolError::UiUnavailable);
-        return;
+        return Err(ProtocolError::UiUnavailable);
     }
 
     match rx.recv_timeout(UI_RESPONSE_TIMEOUT) {
-        Ok(result) => send_result(&mut stream, &request.id, result),
+        Ok(result) => Ok(result),
         Err(mpsc::RecvTimeoutError::Timeout) => {
             let _ = state.pending.lock().map(|mut p| p.remove(&bridge_id));
-            send_error(&mut stream, &request.id, ProtocolError::Timeout);
+            Err(ProtocolError::Timeout)
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            send_error(&mut stream, &request.id, ProtocolError::UiUnavailable);
-        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(ProtocolError::UiUnavailable),
     }
 }
 

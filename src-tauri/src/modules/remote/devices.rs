@@ -1,0 +1,277 @@
+//! Paired devices and the secrets that identify them. A device proves itself
+//! twice: its tailcat client key at the tunnel, its token at the bridge. Only
+//! the token's hash is stored.
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path};
+
+pub const MAX_DEVICES: usize = 16;
+const MAX_NAME_CHARS: usize = 48;
+const TOKEN_HEX_CHARS: usize = 64;
+const CLIENT_KEY_PREFIX: &str = "nodekey:";
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub token_hash: String,
+    pub client_key: String,
+    pub created_at_ms: u64,
+    #[serde(default)]
+    pub last_seen_at_ms: u64,
+    /// Whether the device may type into terminals and move focus.
+    #[serde(default = "enabled_by_default")]
+    pub write: bool,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    #[serde(default)]
+    pub enabled: bool,
+    /// How this instance names itself to a phone, set when a pairing starts.
+    #[serde(default)]
+    pub desktop_name: String,
+    #[serde(default)]
+    pub devices: Vec<Device>,
+}
+
+pub fn load(path: &Path) -> Config {
+    let Ok(bytes) = fs::read(path) else {
+        return Config::default();
+    };
+    match serde_json::from_slice::<Config>(&bytes) {
+        Ok(mut config) => {
+            config
+                .devices
+                .retain(|d| valid_client_key(&d.client_key) && is_hex(&d.token_hash, 64));
+            config.devices.truncate(MAX_DEVICES);
+            config
+        }
+        Err(err) => {
+            log::warn!("remote: ignoring unreadable device store: {err}");
+            Config::default()
+        }
+    }
+}
+
+pub fn save(path: &Path, config: &Config) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+pub fn random_hex(bytes: usize) -> Result<String, String> {
+    let mut buf = vec![0_u8; bytes];
+    getrandom::fill(&mut buf).map_err(|e| format!("Could not read system randomness: {e}"))?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn is_hex(value: &str, len: usize) -> bool {
+    value.len() == len && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub fn hash_token(token: &str) -> String {
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Compares without stopping at the first difference, so timing does not say
+/// how much of a guess was right.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0_u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+pub fn valid_client_key(key: &str) -> bool {
+    key.strip_prefix(CLIENT_KEY_PREFIX)
+        .is_some_and(|hex| is_hex(hex, 64))
+}
+
+pub fn find_by_token(devices: &[Device], token: &str) -> Option<usize> {
+    if !is_hex(token, TOKEN_HEX_CHARS) {
+        return None;
+    }
+    let hash = hash_token(token);
+    let mut found = None;
+    for (index, device) in devices.iter().enumerate() {
+        if constant_time_eq(device.token_hash.as_bytes(), hash.as_bytes()) {
+            found = Some(index);
+        }
+    }
+    found
+}
+
+pub fn sanitize_name(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = collapsed.chars().take(MAX_NAME_CHARS).collect();
+    if name.is_empty() {
+        fallback.to_string()
+    } else {
+        name
+    }
+}
+
+/// The value of tailcat's `--allow`: the paired client keys, or `none` so an
+/// instance with no devices admits nobody rather than everybody.
+pub fn allow_arg(devices: &[Device]) -> String {
+    if devices.is_empty() {
+        return "none".to_string();
+    }
+    devices
+        .iter()
+        .map(|d| d.client_key.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Adds a device and returns it with the token that is shown to it once. A
+/// phone that pairs again replaces its previous entry.
+pub fn enroll(
+    config: &mut Config,
+    name: &str,
+    client_key: &str,
+    now_ms: u64,
+) -> Result<(Device, String), String> {
+    if !valid_client_key(client_key) {
+        return Err("The device key is not a tailcat client key".to_string());
+    }
+    config.devices.retain(|d| d.client_key != client_key);
+    if config.devices.len() >= MAX_DEVICES {
+        return Err(format!("At most {MAX_DEVICES} devices can be paired"));
+    }
+    let token = random_hex(TOKEN_HEX_CHARS / 2)?;
+    let device = Device {
+        id: random_hex(8)?,
+        name: sanitize_name(name, "Phone"),
+        token_hash: hash_token(&token),
+        client_key: client_key.to_string(),
+        created_at_ms: now_ms,
+        last_seen_at_ms: now_ms,
+        write: true,
+    };
+    config.devices.push(device.clone());
+    Ok((device, token))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY_A: &str = "nodekey:cfb6bfa77a0654d7450947fd6acef17d2cd848da1d30b2540b13dac272ddfd16";
+    const KEY_B: &str = "nodekey:9c8d2e6728da80a1dd37e275a82595b42d9a838610bc53f74a7670d1610f2e34";
+
+    #[test]
+    fn an_empty_store_allows_no_client() {
+        assert_eq!(allow_arg(&[]), "none");
+    }
+
+    #[test]
+    fn enrolled_devices_are_listed_for_the_tunnel() {
+        let mut config = Config::default();
+        enroll(&mut config, "Pixel", KEY_A, 1).expect("first");
+        enroll(&mut config, "Tablet", KEY_B, 2).expect("second");
+
+        assert_eq!(allow_arg(&config.devices), format!("{KEY_A},{KEY_B}"));
+    }
+
+    #[test]
+    fn the_token_is_found_by_its_hash_only() {
+        let mut config = Config::default();
+        let (device, token) = enroll(&mut config, "Pixel", KEY_A, 1).expect("enroll");
+
+        assert_ne!(device.token_hash, token);
+        assert_eq!(find_by_token(&config.devices, &token), Some(0));
+        assert_eq!(find_by_token(&config.devices, &device.token_hash), None);
+        assert_eq!(find_by_token(&config.devices, "not-a-token"), None);
+        assert_eq!(find_by_token(&config.devices, &"0".repeat(64)), None);
+    }
+
+    #[test]
+    fn pairing_again_replaces_the_same_phone() {
+        let mut config = Config::default();
+        let (_, old) = enroll(&mut config, "Pixel", KEY_A, 1).expect("first");
+        let (_, new) = enroll(&mut config, "Pixel", KEY_A, 2).expect("again");
+
+        assert_eq!(config.devices.len(), 1);
+        assert_eq!(find_by_token(&config.devices, &old), None);
+        assert_eq!(find_by_token(&config.devices, &new), Some(0));
+    }
+
+    #[test]
+    fn refuses_a_key_that_is_not_a_client_key() {
+        let mut config = Config::default();
+        for key in ["", "nodekey:", "nodekey:XYZ", &KEY_A[8..], &KEY_A.to_uppercase(), "none"] {
+            assert!(enroll(&mut config, "x", key, 1).is_err(), "{key}");
+        }
+        assert!(config.devices.is_empty());
+    }
+
+    #[test]
+    fn stops_at_the_device_cap() {
+        let mut config = Config::default();
+        for index in 0..MAX_DEVICES {
+            let key = format!("nodekey:{:064x}", index + 1);
+            enroll(&mut config, "d", &key, 1).expect("under the cap");
+        }
+        assert!(enroll(&mut config, "d", KEY_A, 1).is_err());
+        assert_eq!(config.devices.len(), MAX_DEVICES);
+    }
+
+    #[test]
+    fn names_are_bounded_and_carry_no_control_bytes() {
+        assert_eq!(sanitize_name("  Pixel\n8\u{7}  Pro ", "Phone"), "Pixel 8 Pro");
+        assert_eq!(sanitize_name("\u{1b}\n", "Phone"), "Phone");
+        assert_eq!(sanitize_name(&"a".repeat(200), "Phone").chars().count(), 48);
+    }
+
+    #[test]
+    fn constant_time_eq_matches_only_equal_slices() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn a_store_survives_a_round_trip_and_drops_invalid_entries() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("remote.json");
+        let mut config = Config { enabled: true, ..Config::default() };
+        let (_, token) = enroll(&mut config, "Pixel", KEY_A, 7).expect("enroll");
+        save(&path, &config).expect("save");
+        assert_eq!(load(&path), config);
+        assert_eq!(find_by_token(&load(&path).devices, &token), Some(0));
+
+        std::fs::write(
+            &path,
+            br#"{"enabled":true,"devices":[{"id":"a","name":"x","tokenHash":"short","clientKey":"nodekey:zz","createdAtMs":1}]}"#,
+        )
+        .expect("write");
+        let loaded = load(&path);
+        assert!(loaded.enabled);
+        assert!(loaded.devices.is_empty());
+
+        std::fs::write(&path, b"not json").expect("write");
+        assert_eq!(load(&path), Config::default());
+    }
+}

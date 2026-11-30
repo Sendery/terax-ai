@@ -19,6 +19,7 @@ pub mod notify;
 pub mod profile;
 pub mod pty;
 pub mod reader;
+pub mod remote;
 pub mod scheduler;
 pub mod secrets;
 pub mod secrets_vault;

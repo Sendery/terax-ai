@@ -74,6 +74,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
         notes: path.resolve(__dirname, "notes.html"),
         "agent-flow": path.resolve(__dirname, "agent-flow.html"),
         "terminal-lab": path.resolve(__dirname, "terminal-lab.html"),
+        remote: path.resolve(__dirname, "remote.html"),
       },
       // Oxc drops `debugger` by default. These calls return undefined, so
       // marking them pure lets DCE strip them from production builds.

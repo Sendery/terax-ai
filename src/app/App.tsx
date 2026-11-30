@@ -113,6 +113,7 @@ import {
 } from "@/modules/terminal/lib/terminalClipboard";
 import type { DocEntry } from "@/modules/reader/store/readerStore";
 import { useFullDiskAccessHint } from "@/modules/privacy";
+import { useRemoteCommandBridge } from "@/modules/remote";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { isMarkdownPath } from "@/lib/utils";
@@ -3061,6 +3062,7 @@ export default function App() {
   );
 
   useExternalCommandBridge(externalCommandHandlers);
+  useRemoteCommandBridge({ tabsRef, terminalRefs });
 
   const openContentHit = useCallback(
     (path: string, line: number) => handleOpenTerminalFileLink(path, { line }),

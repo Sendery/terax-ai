@@ -1,0 +1,114 @@
+# Remote access and the companion app
+
+Remote access lets a phone reach a running Terax: list its terminals, read one, type into it, and see which agents are working or waiting. It is off by default. While it is off nothing listens and no extra process runs.
+
+This is a first version built to be tested end to end. What it deliberately leaves out is listed under [Limits](#limits).
+
+## How it fits together
+
+```
+Phone                                         Desktop
++--------------------------+                  +---------------------------------+
+| Terax Companion (Android)|                  | Terax                           |
+|  WebView  -> 127.0.0.1:P |                  |  remote bridge (Unix socket)    |
+|  tailcat forward  -------|== WireGuard ====>|  tailcat serve --allow=<phones> |
++--------------------------+   direct or via  +---------------------------------+
+                               a DERP relay
+```
+
+- **The tunnel is tailcat.** [tailcat](https://github.com/tailscale/tailcat) is Tailscale's data plane without its control plane: userspace WireGuard, NAT traversal, and a relay as the fallback. It needs no account and no open port. Both ends run the stock `tailcat` binary as a child process; neither links it.
+- **The desktop serves a Unix socket**, never a TCP port, so no browser or other machine on the network can reach the bridge. `tailcat serve` is the only intended client of that socket.
+- **The phone's interface comes from the desktop.** The companion app is a thin shell: a list of paired desktops, the tunnel process, and a WebView. The page it shows is served by the desktop it is connected to, built from this repository (`remote.html`). The interface therefore always matches the desktop's version, and the same page works from any browser behind a tunnel.
+
+## Using it
+
+### Desktop
+
+1. Install tailcat, for example `brew install tailcat` on macOS. Terax looks on `PATH` and in the usual package manager directories; `TERAX_TAILCAT=/absolute/path` overrides the lookup.
+2. Open **Settings > Remote** and turn on **Allow remote access**. The first time, Terax asks tailcat for a key and a relay region; this needs the network.
+3. Choose **Show a pairing code** and scan it from the phone.
+
+Each paired device is listed with when it was paired and last seen. **Can type** decides whether the device may type into terminals or only read them. **Remove** revokes it at once.
+
+### Phone
+
+Build and install the Android app from `apps/companion-android` (see its README). Open it, choose **Scan QR**, and scan the code. The desktop then appears in the list; tap it to connect.
+
+## What a device can do
+
+A paired device can:
+
+- list every terminal pane that is not private, with its tab, space, directory and the agent running in it;
+- read the last lines of a pane (the same redacted text `terminal.read` gives an agent);
+- see the agent sessions in those panes: state, pending question, recap, running tasks and pull requests;
+- with **Can type**: type text, press Enter, and send the keys a phone keyboard lacks (Esc, Tab, arrows, Ctrl-C and others), and start a pane that has not been started yet by focusing it on the desktop.
+
+A paired device cannot open, split or close terminals, cannot reach private terminals at all, and cannot call any other Terax command.
+
+## Protocol
+
+The bridge speaks a small subset of HTTP/1.1. Requests carry a sized body or none; chunked bodies are refused. The `Host` header must be a loopback name, which is what a browser on the phone sends through the tunnel.
+
+| Route | Auth | Purpose |
+| --- | --- | --- |
+| `GET /`, `GET /assets/<file>` | none | The remote page and its hashed assets. They are the app's own bundle. |
+| `POST /api/pair` | pairing code | Body `{code, name, clientKey}`. Answers `{deviceId, token, address, desktopName, protocol}` once. |
+| `GET /api/hello` | device token | Desktop name, version, and what this device may do. `401` means the device was removed. |
+| `POST /api/command` | device token | Body `{command, payload}`. Answers the command registry's `{ok, value}` or `{ok, error}`. |
+
+The device token travels as `Authorization: Bearer <token>`. The companion app hands it to the page in the URL fragment, which is never sent to a server.
+
+Commands a device may send:
+
+| Command | Needs **Can type** | Handled by |
+| --- | --- | --- |
+| `terminal.list`, `terminal.read`, `space.list` | no | the app's command registry |
+| `terminal.focus` | yes | the app's command registry |
+| `remote.agents` | no | the remote bridge |
+| `remote.terminal.input` | yes | the remote bridge |
+
+`remote.terminal.input` takes `{leafId, text, submit?}` or `{leafId, key}`. Text is one line without control characters; `key` is one of a closed set of names (`enter`, `escape`, `tab`, `up`, `ctrl-c`, and so on) that map to fixed byte sequences. It exists because the registry's `terminal.send` refuses control characters by design, and a person at a terminal needs Esc and the arrows.
+
+The allowlist is written twice, in `src-tauri/src/modules/remote/server.rs` and in `src/modules/remote/lib/protocol.ts`; `allowlistParity.test.ts` fails if they differ.
+
+## Pairing
+
+1. **Show a pairing code** starts a second, short-lived `tailcat serve` with a fresh identity and no allow list, and mints a one-time code. The QR carries that tunnel's address, the code and the desktop's name: `terax://pair?v=1&a=<address>&c=<code>&n=<name>`.
+2. The phone connects to that address and posts the code together with its own tailcat client key.
+3. The desktop stores the device (name, client key, and the hash of a new random token), answers with the token and its permanent address, stops the pairing tunnel, and restarts the permanent tunnel with the new client key in its allow list.
+
+The code works once, for five minutes, and five wrong attempts cancel it. The QR is the secret during those five minutes: whoever scans it first is paired.
+
+## Security model
+
+- **Off by default, nothing at rest.** No socket, thread or process exists until the user turns the feature on. Turning it off stops the tunnel and closes the socket.
+- **Two independent checks per device.** The tunnel admits only the tailcat client keys of paired devices (`--allow`; with no device paired it is `--allow=none`). The bridge then requires the device token on every `/api` call. Losing one of the two does not open the other.
+- **Tokens are stored hashed.** The device store (`<app data>/remote/remote.json`, mode 0600) holds SHA-256 hashes; the token itself exists only on the phone.
+- **A closed command set.** Rust refuses any command not on the remote allowlist before it reaches the webview, and the webview's handlers check the pane again: it must exist, be public and be started. Private terminals are invisible to a device.
+- **The phone's loopback port is not trusted.** Other apps on the phone can connect to the forwarded port, so the token is required there too, and it is not a cookie: a page in the phone's browser cannot ride on it.
+- **Addresses are bearer secrets.** tailcat addresses embed a pre-shared key. They are never logged; diagnostics from tailcat are redacted before they are kept or shown.
+- **Relays.** By default tailcat uses Tailscale's free relays for rendezvous and as a fallback path. They see encrypted traffic only, are rate limited, and Tailscale may withdraw them. A self-hosted `derper` removes that dependency.
+
+A remote terminal is a shell on the machine. Pair only devices you control, and remove a device you no longer have.
+
+## Limits
+
+- **The terminal is plain text.** The phone shows the redacted tail of the buffer in a monospace font scaled to fit the screen width, refreshed about once a second. Colours, the cursor and exact cell alignment for box-drawing characters arrive when the page renders the terminal engine's frames instead.
+- **No Agent Flow canvas yet.** The Agents tab is a list. The canvas needs its data source moved off Tauri IPC first.
+- **No Terax AI chat.** Conversations with the built-in agent are not exposed.
+- **Android only, arm64 only.** tailcat ships one Android binary. iOS needs a shell built on tailcat's Swift package.
+- **Foreground only.** The tunnel lives while the companion app is on screen. There are no push notifications.
+- **Unix only on the desktop.** The bridge is a Unix socket; on Windows the setting reports itself unavailable.
+- **tailcat has no stability promise** for its CLI or wire format. Use the same tailcat version on both ends; the Android app pins 0.8.0.
+- **Arrow keys use the normal cursor encoding**, which shells and the agent CLIs accept. A program that only understands application cursor mode will not see them.
+
+## Where the code lives
+
+| Path | What |
+| --- | --- |
+| `src-tauri/src/modules/remote/` | Bridge: `http.rs` (parser), `server.rs` (socket and routes), `host.rs` (state, pairing, lifecycle), `devices.rs` (store and tokens), `sidecar.rs` (tailcat processes) |
+| `src/modules/remote/lib/` | Shared protocol table, the remote-only command handlers, settings bindings |
+| `src/modules/remote/web/`, `remote.html` | The page the phone loads |
+| `src/settings/sections/RemoteSection.tsx` | Settings > Remote |
+| `apps/companion-android/` | The Android shell app |
+| `docs/remote-access-test-plan.md` | How this is verified |
