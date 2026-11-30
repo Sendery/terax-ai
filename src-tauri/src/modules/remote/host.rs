@@ -657,6 +657,13 @@ pub fn autostart(app: &AppHandle) {
             if let Err(err) = start(&app, &paths) {
                 log::warn!("remote: could not start: {err}");
             }
+            // Test hook for driving pairing on a machine nobody can click on.
+            #[cfg(debug_assertions)]
+            if std::env::var_os("TERAX_REMOTE_TEST_PAIR").is_some() {
+                if let Err(err) = pair_start(&app, "") {
+                    log::warn!("remote: test pairing could not start: {err}");
+                }
+            }
             let _ = app.emit(EVENT_CHANGED, ());
         });
     if let Err(err) = spawned {
