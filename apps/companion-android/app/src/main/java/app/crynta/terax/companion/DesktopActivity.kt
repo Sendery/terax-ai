@@ -340,6 +340,11 @@ class DesktopActivity : Activity() {
         settings.mediaPlaybackRequiresUserGesture = true
         settings.allowFileAccess = false
         settings.allowContentAccess = false
+        // The page scales a whole terminal grid to the screen width; the default
+        // 8px floor would push wide terminals off the right edge.
+        settings.minimumFontSize = 1
+        settings.minimumLogicalFontSize = 1
+        settings.textZoom = 100
         view.webViewClient = TunnelClient(gen, port)
         view.webChromeClient = WebChromeClient()
         return view
