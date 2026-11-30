@@ -1,6 +1,9 @@
 import { useAgentStore } from "@/modules/agents";
 import type { Tab } from "@/modules/tabs";
+import { readTerminalContext } from "@/modules/ai/lib/terminalContext";
 import {
+  hasLeaf,
+  leafScreen,
   type TerminalPaneHandle,
   whenSessionReady,
   writeToSession,
@@ -47,6 +50,17 @@ export function useRemoteCommandBridge({
       requestFlow: (refresh) => requestFlowFeed(refresh),
       traceAllowed: (provider, id) =>
         flowTraceAllowed(currentFlowFeed(), provider, id),
+      screenOf: leafScreen,
+      readBuffer: (leafId, lines) =>
+        readTerminalContext(() => {
+          const tab = tabsRef.current.find(
+            (t) => t.kind === "terminal" && hasLeaf(t.paneTree, leafId),
+          );
+          const handle = terminalRefs.current.get(leafId);
+          return tab?.kind === "terminal" && handle
+            ? { tabId: tab.id, leafId, private: tab.private === true, handle }
+            : null;
+        }, lines),
       readTrace: (provider, id, offset) =>
         invoke("agent_flow_trace", { provider, id, offset }),
     });

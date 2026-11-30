@@ -154,6 +154,12 @@ export function isLeafTuiReady(leafId: number): boolean {
   return getNativeLeaf(leafId)?.tuiReady ?? false;
 }
 
+export function leafScreen(
+  leafId: number,
+): { cols: number; rows: number; cursorRow: number | null } | null {
+  return getNativeLeaf(leafId)?.screen ?? null;
+}
+
 export function leafCwd(leafId: number): string | null {
   return getNativeLeaf(leafId)?.cwd ?? null;
 }

@@ -11,6 +11,7 @@ export {
   isLeafTuiReady,
   leafHasForegroundProcess,
   leafIdForPty,
+  leafScreen,
   navigateFocusedBlocks,
   ptyIdForLeaf,
   repaintLeaf,

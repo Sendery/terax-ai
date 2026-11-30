@@ -3,6 +3,7 @@ import {
   agentStateLabel,
   fitFontSize,
   groupPanes,
+  layoutOnGrid,
   type RemotePane,
   relativeAge,
   shortPath,
@@ -121,5 +122,27 @@ describe("labels", () => {
     expect(agentStateLabel("waiting", "permission")).toBe("Needs permission");
     expect(agentStateLabel("waiting", "question")).toBe("Asked a question");
     expect(agentStateLabel("waiting", null)).toBe("Waiting for you");
+  });
+});
+
+describe("terminal grid", () => {
+  it("fits the font to the terminal's columns, not its longest line", () => {
+    expect(fitFontSize("$ ", 360, { min: 4, max: 15 }, 80)).toBe(7.5);
+    expect(fitFontSize("$ ", 360, { min: 4, max: 15 }, 200)).toBe(4);
+    expect(fitFontSize("$ ", 360)).toBe(15);
+  });
+
+  it("wraps a long line where the terminal would", () => {
+    expect(layoutOnGrid("abcdefgh", 3, null)).toBe("abc\ndef\ngh");
+    expect(layoutOnGrid("ab\u{1F600}cd", 2, null)).toBe("ab\n\u{1F600}c\nd");
+  });
+
+  it("pads a short screen to the terminal's height", () => {
+    expect(layoutOnGrid("$ ls", 10, 3)).toBe("$ ls\n\n");
+    expect(layoutOnGrid("a\nb\nc\nd", 10, 2)).toBe("a\nb\nc\nd");
+  });
+
+  it("leaves the text alone without a grid", () => {
+    expect(layoutOnGrid("abcdef", null, null)).toBe("abcdef");
   });
 });

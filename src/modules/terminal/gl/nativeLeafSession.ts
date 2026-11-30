@@ -103,6 +103,16 @@ export class NativeLeafSession implements NativeLeaf {
     return !this.exited && Boolean(this.state?.commandRunning);
   }
 
+  get screen(): {
+    cols: number;
+    rows: number;
+    cursorRow: number | null;
+  } | null {
+    if (this.disposed) return null;
+    const { cols, rows } = this.native?.grid ?? this.config.size;
+    return { cols, rows, cursorRow: this.native?.cursor?.y ?? null };
+  }
+
   get opened(): Promise<void> {
     return this.owner.opened;
   }

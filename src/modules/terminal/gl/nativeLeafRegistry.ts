@@ -10,6 +10,12 @@ export type NativeLeaf = {
   readonly focused: boolean;
   readonly tuiReady: boolean;
   readonly alternateScreen: boolean;
+  /** The grid the program sees and the cursor's row in it, when known. */
+  readonly screen?: {
+    cols: number;
+    rows: number;
+    cursorRow: number | null;
+  } | null;
   getSelection: () => string | null;
   navigateBlocks?: (direction: -1 | 1) => Promise<void>;
   clearBlockSelection?: () => boolean;

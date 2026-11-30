@@ -10,6 +10,10 @@ import {
   type RemoteAgentsResult,
   type RemoteInputPayload,
   type RemoteInputResult,
+  REMOTE_READ_DEFAULT_LINES,
+  REMOTE_READ_MAX_CHARS,
+  REMOTE_READ_MAX_LINES,
+  type RemoteTerminalScreen,
 } from "./protocol";
 
 export type RemoteCommandDeps = {
@@ -24,6 +28,11 @@ export type RemoteCommandDeps = {
   /** Whether the flow a phone sees includes this transcript. */
   traceAllowed: (provider: string, id: string) => boolean;
   readTrace: (provider: string, id: string, offset: number) => Promise<unknown>;
+  /** Redacted tail of a pane, or null when it cannot be read now. */
+  readBuffer: (leafId: number, lines: number) => Promise<string | null>;
+  screenOf: (
+    leafId: number,
+  ) => { cols: number; rows: number; cursorRow: number | null } | null;
 };
 
 const TRACE_ID_MAX_CHARS = 128;
@@ -189,6 +198,51 @@ function normalize(error: unknown): CommandError {
  * `terminal.send` refuses; the pane must still exist, be public and be started.
  */
 export function createRemoteCommands(deps: RemoteCommandDeps) {
+  async function readScreen(payload: unknown): Promise<RemoteTerminalScreen> {
+    if (typeof payload !== "object" || payload === null)
+      fail("invalid_payload", "Expected a read request");
+    const { leafId, lines } = payload as { leafId?: unknown; lines?: unknown };
+    if (typeof leafId !== "number" || !Number.isInteger(leafId) || leafId < 0)
+      fail("invalid_payload", "leafId must be a pane id");
+    if (
+      lines !== undefined &&
+      (typeof lines !== "number" ||
+        !Number.isInteger(lines) ||
+        lines < 1 ||
+        lines > REMOTE_READ_MAX_LINES)
+    )
+      fail(
+        "invalid_payload",
+        `lines must be between 1 and ${REMOTE_READ_MAX_LINES}`,
+      );
+    const tab = publicTerminalOf(deps.getTabs(), leafId);
+    if (tab.cold || !deps.isMounted(leafId))
+      fail("command_failed", `Terminal pane ${leafId} has not started yet`);
+    const want = (lines as number | undefined) ?? REMOTE_READ_DEFAULT_LINES;
+    const buffer = await deps.readBuffer(leafId, want);
+    // The pane can turn private or close while the buffer is read.
+    const current = publicTerminalOf(deps.getTabs(), leafId);
+    if (buffer === null)
+      fail("command_failed", `Terminal pane ${leafId} cannot be read`);
+    const all = buffer.split("\n");
+    let text = all.slice(-want).join("\n");
+    let truncated = all.length > want;
+    if (text.length > REMOTE_READ_MAX_CHARS) {
+      text = text.slice(text.length - REMOTE_READ_MAX_CHARS);
+      truncated = true;
+    }
+    const screen = deps.screenOf(leafId);
+    return {
+      leafId,
+      tabId: current.id,
+      text,
+      truncated,
+      cols: screen?.cols ?? null,
+      rows: screen?.rows ?? null,
+      cursorRow: screen?.cursorRow ?? null,
+    };
+  }
+
   async function input(payload: unknown): Promise<RemoteInputResult> {
     const { leafId, data } = encodeRemoteInput(payload);
     const tab = publicTerminalOf(deps.getTabs(), leafId);
@@ -218,6 +272,8 @@ export function createRemoteCommands(deps: RemoteCommandDeps) {
         if (command === "remote.terminal.input")
           return { ok: true, value: await input(payload) };
         if (command === "remote.agents") return { ok: true, value: agents() };
+        if (command === "remote.terminal.read")
+          return { ok: true, value: await readScreen(payload) };
         if (command === "remote.flow.snapshot") {
           const refresh =
             typeof payload === "object" &&

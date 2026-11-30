@@ -74,6 +74,8 @@ function setup(tabs: Tab[], overrides: Partial<RemoteCommandDeps> = {}) {
     requestFlow: vi.fn(() => null),
     traceAllowed: () => false,
     readTrace: vi.fn(async () => ({ events: [] })),
+    readBuffer: vi.fn(async () => "one\ntwo\nthree"),
+    screenOf: () => ({ cols: 120, rows: 40, cursorRow: 2 }),
     ...overrides,
   };
   return { state, deps, commands: createRemoteCommands(deps) };
@@ -408,5 +410,85 @@ describe("remote Agent Flow commands", () => {
       ).toMatchObject({ ok: false, error: { code: "invalid_payload" } });
     }
     expect(traceAllowed).not.toHaveBeenCalled();
+  });
+});
+
+describe("remote.terminal.read", () => {
+  it("returns the text with the grid the desktop draws it in", async () => {
+    const { commands, deps } = setup([terminal(1, 10)]);
+    const result = await commands.call("remote.terminal.read", {
+      leafId: 10,
+      lines: 2,
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        leafId: 10,
+        tabId: 1,
+        text: "two\nthree",
+        truncated: true,
+        cols: 120,
+        rows: 40,
+        cursorRow: 2,
+      },
+    });
+    expect(deps.readBuffer).toHaveBeenCalledWith(10, 2);
+  });
+
+  it("reports an unknown grid as null rather than guessing", async () => {
+    const { commands } = setup([terminal(1, 10)], { screenOf: () => null });
+    const result = await commands.call("remote.terminal.read", { leafId: 10 });
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: { cols: null, rows: null, cursorRow: null, truncated: false },
+    });
+  });
+
+  it("never reads a private, cold or unmounted pane", async () => {
+    for (const [tabs, overrides] of [
+      [[terminal(1, 10, { private: true })], {}],
+      [[terminal(1, 10, { cold: true })], {}],
+      [[terminal(1, 10)], { isMounted: () => false }],
+    ] as const) {
+      const readBuffer = vi.fn(async () => "secret");
+      const { commands } = setup([...tabs], { ...overrides, readBuffer });
+      const result = await commands.call("remote.terminal.read", {
+        leafId: 10,
+      });
+      expect(result.ok).toBe(false);
+      expect(readBuffer).not.toHaveBeenCalled();
+    }
+  });
+
+  it("does not return text from a pane that turned private while it was read", async () => {
+    const { commands, state } = setup([terminal(1, 10)], {
+      readBuffer: vi.fn(async () => {
+        state.tabs = [terminal(1, 10, { private: true })];
+        return "secret";
+      }),
+    });
+    const result = await commands.call("remote.terminal.read", { leafId: 10 });
+
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("secret");
+  });
+
+  it("refuses malformed requests", async () => {
+    const { commands } = setup([terminal(1, 10)]);
+    for (const payload of [
+      null,
+      {},
+      { leafId: "10" },
+      { leafId: 10, lines: 0 },
+      { leafId: 10, lines: 2001 },
+      { leafId: 10, lines: 1.5 },
+    ]) {
+      expect(
+        await commands.call("remote.terminal.read", payload),
+        JSON.stringify(payload),
+      ).toMatchObject({ ok: false, error: { code: "invalid_payload" } });
+    }
   });
 });

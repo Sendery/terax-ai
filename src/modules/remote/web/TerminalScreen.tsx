@@ -1,4 +1,5 @@
 import type {
+  RemoteTerminalScreen,
   RemoteInputPayload,
   RemoteInputResult,
   RemoteKey,
@@ -14,9 +15,9 @@ import type { RemoteApi } from "./api";
 import { usePolling } from "./lib/usePolling";
 import {
   fitFontSize,
+  layoutOnGrid,
   type RemotePane,
   shortPath,
-  type TerminalReadResult,
 } from "./lib/view";
 
 const READ_POLL_MS = 900;
@@ -60,6 +61,13 @@ type Props = {
 export function TerminalScreen({ api, pane, canWrite, onBack }: Props) {
   const [text, setText] = useState("");
   const [truncated, setTruncated] = useState(false);
+  const [grid, setGrid] = useState<{
+    cols: number | null;
+    rows: number | null;
+  }>({
+    cols: null,
+    rows: null,
+  });
   const [problem, setProblem] = useState<string | null>(null);
   const [started, setStarted] = useState(pane.started);
   const [draft, setDraft] = useState("");
@@ -72,12 +80,20 @@ export function TerminalScreen({ api, pane, canWrite, onBack }: Props) {
 
   const read = useCallback(async () => {
     try {
-      const result = await api.call<TerminalReadResult>("terminal.read", {
-        leafId,
-        lines: READ_LINES,
-      });
+      const result = await api.call<RemoteTerminalScreen>(
+        "remote.terminal.read",
+        {
+          leafId,
+          lines: READ_LINES,
+        },
+      );
       setText(result.text);
       setTruncated(result.truncated);
+      setGrid((previous) =>
+        previous.cols === result.cols && previous.rows === result.rows
+          ? previous
+          : { cols: result.cols, rows: result.rows },
+      );
       setStarted(true);
       setProblem(null);
     } catch (error) {
@@ -99,7 +115,7 @@ export function TerminalScreen({ api, pane, canWrite, onBack }: Props) {
   }, []);
 
   const fontSize = fit
-    ? fitFontSize(text, width - SCREEN_PADDING_PX)
+    ? fitFontSize(text, width - SCREEN_PADDING_PX, undefined, grid.cols)
     : UNFIT_FONT_PX;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: new text or a new size is what moves the bottom.
@@ -164,7 +180,10 @@ export function TerminalScreen({ api, pane, canWrite, onBack }: Props) {
         </button>
         <div className="bar-title">
           <strong>{pane.title}</strong>
-          <span>{shortPath(pane.cwd)}</span>
+          <span>
+            {shortPath(pane.cwd)}
+            {grid.cols && grid.rows ? ` · ${grid.cols}x${grid.rows}` : ""}
+          </span>
         </div>
         <button
           type="button"
@@ -181,7 +200,9 @@ export function TerminalScreen({ api, pane, canWrite, onBack }: Props) {
         {truncated ? (
           <p className="hint">Showing the last {READ_LINES} lines.</p>
         ) : null}
-        <pre style={{ fontSize: `${fontSize}px` }}>{text}</pre>
+        <pre style={{ fontSize: `${fontSize}px` }}>
+          {layoutOnGrid(text, grid.cols, grid.rows)}
+        </pre>
       </div>
 
       {problem ? (

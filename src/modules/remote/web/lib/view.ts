@@ -102,14 +102,52 @@ export function fitFontSize(
   text: string,
   widthPx: number,
   bounds: { min: number; max: number } = { min: 5, max: 15 },
+  cols: number | null = null,
 ): number {
   if (widthPx <= 0) return bounds.max;
-  const columns = Math.min(
-    MAX_COLUMNS,
-    Math.max(MIN_COLUMNS, widestLine(text)),
-  );
+  // The desktop's own column count wins: the screen then shows the terminal
+  // as it is laid out, not as wide as its longest line happens to be.
+  const columns = cols
+    ? Math.min(MAX_GRID_COLUMNS, Math.max(MIN_GRID_COLUMNS, cols))
+    : Math.min(MAX_COLUMNS, Math.max(MIN_COLUMNS, widestLine(text)));
   const size = widthPx / (columns * CELL_RATIO);
   return Math.round(Math.min(bounds.max, Math.max(bounds.min, size)) * 10) / 10;
+}
+
+const MIN_GRID_COLUMNS = 20;
+const MAX_GRID_COLUMNS = 400;
+
+/**
+ * The text laid out on the terminal's grid: a line longer than `cols` wraps
+ * where the terminal would wrap it, and a short buffer is padded with empty
+ * rows so the screen keeps the terminal's height. Without a grid the text is
+ * returned as it came.
+ */
+export function layoutOnGrid(
+  text: string,
+  cols: number | null,
+  rows: number | null,
+): string {
+  if (!cols || cols < 1) return text;
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const cells = [...line];
+    if (cells.length <= cols) {
+      out.push(line);
+      continue;
+    }
+    for (let start = 0; start < cells.length; start += cols)
+      out.push(cells.slice(start, start + cols).join(""));
+  }
+  while (
+    out.length > 0 &&
+    out[out.length - 1] === "" &&
+    rows !== null &&
+    out.length > rows
+  )
+    out.pop();
+  if (rows !== null) while (out.length < rows) out.push("");
+  return out.join("\n");
 }
 
 /** The last two segments of a path, which is what tells panes apart. */

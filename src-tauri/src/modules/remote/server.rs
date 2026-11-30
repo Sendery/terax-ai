@@ -59,7 +59,10 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
     let (event, write) = match command {
         "terminal.list" | "terminal.read" | "space.list" => (pi::EVENT_EXTERNAL_COMMAND, false),
         "terminal.focus" => (pi::EVENT_EXTERNAL_COMMAND, true),
-        "remote.agents" | "remote.flow.snapshot" | "remote.flow.trace" => {
+        "remote.agents"
+        | "remote.flow.snapshot"
+        | "remote.flow.trace"
+        | "remote.terminal.read" => {
             (EVENT_REMOTE_COMMAND, false)
         }
         "remote.terminal.input" => (EVENT_REMOTE_COMMAND, true),
@@ -351,6 +354,7 @@ mod tests {
             "remote.agents",
             "remote.flow.snapshot",
             "remote.flow.trace",
+            "remote.terminal.read",
         ] {
             let route = classify_command(command).unwrap_or_else(|| panic!("{command} must be allowed"));
             assert!(!route.write, "{command}");

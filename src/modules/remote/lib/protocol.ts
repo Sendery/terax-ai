@@ -19,7 +19,24 @@ export const REMOTE_ONLY_COMMANDS = [
   "remote.terminal.input",
   "remote.flow.snapshot",
   "remote.flow.trace",
+  "remote.terminal.read",
 ] as const;
+
+export const REMOTE_READ_DEFAULT_LINES = 200;
+export const REMOTE_READ_MAX_LINES = 2000;
+export const REMOTE_READ_MAX_CHARS = 48_000;
+
+/** The pane's text plus the grid it is drawn in, so the phone can match it. */
+export type RemoteTerminalScreen = {
+  leafId: number;
+  tabId: number;
+  text: string;
+  truncated: boolean;
+  cols: number | null;
+  rows: number | null;
+  /** Row of the cursor within the visible grid, when the engine reports it. */
+  cursorRow: number | null;
+};
 
 export type RemoteFlowSnapshotPayload = { refresh?: boolean };
 
