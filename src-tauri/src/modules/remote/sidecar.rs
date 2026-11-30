@@ -23,6 +23,7 @@ const REDACT_RUN_CHARS: usize = 40;
 
 pub struct Tunnel {
     child: Arc<SharedChild>,
+    pids: PathBuf,
     pub address: String,
 }
 
@@ -36,7 +37,81 @@ impl Drop for Tunnel {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        forget_pid(&self.pids, self.child.id());
     }
+}
+
+/// Where the tunnels of this profile record their process ids. A Terax that
+/// dies without running its exit path (a crash, a SIGTERM) cannot stop its
+/// children, and a leftover `serve` with the same key fights the next one for
+/// the same identity at the relay; the next start reaps them from here.
+pub fn pid_file(socket: &Path) -> PathBuf {
+    socket.with_file_name("remote-tailcat.pids")
+}
+
+fn read_pids(file: &Path) -> Vec<u32> {
+    std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect()
+}
+
+fn write_pids(file: &Path, pids: &[u32]) {
+    if pids.is_empty() {
+        let _ = std::fs::remove_file(file);
+        return;
+    }
+    let text: String = pids.iter().map(|pid| format!("{pid}\n")).collect();
+    let _ = std::fs::write(file, text);
+}
+
+fn remember_pid(file: &Path, pid: u32) {
+    let mut pids = read_pids(file);
+    if !pids.contains(&pid) {
+        pids.push(pid);
+    }
+    write_pids(file, &pids);
+}
+
+fn forget_pid(file: &Path, pid: u32) {
+    let mut pids = read_pids(file);
+    pids.retain(|known| *known != pid);
+    write_pids(file, &pids);
+}
+
+/// Pids are reused, so only a process that is still a tailcat is stopped.
+fn is_tailcat(pid: u32) -> bool {
+    Command::new("/bin/ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .is_some_and(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name == "tailcat")
+        })
+}
+
+pub fn reap_orphans(file: &Path) {
+    for pid in read_pids(file) {
+        let Ok(raw) = i32::try_from(pid) else {
+            continue;
+        };
+        if raw > 1 && is_tailcat(pid) {
+            log::warn!("remote: stopping a tailcat left by a previous run (pid {pid})");
+            // SAFETY: plain syscall on a pid that was just checked to be tailcat.
+            unsafe {
+                libc::kill(raw, libc::SIGTERM);
+            }
+        }
+    }
+    let _ = std::fs::remove_file(file);
 }
 
 pub fn resolve_tailcat() -> Option<PathBuf> {
@@ -253,7 +328,15 @@ pub fn serve(
     });
 
     match rx.recv_timeout(ADDRESS_TIMEOUT) {
-        Ok(address) => Ok(Tunnel { child, address }),
+        Ok(address) => {
+            let pids = pid_file(Path::new(socket));
+            remember_pid(&pids, child.id());
+            Ok(Tunnel {
+                child,
+                pids,
+                address,
+            })
+        }
         Err(_) => {
             let _ = child.kill();
             let _ = child.wait();
@@ -309,6 +392,33 @@ mod tests {
         }
         let long = format!("/{}", "a".repeat(MAX_SOCKET_PATH_BYTES));
         assert!(socket_arg(Path::new(&long)).is_err());
+    }
+
+    #[test]
+    fn the_pid_registry_adds_and_removes_each_tunnel_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = pid_file(&dir.path().join("remote.sock"));
+        remember_pid(&file, 10);
+        remember_pid(&file, 11);
+        remember_pid(&file, 10);
+        assert_eq!(read_pids(&file), vec![10, 11]);
+        forget_pid(&file, 10);
+        assert_eq!(read_pids(&file), vec![11]);
+        forget_pid(&file, 11);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn reaping_never_stops_a_process_that_is_not_tailcat() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = pid_file(&dir.path().join("remote.sock"));
+        let mut child = Command::new("/bin/sleep").arg("30").spawn().expect("sleep");
+        write_pids(&file, &[child.id(), 0, 1]);
+        reap_orphans(&file);
+        assert!(matches!(child.try_wait(), Ok(None)), "sleep must survive");
+        assert!(!file.exists());
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

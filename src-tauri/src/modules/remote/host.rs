@@ -305,6 +305,7 @@ fn bring_up(app: &AppHandle, paths: &Paths) -> Result<Running, String> {
         let mut guard = lock(&state);
         devices::allow_arg(&loaded(&mut guard, paths).devices)
     };
+    sidecar::reap_orphans(&sidecar::pid_file(&paths.socket));
     let stop = Arc::new(AtomicBool::new(false));
     server::spawn(app.clone(), &paths.socket, Arc::clone(&stop))?;
     match sidecar::serve(&tailcat, Some(&paths.key), Some(&allow), &paths.socket) {

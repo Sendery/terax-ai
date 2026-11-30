@@ -2,7 +2,9 @@ import { renderSVG } from "uqr";
 
 /** A pairing payload as an image the settings window can show. */
 export function pairingQrDataUrl(payload: string): string {
-  const svg = renderSVG(payload, { ecc: "M", border: 3 });
+  // The address alone is ~180 characters; low correction keeps the code coarse
+  // enough for a phone camera to read off a screen.
+  const svg = renderSVG(payload, { ecc: "L", border: 4 });
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 

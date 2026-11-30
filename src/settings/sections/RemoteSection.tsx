@@ -171,11 +171,11 @@ export function RemoteSection() {
             <div className="flex flex-col gap-2">
               <h2 className="text-[13px] font-semibold">Pair a phone</h2>
               {pairing && qr ? (
-                <div className="flex gap-4 rounded-lg border border-border/60 bg-card/60 p-3">
+                <div className="flex flex-wrap gap-4 rounded-lg border border-border/60 bg-card/60 p-3">
                   <img
                     src={qr}
                     alt="Pairing code for the companion app"
-                    className="size-44 shrink-0 rounded-md bg-white"
+                    className="size-72 shrink-0 rounded-md bg-white [image-rendering:pixelated]"
                   />
                   <div className="flex min-w-0 flex-col gap-2 text-[11.5px]">
                     <p>Open Terax Companion on the phone and scan this code.</p>
