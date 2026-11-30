@@ -14,11 +14,16 @@ export const FLOW_FEED_IDLE_MS = 20_000;
 let latest: FlowWindowSnapshot | null = null;
 let requestedAt = Number.NEGATIVE_INFINITY;
 let refreshTick = 0;
-let version = 0;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
 
-function notify() {
-  version += 1;
+export type FlowFeedState = { active: boolean; refresh: number };
+
+/** Held in the store, never derived in render, so memoised components see it change. */
+let state: FlowFeedState = { active: false, refresh: 0 };
+
+function setState(next: FlowFeedState) {
+  state = next;
   for (const listener of listeners) listener();
 }
 
@@ -27,16 +32,12 @@ export function subscribeFlowFeed(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function flowFeedVersion(): number {
-  return version;
+export function flowFeedState(): FlowFeedState {
+  return state;
 }
 
 export function flowFeedActive(now = Date.now()): boolean {
   return now - requestedAt < FLOW_FEED_IDLE_MS;
-}
-
-export function flowFeedRefresh(): number {
-  return refreshTick;
 }
 
 /** A phone asked: keep the feed warm and hand back what it has so far. */
@@ -44,10 +45,12 @@ export function requestFlowFeed(
   refresh: boolean,
   now = Date.now(),
 ): FlowWindowSnapshot | null {
-  const wasActive = flowFeedActive(now);
   requestedAt = now;
   if (refresh) refreshTick += 1;
-  if (!wasActive || refresh) notify();
+  if (!state.active || refresh)
+    setState({ active: true, refresh: refreshTick });
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(expireFlowFeed, FLOW_FEED_IDLE_MS);
   return latest;
 }
 
@@ -55,10 +58,11 @@ export function publishFlowFeed(snapshot: FlowWindowSnapshot | null): void {
   latest = snapshot;
 }
 
-/** Called when the feed goes idle, so a stale picture is never served. */
+/** Once phones stop asking, so a stale picture is never served. */
 export function expireFlowFeed(): void {
+  clearTimeout(idleTimer);
   latest = null;
-  notify();
+  setState({ active: false, refresh: refreshTick });
 }
 
 /**

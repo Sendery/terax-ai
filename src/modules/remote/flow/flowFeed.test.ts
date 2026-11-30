@@ -1,13 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FlowRun } from "@/modules/agent-flow/model";
 import type { FlowData } from "@/modules/agent-flow/useFlowData";
 import {
   FLOW_FEED_IDLE_MS,
   flowFeedActive,
+  flowFeedState,
   flowTraceAllowed,
   publishFlowFeed,
   remoteFlowSnapshot,
   requestFlowFeed,
+  subscribeFlowFeed,
 } from "./flowFeed";
 
 function run(key: string, extra: Partial<FlowRun> = {}): FlowRun {
@@ -40,11 +42,31 @@ function data(extra: Partial<FlowData> = {}): FlowData {
 
 describe("remote flow feed", () => {
   it("wakes on a request and goes idle after the idle window", () => {
-    const now = 1_000_000;
-    publishFlowFeed(null);
-    expect(requestFlowFeed(false, now)).toBeNull();
-    expect(flowFeedActive(now + FLOW_FEED_IDLE_MS - 1)).toBe(true);
-    expect(flowFeedActive(now + FLOW_FEED_IDLE_MS)).toBe(false);
+    vi.useFakeTimers();
+    try {
+      const seen: boolean[] = [];
+      const stop = subscribeFlowFeed(() => seen.push(flowFeedState().active));
+      const now = Date.now();
+      publishFlowFeed(null);
+      expect(requestFlowFeed(false, now)).toBeNull();
+      expect(flowFeedState().active).toBe(true);
+      expect(flowFeedActive(now + FLOW_FEED_IDLE_MS - 1)).toBe(true);
+      publishFlowFeed({ data: {} } as never);
+      vi.advanceTimersByTime(FLOW_FEED_IDLE_MS);
+      expect(flowFeedState().active).toBe(false);
+      expect(requestFlowFeed(false)).toBeNull();
+      expect(seen).toEqual([true, false, true]);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts a refresh even while already active", () => {
+    requestFlowFeed(false);
+    const before = flowFeedState().refresh;
+    requestFlowFeed(true);
+    expect(flowFeedState()).toEqual({ active: true, refresh: before + 1 });
   });
 
   it("drops runs of private shells and the subagents under them", () => {

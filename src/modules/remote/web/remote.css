@@ -3,18 +3,18 @@
 
 :root {
   color-scheme: dark;
-  --bg: #0e0f12;
-  --panel: #17191e;
-  --line: #2a2d35;
-  --text: #e6e8ee;
-  --muted: #9097a6;
-  --accent: #7aa2f7;
-  --wait: #e0af68;
-  --up: #9ece6a;
-  --down: #f7768e;
-  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, "Roboto Mono",
+  --r-bg: #0e0f12;
+  --r-panel: #17191e;
+  --r-line: #2a2d35;
+  --r-text: #e6e8ee;
+  --r-muted: #9097a6;
+  --r-accent: #7aa2f7;
+  --r-wait: #e0af68;
+  --r-up: #9ece6a;
+  --r-down: #f7768e;
+  --r-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, "Roboto Mono",
     "Droid Sans Mono", monospace;
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --r-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 * {
@@ -29,9 +29,9 @@ body,
 }
 
 body {
-  background: var(--bg);
-  color: var(--text);
-  font: 14px/1.4 var(--sans);
+  background: var(--r-bg);
+  color: var(--r-text);
+  font: 14px/1.4 var(--r-sans);
   -webkit-text-size-adjust: 100%;
   overscroll-behavior: none;
 }
@@ -40,10 +40,10 @@ body {
 :where(button):not(:where(.flow-host *)) {
   min-height: 40px;
   padding: 0 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--r-line);
   border-radius: 10px;
-  background: var(--panel);
-  color: var(--text);
+  background: var(--r-panel);
+  color: var(--r-text);
   font: inherit;
 }
 
@@ -52,14 +52,14 @@ body {
 }
 
 :where(button:focus-visible, input:focus-visible):not(:where(.flow-host *)) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--r-accent);
   outline-offset: 1px;
 }
 
 button.ghost {
   border-color: transparent;
   background: transparent;
-  color: var(--accent);
+  color: var(--r-accent);
 }
 
 button.wide {
@@ -73,7 +73,7 @@ h1 {
 
 h2 {
   margin: 16px 4px 6px;
-  color: var(--muted);
+  color: var(--r-muted);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -99,7 +99,7 @@ h3 {
 .notice p,
 .hint {
   margin: 0;
-  color: var(--muted);
+  color: var(--r-muted);
 }
 
 .hint {
@@ -110,8 +110,8 @@ h3 {
 .problem {
   margin: 0;
   padding: 8px 12px;
-  background: color-mix(in srgb, var(--down) 14%, transparent);
-  color: var(--down);
+  background: color-mix(in srgb, var(--r-down) 14%, transparent);
+  color: var(--r-down);
   font-size: 12px;
 }
 
@@ -132,7 +132,7 @@ h3 {
   gap: 8px;
   min-height: 52px;
   padding: 4px 8px 4px 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--r-line);
 }
 
 .bar-title {
@@ -155,7 +155,7 @@ h3 {
 .row-text span,
 .agent-meta,
 .age {
-  color: var(--muted);
+  color: var(--r-muted);
   font-size: 12px;
 }
 
@@ -164,19 +164,19 @@ h3 {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--muted);
+  background: var(--r-muted);
 }
 
 .dot.up {
-  background: var(--up);
+  background: var(--r-up);
 }
 
 .dot.wait {
-  background: var(--wait);
+  background: var(--r-wait);
 }
 
 .dot.down {
-  background: var(--down);
+  background: var(--r-down);
 }
 
 .list {
@@ -190,9 +190,9 @@ h3 {
   width: 100%;
   margin-bottom: 10px;
   padding: 0 0 4px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--r-line);
   border-radius: 12px;
-  background: var(--panel);
+  background: var(--r-panel);
   text-align: left;
 }
 
@@ -204,7 +204,7 @@ h3 {
   min-height: 52px;
   padding: 6px 12px;
   border: 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--r-line);
   border-radius: 0;
   background: transparent;
   text-align: left;
@@ -249,7 +249,7 @@ h3 {
 
 .said.question {
   padding-left: 8px;
-  border-left: 2px solid var(--wait);
+  border-left: 2px solid var(--r-wait);
 }
 
 .chips {
@@ -261,16 +261,16 @@ h3 {
 .chip,
 .badge {
   padding: 1px 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--r-line);
   border-radius: 999px;
-  color: var(--muted);
+  color: var(--r-muted);
   font-size: 11px;
 }
 
 .badge {
   margin-left: 6px;
-  border-color: var(--wait);
-  color: var(--wait);
+  border-color: var(--r-wait);
+  color: var(--r-wait);
 }
 
 .tabs {
@@ -278,7 +278,7 @@ h3 {
   flex: none;
   gap: 8px;
   padding: 8px 12px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--r-line);
 }
 
 .tabs button {
@@ -286,8 +286,8 @@ h3 {
 }
 
 .tabs button[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--r-accent);
+  color: var(--r-accent);
 }
 
 .screen {
@@ -301,7 +301,7 @@ h3 {
   width: max-content;
   min-width: 100%;
   margin: 0;
-  font-family: var(--mono);
+  font-family: var(--r-mono);
   line-height: 1.25;
   white-space: pre;
   user-select: text;
@@ -314,7 +314,7 @@ h3 {
   gap: 6px;
   overflow-x: auto;
   padding: 8px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--r-line);
   scrollbar-width: none;
 }
 
@@ -326,7 +326,7 @@ h3 {
   flex: none;
   min-width: 46px;
   padding: 0 10px;
-  font-family: var(--mono);
+  font-family: var(--r-mono);
   font-size: 13px;
 }
 
@@ -342,11 +342,11 @@ h3 {
   min-width: 0;
   min-height: 40px;
   padding: 0 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--r-line);
   border-radius: 10px;
-  background: var(--panel);
-  color: var(--text);
-  font: 16px var(--mono);
+  background: var(--r-panel);
+  color: var(--r-text);
+  font: 16px var(--r-mono);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -384,8 +384,8 @@ h3 {
 }
 
 .segmented button[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--r-accent);
+  color: var(--r-accent);
 }
 
 .flow-host {

@@ -3,11 +3,7 @@ import { useFlowBackground } from "@/modules/agent-flow/background";
 import { useFlowData } from "@/modules/agent-flow/useFlowData";
 import type { Tab } from "@/modules/tabs";
 import {
-  expireFlowFeed,
-  FLOW_FEED_IDLE_MS,
-  flowFeedActive,
-  flowFeedRefresh,
-  flowFeedVersion,
+  flowFeedState,
   publishFlowFeed,
   remoteFlowSnapshot,
   subscribeFlowFeed,
@@ -34,19 +30,9 @@ function ActiveFlowFeed({
  * has asked in the last few seconds.
  */
 export function RemoteFlowSource({ tabs }: { tabs: readonly Tab[] }) {
-  const version = useSyncExternalStore(subscribeFlowFeed, flowFeedVersion);
-  const active = flowFeedActive();
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each request bumps `version`, which restarts the idle timer.
-  useEffect(() => {
-    if (!active) return;
-    const timer = setTimeout(() => {
-      if (!flowFeedActive()) expireFlowFeed();
-    }, FLOW_FEED_IDLE_MS + 500);
-    return () => clearTimeout(timer);
-  }, [active, version]);
-
-  return active ? (
-    <ActiveFlowFeed tabs={tabs} refresh={flowFeedRefresh()} />
-  ) : null;
+  const { active, refresh } = useSyncExternalStore(
+    subscribeFlowFeed,
+    flowFeedState,
+  );
+  return active ? <ActiveFlowFeed tabs={tabs} refresh={refresh} /> : null;
 }
