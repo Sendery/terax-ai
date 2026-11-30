@@ -20,7 +20,11 @@ const PAIRING_TTL: Duration = Duration::from_secs(300);
 const MAX_PAIR_ATTEMPTS: u8 = 5;
 const LAST_SEEN_GRANULARITY_MS: u64 = 60_000;
 /// Lets the pairing answer cross the pairing tunnel before that tunnel dies.
-const PAIRING_FLUSH_DELAY: Duration = Duration::from_secs(2);
+/// Measured from the answer being handed to the socket, not from it arriving,
+/// so it is generous: on a relayed path the token is still in flight.
+const PAIRING_FLUSH_DELAY: Duration = Duration::from_secs(15);
+const AUTOSTART_RETRY_FIRST: Duration = Duration::from_secs(15);
+const AUTOSTART_RETRY_MAX: Duration = Duration::from_secs(300);
 const WATCHDOG_TICK: Duration = Duration::from_secs(5);
 const WATCHDOG_TICKS: u32 = 6;
 const DEFAULT_DESKTOP_NAME: &str = "Terax";
@@ -40,6 +44,8 @@ struct Inner {
     running: Option<Running>,
     pairing: Option<Pairing>,
     starting: bool,
+    /// Bumped by every stop, so a start that was in flight can tell it lost.
+    epoch: u64,
     error: Option<String>,
 }
 
@@ -265,7 +271,7 @@ pub fn set_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
 
 fn start(app: &AppHandle, paths: &Paths) -> Result<(), String> {
     let state = app.state::<RemoteState>();
-    {
+    let epoch = {
         let mut guard = lock(&state);
         if guard.running.is_some() {
             return Ok(());
@@ -275,10 +281,18 @@ fn start(app: &AppHandle, paths: &Paths) -> Result<(), String> {
         }
         guard.starting = true;
         guard.error = None;
-    }
+        guard.epoch
+    };
     let result = bring_up(app, paths);
     let mut guard = lock(&state);
     guard.starting = false;
+    if guard.epoch != epoch {
+        drop(guard);
+        if let Ok(running) = result {
+            server::halt(&running.stop, &running.socket);
+        }
+        return Err("Remote access was turned off while it started".to_string());
+    }
     match result {
         Ok(running) => {
             let stop = Arc::clone(&running.stop);
@@ -305,7 +319,7 @@ fn bring_up(app: &AppHandle, paths: &Paths) -> Result<Running, String> {
         let mut guard = lock(&state);
         devices::allow_arg(&loaded(&mut guard, paths).devices)
     };
-    sidecar::reap_orphans(&sidecar::pid_file(&paths.socket));
+    sidecar::reap_orphans_once(&sidecar::pid_file(&paths.socket));
     let stop = Arc::new(AtomicBool::new(false));
     server::spawn(app.clone(), &paths.socket, Arc::clone(&stop))?;
     match sidecar::serve(&tailcat, Some(&paths.key), Some(&allow), &paths.socket) {
@@ -326,6 +340,7 @@ fn stop(app: &AppHandle) {
     let state = app.state::<RemoteState>();
     let (running, pairing) = {
         let mut guard = lock(&state);
+        guard.epoch = guard.epoch.wrapping_add(1);
         (guard.running.take(), guard.pairing.take())
     };
     drop(pairing);
@@ -655,8 +670,23 @@ pub fn autostart(app: &AppHandle) {
     let spawned = thread::Builder::new()
         .name("remote-autostart".to_string())
         .spawn(move || {
-            if let Err(err) = start(&app, &paths) {
-                log::warn!("remote: could not start: {err}");
+            // The network or tailcat may not be ready at login; keep trying
+            // while the user still wants it on.
+            let mut wait = AUTOSTART_RETRY_FIRST;
+            loop {
+                match start(&app, &paths) {
+                    Ok(()) => break,
+                    Err(err) => log::warn!("remote: could not start: {err}"),
+                }
+                let _ = app.emit(EVENT_CHANGED, ());
+                thread::sleep(wait);
+                wait = (wait * 2).min(AUTOSTART_RETRY_MAX);
+                let state = app.state::<RemoteState>();
+                let mut guard = lock(&state);
+                let wanted = loaded(&mut guard, &paths).enabled;
+                if !wanted || guard.running.is_some() || guard.starting {
+                    break;
+                }
             }
             // Test hook for driving pairing on a machine nobody can click on.
             #[cfg(debug_assertions)]

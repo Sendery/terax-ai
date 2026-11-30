@@ -35,6 +35,7 @@ class DesktopApi(
     private val port: Int,
     private val isCancelled: () -> Boolean,
     private val isTunnelAlive: () -> Boolean,
+    private val retryWindowMs: Long = 45_000L,
 ) {
     @Volatile
     private var active: HttpURLConnection? = null
@@ -70,7 +71,7 @@ class DesktopApi(
         parse: (JSONObject) -> T?,
     ): ApiResult<T> {
         val url = URL("http://$HOST:$port$path")
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RETRY_WINDOW_MS)
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(retryWindowMs)
         while (true) {
             if (isCancelled()) return ApiResult.Cancelled
             if (!isTunnelAlive()) {
@@ -191,7 +192,6 @@ class DesktopApi(
         const val CONNECT_TIMEOUT_MS = 3_000
         const val READ_TIMEOUT_MS = 20_000
         const val RETRY_INTERVAL_MS = 1_000L
-        const val RETRY_WINDOW_MS = 45_000L
         const val MAX_BODY_BYTES = 1_048_576
         const val MAX_NAME_LENGTH = 80
         const val MAX_MESSAGE_LENGTH = 300

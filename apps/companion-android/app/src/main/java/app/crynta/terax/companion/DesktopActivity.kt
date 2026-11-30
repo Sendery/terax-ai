@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -43,6 +45,13 @@ class DesktopActivity : Activity() {
     private var state = State.CONNECTING
     private var resumed = false
 
+    // A tailcat client does not find its way back to a desktop that restarted,
+    // so the activity checks the desktop itself and reopens the tunnel.
+    private val health = Handler(Looper.getMainLooper())
+    private var healthPort = 0
+    private var healthFailures = 0
+    private val healthCheck = Runnable { checkHealth() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = DesktopStore(this)
@@ -63,16 +72,22 @@ class DesktopActivity : Activity() {
         resumed = true
         webView?.onResume()
         val tunnelDead = synchronized(lock) { forward?.isAlive() != true }
-        if (state == State.CONNECTED && tunnelDead) connect()
+        if (state == State.CONNECTED && tunnelDead) {
+            connect()
+        } else if (state == State.CONNECTED) {
+            scheduleHealth(HEALTH_FIRST_MS)
+        }
     }
 
     override fun onPause() {
         resumed = false
+        health.removeCallbacks(healthCheck)
         webView?.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        health.removeCallbacks(healthCheck)
         stopTunnel()
         destroyWebView()
         super.onDestroy()
@@ -149,6 +164,7 @@ class DesktopActivity : Activity() {
     }
 
     private fun connect() {
+        health.removeCallbacks(healthCheck)
         stopTunnel()
         destroyWebView()
         val gen = synchronized(lock) { generation }
@@ -225,6 +241,9 @@ class DesktopActivity : Activity() {
         view.loadUrl("http://$TUNNEL_HOST:$port/#t=${desktop.token}")
         view.requestFocus()
         if (!resumed) view.onPause()
+        healthPort = port
+        healthFailures = 0
+        scheduleHealth(HEALTH_INTERVAL_MS)
         process.onExit { code ->
             val log = process.diagnostics()
             runOnUiThread { onTunnelExit(gen, code, log) }
@@ -237,7 +256,47 @@ class DesktopActivity : Activity() {
         showFailure(getString(R.string.desktop_tunnel_stopped, code), log, false)
     }
 
+    private fun scheduleHealth(delayMs: Long) {
+        health.removeCallbacks(healthCheck)
+        if (state == State.CONNECTED && resumed) health.postDelayed(healthCheck, delayMs)
+    }
+
+    private fun checkHealth() {
+        if (state != State.CONNECTED || !resumed) return
+        val gen = synchronized(lock) { generation }
+        val port = healthPort
+        val token = desktop.token
+        val worker = Thread({
+            val result = DesktopApi(port, { !isCurrent(gen) }, { true }, 0L).hello(token)
+            runOnUiThread { onHealth(gen, result) }
+        }, "terax-health")
+        worker.isDaemon = true
+        worker.start()
+    }
+
+    private fun onHealth(gen: Int, result: ApiResult<HelloResponse>) {
+        if (!isCurrent(gen) || state != State.CONNECTED) return
+        when (result) {
+            is ApiResult.Ok -> healthFailures = 0
+            is ApiResult.HttpError -> {
+                if (result.status == HTTP_UNAUTHORIZED) {
+                    showFailure(getString(R.string.desktop_revoked, displayName()), "", true)
+                    return
+                }
+                healthFailures = 0
+            }
+            is ApiResult.Unreachable -> healthFailures += 1
+            is ApiResult.Cancelled -> return
+        }
+        if (healthFailures >= HEALTH_FAILURES_BEFORE_RECONNECT) {
+            connect()
+        } else {
+            scheduleHealth(HEALTH_INTERVAL_MS)
+        }
+    }
+
     private fun showFailure(message: String, log: String, revoked: Boolean) {
+        health.removeCallbacks(healthCheck)
         stopTunnel()
         destroyWebView()
         state = State.FAILED
@@ -322,6 +381,9 @@ class DesktopActivity : Activity() {
         const val EXTRA_DESKTOP_ID = "desktop_id"
         private const val TUNNEL_HOST = "127.0.0.1"
         private const val HTTP_UNAUTHORIZED = 401
+        private const val HEALTH_INTERVAL_MS = 10_000L
+        private const val HEALTH_FIRST_MS = 1_000L
+        private const val HEALTH_FAILURES_BEFORE_RECONNECT = 2
 
         private fun isTunnelUrl(url: Uri, port: Int): Boolean =
             "http".equals(url.scheme, ignoreCase = true) && url.host == TUNNEL_HOST && url.port == port

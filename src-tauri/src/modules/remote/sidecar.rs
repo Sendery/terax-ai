@@ -33,13 +33,27 @@ impl Tunnel {
     }
 }
 
+/// Callers drop tunnels while holding the state lock, so the drop only signals
+/// the child and leaves the reaping to a thread.
 impl Drop for Tunnel {
     fn drop(&mut self) {
         let _ = self.child.kill();
-        let _ = self.child.wait();
-        forget_pid(&self.pids, self.child.id());
+        let child = Arc::clone(&self.child);
+        let pids = self.pids.clone();
+        let reaped = thread::Builder::new()
+            .name("remote-tailcat-reap".to_string())
+            .spawn(move || {
+                let _ = child.wait();
+                forget_pid(&pids, child.id());
+            });
+        if reaped.is_err() {
+            forget_pid(&self.pids, self.child.id());
+        }
     }
 }
+
+static PID_REGISTRY: Mutex<()> = Mutex::new(());
+static REAPED: std::sync::Once = std::sync::Once::new();
 
 /// Where the tunnels of this profile record their process ids. A Terax that
 /// dies without running its exit path (a crash, a SIGTERM) cannot stop its
@@ -67,6 +81,7 @@ fn write_pids(file: &Path, pids: &[u32]) {
 }
 
 fn remember_pid(file: &Path, pid: u32) {
+    let _guard = PID_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     let mut pids = read_pids(file);
     if !pids.contains(&pid) {
         pids.push(pid);
@@ -75,6 +90,7 @@ fn remember_pid(file: &Path, pid: u32) {
 }
 
 fn forget_pid(file: &Path, pid: u32) {
+    let _guard = PID_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     let mut pids = read_pids(file);
     pids.retain(|known| *known != pid);
     write_pids(file, &pids);
@@ -98,7 +114,13 @@ fn is_tailcat(pid: u32) -> bool {
         })
 }
 
-pub fn reap_orphans(file: &Path) {
+/// Runs once per process: later starts must not stop this run's own tunnels.
+pub fn reap_orphans_once(file: &Path) {
+    REAPED.call_once(|| reap_orphans(file));
+}
+
+fn reap_orphans(file: &Path) {
+    let _guard = PID_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     for pid in read_pids(file) {
         let Ok(raw) = i32::try_from(pid) else {
             continue;
@@ -287,6 +309,8 @@ pub fn serve(
     let child = Arc::new(
         SharedChild::spawn(&mut cmd).map_err(|e| format!("Could not start tailcat: {e}"))?,
     );
+    let pids = pid_file(Path::new(socket));
+    remember_pid(&pids, child.id());
 
     let (tx, rx) = mpsc::channel::<String>();
     if let Some(stdout) = child.take_stdout() {
@@ -328,18 +352,15 @@ pub fn serve(
     });
 
     match rx.recv_timeout(ADDRESS_TIMEOUT) {
-        Ok(address) => {
-            let pids = pid_file(Path::new(socket));
-            remember_pid(&pids, child.id());
-            Ok(Tunnel {
-                child,
-                pids,
-                address,
-            })
-        }
+        Ok(address) => Ok(Tunnel {
+            child,
+            pids,
+            address,
+        }),
         Err(_) => {
             let _ = child.kill();
             let _ = child.wait();
+            forget_pid(&pids, child.id());
             if let Some(handle) = errors {
                 let _ = handle.join();
             }

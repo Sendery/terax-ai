@@ -11,10 +11,6 @@ const MAX_NAME_CHARS: usize = 48;
 const TOKEN_HEX_CHARS: usize = 64;
 const CLIENT_KEY_PREFIX: &str = "nodekey:";
 
-fn enabled_by_default() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -25,8 +21,9 @@ pub struct Device {
     pub created_at_ms: u64,
     #[serde(default)]
     pub last_seen_at_ms: u64,
-    /// Whether the device may type into terminals and move focus.
-    #[serde(default = "enabled_by_default")]
+    /// Whether the device may type into terminals and move focus. A stored
+    /// entry without the field is read-only rather than trusted.
+    #[serde(default)]
     pub write: bool,
 }
 

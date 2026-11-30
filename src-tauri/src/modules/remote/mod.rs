@@ -74,7 +74,9 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn remote_status(app: AppHandle) -> Result<RemoteStatus, String> {
+pub async fn remote_status(app: AppHandle, window: WebviewWindow) -> Result<RemoteStatus, String> {
+    // The status carries the pairing payload, a live secret.
+    require_app_window(&window)?;
     blocking(move || platform::status(&app)).await
 }
 

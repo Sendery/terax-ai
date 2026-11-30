@@ -323,7 +323,7 @@ fn command(app: &AppHandle, device: &devices::Device, request: &Request) -> Resp
     match pi::dispatch_to_ui(app, route.event, body.command, body.payload) {
         Ok(result) => Response::json(
             200,
-            &serde_json::to_value(&result).unwrap_or_else(|_| json!({ "ok": false })),
+            &serde_json::to_value(result).unwrap_or_else(|_| json!({ "ok": false })),
         ),
         Err(err) => {
             let status = match err {
