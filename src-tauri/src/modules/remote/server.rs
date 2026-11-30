@@ -24,7 +24,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 const EVENT_REMOTE_COMMAND: &str = "terax:remote-command";
 const PROTOCOL: u8 = 1;
