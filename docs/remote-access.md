@@ -41,6 +41,7 @@ A paired device can:
 - list every terminal pane that is not private, with its tab, space, directory and the agent running in it;
 - read the last lines of a pane (the same redacted text `terminal.read` gives an agent);
 - see the agent sessions in those panes: state, pending question, recap, running tasks and pull requests;
+- open the desktop's Agent Flow (canvas, nodes, timeline and replay, source filters, layout and zoom settings, the agent inspector), the same component as the detached window, and jump from an agent to its terminal;
 - with **Can type**: type text, press Enter, and send the keys a phone keyboard lacks (Esc, Tab, arrows, Ctrl-C and others), and start a pane that has not been started yet by focusing it on the desktop.
 
 A paired device cannot open, split or close terminals, cannot reach private terminals at all, and cannot call any other Terax command.
@@ -65,7 +66,10 @@ Commands a device may send:
 | `terminal.list`, `terminal.read`, `space.list` | no | the app's command registry |
 | `terminal.focus` | yes | the app's command registry |
 | `remote.agents` | no | the remote bridge |
+| `remote.flow.snapshot`, `remote.flow.trace` | no | the remote bridge |
 | `remote.terminal.input` | yes | the remote bridge |
+
+`remote.flow.snapshot` wakes an on-demand Agent Flow source in the main window (`RemoteFlowSource`), which runs only while a phone has asked in the last 20 seconds and returns the detached window's snapshot without any run of a private shell. `remote.flow.trace` reads one transcript, and only for a session that snapshot already shows. On the phone the Agent Flow module runs unchanged; a small stand-in for Tauri's internals carries its one `invoke` (`agent_flow_trace`) to `remote.flow.trace`.
 
 `remote.terminal.input` takes `{leafId, text, submit?}` or `{leafId, key}`. Text is one line without control characters; `key` is one of a closed set of names (`enter`, `escape`, `tab`, `up`, `ctrl-c`, and so on) that map to fixed byte sequences. It exists because the registry's `terminal.send` refuses control characters by design, and a person at a terminal needs Esc and the arrows.
 
@@ -94,7 +98,7 @@ A remote terminal is a shell on the machine. Pair only devices you control, and 
 ## Limits
 
 - **The terminal is plain text.** The phone shows the redacted tail of the buffer in a monospace font scaled to fit the screen width, refreshed about once a second. Colours, the cursor and exact cell alignment for box-drawing characters arrive when the page renders the terminal engine's frames instead.
-- **No Agent Flow canvas yet.** The Agents tab is a list. The canvas needs its data source moved off Tauri IPC first.
+- **Agent Flow is read-only on the phone.** Detaching, opening a Git diff and the background shell list are desktop-only; the canvas pans with one finger and zooms with its buttons (no pinch yet).
 - **No Terax AI chat.** Conversations with the built-in agent are not exposed.
 - **Android only, arm64 only.** tailcat ships one Android binary. iOS needs a shell built on tailcat's Swift package.
 - **Foreground only.** The tunnel lives while the companion app is on screen. There are no push notifications.
