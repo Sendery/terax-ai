@@ -35,6 +35,20 @@ function takeToken(): string | null {
   return fromHash;
 }
 
+/**
+ * Asked by the Android shell when the system back button is pressed: close
+ * the open Agent Flow panel, if any, before history or the app gets it.
+ */
+(window as Window & { teraxBack?: () => boolean }).teraxBack = () => {
+  const panels = document.querySelectorAll<HTMLButtonElement>(
+    '.flow-host button[aria-label^="Close"]',
+  );
+  const top = panels[panels.length - 1];
+  if (!top) return false;
+  top.click();
+  return true;
+};
+
 // Agent Flow draws with the desktop's theme variables.
 document.documentElement.classList.add("dark");
 applyTheme(getDefaultTheme(), "dark");

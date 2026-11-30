@@ -96,10 +96,14 @@ class DesktopActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val view = webView
-        if (state == State.CONNECTED && view != null && view.canGoBack()) {
-            view.goBack()
-        } else {
+        if (state != State.CONNECTED || view == null) {
             finish()
+            return
+        }
+        // The page closes its own open panel first, then history, then the app.
+        view.evaluateJavascript("(window.teraxBack && window.teraxBack()) ? 1 : 0") { handled ->
+            if (handled == "1" || webView !== view) return@evaluateJavascript
+            if (view.canGoBack()) view.goBack() else finish()
         }
     }
 
