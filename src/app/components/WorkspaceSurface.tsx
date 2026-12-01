@@ -1,3 +1,4 @@
+import type { GroupImperativeHandle } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { LinkedTabContext } from "@/modules/tabs/LinkedTabPane";
 import { type LinkedTabs, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT } from "@/modules/tabs/lib/linkedTabs";
@@ -17,7 +18,7 @@ import {
 } from "@/modules/reader/components/ReadContextMenu";
 import type { Tab } from "@/modules/tabs";
 import { TerminalStack } from "@/modules/terminal";
-import { lazy, Suspense, type ComponentProps, type CSSProperties, useMemo, useState } from "react";
+import { lazy, Suspense, type ComponentProps, type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const AgentFlow = lazy(() => import("@/modules/agent-flow/AgentFlow"));
 
@@ -368,6 +369,13 @@ function LinkedTabDivider({ pair, onResize }: {
   pair: LinkedTabs;
   onResize: Props["onResizeTabPair"];
 }) {
+  const groupRef = useRef<GroupImperativeHandle>(null);
+  useLayoutEffect(() => {
+    const group = groupRef.current;
+    const position = group?.getLayout()["linked-left"];
+    if (position === undefined || Math.abs(position - pair.percent) < 0.11) return;
+    group?.setLayout({ "linked-left": pair.percent, "linked-right": 100 - pair.percent });
+  }, [pair.percent]);
   // Changing the default while dragging re-registers the panels and interrupts the gesture.
   const [defaultLayout] = useState(() => ({
     "linked-left": pair.percent,
@@ -377,6 +385,7 @@ function LinkedTabDivider({ pair, onResize }: {
     <div className="pointer-events-none absolute inset-x-3 inset-y-2 z-10">
       <ResizablePanelGroup
         orientation="horizontal"
+        groupRef={groupRef}
         defaultLayout={defaultLayout}
         onLayoutChange={(layout) => onResize(pair.key, layout["linked-left"])}
       >

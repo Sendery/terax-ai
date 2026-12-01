@@ -42,7 +42,8 @@ import {
   useChatLayoutStore,
   useChatStore,
 } from "@/modules/ai";
-import { AiComposerProvider } from "@/modules/ai/lib/composer";
+import { createWorkspaceCommands } from "@/modules/commands/lib/workspaceControl";
+import { AiComposerProvider, type AttachDraftFile } from "@/modules/ai/lib/composer";
 import { AiResponseActionsContext } from "@/modules/ai/components/AiResponseContextMenu";
 import { native } from "@/modules/ai/lib/native";
 import {
@@ -2258,15 +2259,15 @@ export default function App() {
     ],
   );
 
-  const handleNewSpace = useCallback(() => {
+  const handleNewSpace = useCallback((name?: string, root?: string) => {
     const { spaces, create, setActive } = useSpaces.getState();
     const meta = create({
-      name: `Space ${spaces.length + 1}`,
-      root: activeCwd ?? home ?? null,
+      name: name ?? `Space ${spaces.length + 1}`,
+      root: root ?? activeCwd ?? home ?? null,
       env: workspaceEnv,
     });
     setActiveSpaceForNewTabs(meta.id);
-    newTab(activeCwd ?? undefined);
+    newTab(root ?? activeCwd ?? undefined);
     setActive(meta.id);
     return meta.id;
   }, [activeCwd, home, workspaceEnv, newTab, setActiveSpaceForNewTabs]);
@@ -2447,7 +2448,31 @@ export default function App() {
     ],
   );
 
+  const attachDraftFileRef = useRef<AttachDraftFile | null>(null);
+  const registerAttachment = useCallback((handler: AttachDraftFile | null) => {
+    attachDraftFileRef.current = handler;
+  }, []);
+  const refreshSourceControl = sourceControl.refresh;
+  const workspaceHandlers = useMemo(() => createWorkspaceCommands({
+    tabs: () => tabsRef.current,
+    linkTabs: linkTabPair,
+    unlinkTabs: unlinkTabPair,
+    resizeTabs: resizeTabPair,
+    showFlow: onOpenAgentFlow,
+    closeFlowTab: closeAgentFlowTab,
+    createSpace: handleNewSpace,
+    deleteSpace: handleDeleteSpace,
+    attachFile: (path) => {
+      const attach = attachDraftFileRef.current;
+      if (!attach) throw new Error("Chat composer is unavailable");
+      return attach(path);
+    },
+    refreshGit: () => { void refreshSourceControl({ remote: "never" }).catch(() => {}); },
+  }), [linkTabPair, unlinkTabPair, resizeTabPair, onOpenAgentFlow, closeAgentFlowTab,
+    handleNewSpace, handleDeleteSpace, refreshSourceControl]);
+
   const controlHandlers = useControlHandlers({
+    workspaceHandlers,
     tabsRef,
     activeIdRef,
     terminalRefs,
@@ -3468,7 +3493,7 @@ export default function App() {
 
   return (
     <AiResponseActionsContext.Provider value={chatResponseActions}>
-      <AiComposerProvider>{shell}</AiComposerProvider>
+      <AiComposerProvider registerAttachment={registerAttachment}>{shell}</AiComposerProvider>
     </AiResponseActionsContext.Provider>
   );
 }

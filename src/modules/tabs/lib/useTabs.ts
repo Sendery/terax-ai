@@ -499,6 +499,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
       setTabs(next);
       setActiveId(leftId);
     }
+    return next !== current;
   }, [setTabs]);
   const unlinkTabPair = useCallback((tabId: number) => {
     setTabs((current) => unlinkTabs(current, tabId));

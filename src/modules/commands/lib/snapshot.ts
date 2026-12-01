@@ -1,3 +1,4 @@
+import { indexLinkedTabs } from "@/modules/tabs/lib/linkedTabs";
 import { fileRenderKind, resolveViewMode, type ViewMode } from "@/modules/renderable/viewMode";
 import { leafIds } from "@/modules/terminal";
 import type { SidebarViewId } from "@/modules/sidebar";
@@ -177,6 +178,7 @@ export type SnapshotTtsInput = {
 };
 
 export type AppSnapshot = {
+  linkedTabs?: { leftId: number; rightId: number; percent: number }[];
   version: 1;
   activeTabId: number | null;
   activeSpaceId: string | null;
@@ -452,7 +454,12 @@ function withReaderPanel(
 }
 
 export function buildAppSnapshot(input: AppSnapshotInput): AppSnapshot {
+  const linkedTabs = [...indexLinkedTabs(input.tabs)]
+    .flatMap(([tabId, pair]) => tabId === pair.leftId
+      ? [{ leftId: pair.leftId, rightId: pair.rightId, percent: pair.percent }]
+      : []);
   return {
+    ...(linkedTabs.length ? { linkedTabs } : {}),
     version: 1,
     activeTabId: input.activeTabId,
     activeSpaceId: input.activeSpaceId,

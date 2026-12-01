@@ -1,3 +1,4 @@
+import type { FlowControl } from "@/modules/agent-flow/flowControl";
 import type { FlowBranch } from "@/modules/agent-flow/scene";
 import type { FlowData } from "@/modules/agent-flow/useFlowData";
 
@@ -15,6 +16,7 @@ export type FlowWindowRequest =
 export type FlowWindowSnapshot = {
   data: Omit<FlowData, "hidden">;
   background?: FlowBranch;
+  control?: FlowControl;
 };
 
 export function windowSnapshot(data: FlowData, background?: FlowBranch): FlowWindowSnapshot {

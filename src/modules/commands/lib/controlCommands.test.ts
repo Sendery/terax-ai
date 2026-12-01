@@ -9,6 +9,23 @@ import { describeCommands, validateCommandRequest } from "./registry";
 
 function handlers(): ControlHandlers {
   return {
+    "tab.link": vi.fn(() => "tab.link"),
+    "tab.unlink": vi.fn(() => "tab.unlink"),
+    "tab.resizeLinked": vi.fn(() => "tab.resizeLinked"),
+    "agent-flow.show": vi.fn(() => "agent-flow.show"),
+    "agent-flow.filter": vi.fn(() => "agent-flow.filter"),
+    "agent-flow.replay": vi.fn(() => "agent-flow.replay"),
+    "chat.attachFile": vi.fn(() => "chat.attachFile"),
+    "chat.responses": vi.fn(() => "chat.responses"),
+    "chat.readResponse": vi.fn(() => "chat.readResponse"),
+    "space.create": vi.fn(() => "space.create"),
+    "space.rename": vi.fn(() => "space.rename"),
+    "space.remove": vi.fn(() => "space.remove"),
+    "git.status": vi.fn(() => "git.status"),
+    "git.stage": vi.fn(() => "git.stage"),
+    "git.unstage": vi.fn(() => "git.unstage"),
+    "git.commit": vi.fn(() => "git.commit"),
+    "git.push": vi.fn(() => "git.push"),
     listTerminals: vi.fn(() => "listTerminals"),
     readTerminal: vi.fn(() => "readTerminal"),
     openTerminal: vi.fn(() => "openTerminal"),

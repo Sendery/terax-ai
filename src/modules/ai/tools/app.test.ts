@@ -22,7 +22,10 @@ describe("appCommandNeedsApproval", () => {
 
   it("only names real registry commands", () => {
     const risky = COMMAND_IDS.filter((id) => appCommandNeedsApproval(id));
-    expect(risky.length).toBe(24);
+    expect(risky.length).toBe(30);
+    expect(risky).toEqual(expect.arrayContaining([
+      "git.stage", "git.unstage", "git.commit", "git.push", "space.create", "space.remove",
+    ]));
   });
 
   it("asks before anything that runs shell input or ends a shell", () => {

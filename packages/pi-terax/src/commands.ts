@@ -96,6 +96,23 @@ export const TERAX_COMMAND_IDS = [
   "reader.dock",
   "reader.delete",
   "reader.generate",
+  "tab.link",
+  "tab.unlink",
+  "tab.resizeLinked",
+  "agent-flow.show",
+  "agent-flow.filter",
+  "agent-flow.replay",
+  "chat.attachFile",
+  "chat.responses",
+  "chat.readResponse",
+  "space.create",
+  "space.rename",
+  "space.remove",
+  "git.status",
+  "git.stage",
+  "git.unstage",
+  "git.commit",
+  "git.push",
 ] as const;
 
 export type TeraxCommandId = (typeof TERAX_COMMAND_IDS)[number];

@@ -141,6 +141,17 @@ async fn open_agent_flow_window(app: tauri::AppHandle, window: WebviewWindow) ->
     Ok(())
 }
 
+#[tauri::command]
+async fn close_agent_flow_window(app: tauri::AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Agent Flow can only be docked from the main window".into());
+    }
+    if let Some(detached) = app.get_webview_window("agent-flow") {
+        detached.close().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// Detachable floating notes window. Always-on-top but deliberately NOT focused
 /// on open/reuse, so the user keeps interacting with the terminal in the main
 /// window. Singleton by the stable "notes" label.
@@ -395,6 +406,7 @@ pub fn run() {
             fs::tree::list_subdirs,
             fs::tree::fs_read_dir,
             fs::file::fs_read_file,
+            fs::file::fs_read_chat_attachment,
             fs::file::fs_write_file,
             fs::file::fs_stat,
             fs::file::fs_canonicalize,
@@ -472,6 +484,7 @@ pub fn run() {
             get_launch_dir,
             open_settings_window,
             open_agent_flow_window,
+            close_agent_flow_window,
             open_notes_window,
             close_notes_window,
             open_terminal_lab_window,

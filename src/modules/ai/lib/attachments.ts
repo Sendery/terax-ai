@@ -66,6 +66,17 @@ export async function readChatAttachment(file: File): Promise<FileAttachment> {
   return { id, name, kind: "text", mediaType: file.type || "text/plain", text, size: file.size };
 }
 
+export function chatAttachmentMime(buffer: ArrayBuffer): string {
+  const b = new Uint8Array(buffer);
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if ([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((n, i) => b[i] === n)) return "image/png";
+  const decoder = new TextDecoder();
+  const header = decoder.decode(b.subarray(0, 6));
+  if (header === "GIF87a" || header === "GIF89a") return "image/gif";
+  if (header.startsWith("RIFF") && decoder.decode(b.subarray(8, 12)) === "WEBP") return "image/webp";
+  return "text/plain";
+}
+
 export function cliAcceptsImages(id: CliAgentId): boolean {
   return id === "pi" || id === "codex" || id === "claude";
 }

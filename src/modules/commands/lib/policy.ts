@@ -112,6 +112,23 @@ export const COMMAND_POLICY: Record<CommandId, CommandPolicy> = {
   "reader.dock": "act",
   "reader.delete": "approve",
   "reader.generate": "act",
+  "tab.link": "act",
+  "tab.unlink": "act",
+  "tab.resizeLinked": "act",
+  "agent-flow.show": "act",
+  "agent-flow.filter": "act",
+  "agent-flow.replay": "act",
+  "chat.attachFile": "act",
+  "chat.responses": "read",
+  "chat.readResponse": "act",
+  "space.create": "approve",
+  "space.rename": "act",
+  "space.remove": "approve",
+  "git.status": "read",
+  "git.stage": "approve",
+  "git.unstage": "approve",
+  "git.commit": "approve",
+  "git.push": "approve",
 };
 
 /**

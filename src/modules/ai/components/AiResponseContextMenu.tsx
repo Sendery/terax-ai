@@ -5,7 +5,8 @@ import { isSecondaryClick } from "@/modules/terminal/lib/pointer";
 import { TerminalContextMenu } from "@/modules/terminal/TerminalContextMenu";
 import { createContext, type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
-import { openStored, playReader, setReaderVoice, toggleReader } from "@/modules/reader/lib/player";
+import { playResponseAudio } from "@/modules/ai/lib/responseAudio";
+import { toggleReader } from "@/modules/reader/lib/player";
 import { useReaderStore } from "@/modules/reader/store/readerStore";
 import { AudioWave01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -48,14 +49,7 @@ export function AiResponseContextMenu({ actions, onPaste, text, streaming, child
     startingRef.current = true;
     setStarting(true);
     try {
-      const entry = await openStored({ text: source });
-      setDocId(entry.id);
-      if (voiceId) {
-        await setReaderVoice(entry.id, voiceId);
-        await playReader(entry.id);
-      } else {
-        await toggleReader(entry.id);
-      }
+      setDocId(await playResponseAudio(source, voiceId, true));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not read the response aloud.");
     } finally {
