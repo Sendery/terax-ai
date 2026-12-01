@@ -31,6 +31,17 @@ describe("pr-review tabs in a space", () => {
     });
   });
 
+  it("restores exact revisions and the direct comparison mode", () => {
+    const base = "a".repeat(40);
+    const head = "b".repeat(40);
+    expect(roundTrip([review({ base, head, compareMode: "direct" })])[0]).toMatchObject({
+      base,
+      head,
+      compareMode: "direct",
+      title: "Compare aaaaaaaa → bbbbbbbb",
+    });
+  });
+
   it("comes back cold so the review is not rebuilt until it is opened", () => {
     expect(roundTrip([review()])[0]).toMatchObject({ cold: true });
   });

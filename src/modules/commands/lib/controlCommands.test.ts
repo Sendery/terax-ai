@@ -26,6 +26,7 @@ function handlers(): ControlHandlers {
     "git.unstage": vi.fn(() => "git.unstage"),
     "git.commit": vi.fn(() => "git.commit"),
     "git.push": vi.fn(() => "git.push"),
+    openGitComparison: vi.fn(() => "openGitComparison"),
     listTerminals: vi.fn(() => "listTerminals"),
     readTerminal: vi.fn(() => "readTerminal"),
     openTerminal: vi.fn(() => "openTerminal"),
@@ -113,6 +114,15 @@ describe("control command validation", () => {
     expect(validateControlPayload("chat.layout", { mode: "bottom", show: false }).ok).toBe(true);
     expect(validateControlPayload("chat.layout", { mode: "top" }).ok).toBe(false);
     expect(validateControlPayload("chat.layout", {}).ok).toBe(false);
+  });
+
+  it("accepts exact comparison endpoints and refuses revision syntax", () => {
+    const payload = { repoRoot: "/repo/worktree", base: "origin/main", head: "abc123", compareMode: "direct" };
+    expect(validateControlPayload("git.compare.open", payload)).toEqual({ ok: true, value: payload });
+    for (const head of ["--all", "main..topic", "HEAD~1", "topic:file", "main@{1}"]) {
+      expect(validateControlPayload("git.compare.open", { ...payload, head }).ok).toBe(false);
+    }
+    expect(validateControlPayload("git.compare.open", { ...payload, compareMode: "unknown" }).ok).toBe(false);
   });
 
   it("requires an edit to actually change something", () => {

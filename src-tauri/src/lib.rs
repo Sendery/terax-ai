@@ -446,6 +446,7 @@ pub fn run() {
             git::commands::git_commit_file_diff,
             git::commands::git_branches,
             git::commands::git_range_summary,
+            git::commands::git_range_log,
             git::commands::git_range_file_diff,
             git::commands::git_remote_url,
             shell::shell_run_command,

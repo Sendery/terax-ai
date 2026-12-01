@@ -196,6 +196,10 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         command: "git.diff.open",
         summary: "Open the working-tree (+) or staged (-) diff of one file.",
       },
+      open_git_comparison: {
+        command: "git.compare.open",
+        summary: "Show a branch, worktree HEAD or commit range with changed files and per-commit diffs.",
+      },
       open_git_history: {
         command: "git.history.open",
         summary: "Open the commit graph of a repository.",

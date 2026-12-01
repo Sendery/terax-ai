@@ -5,6 +5,25 @@ import { useSpaces } from "@/modules/spaces";
 import type { Tab } from "@/modules/tabs";
 import { createWorkspaceCommands } from "./workspaceControl";
 
+const responseFixture = vi.hoisted(() => ({
+  chat: { status: "streaming", messages: [
+    { id: "done", role: "assistant", parts: [{ type: "text", text: "Completed response" }] },
+    { id: "pending", role: "assistant", parts: [{ type: "text", text: "Still streaming" }] },
+  ] },
+  playResponse: vi.fn(async () => "reader-id"),
+}));
+
+vi.mock("@/modules/ai/store/chatStore", () => ({
+  useChatStore: { getState: () => ({ activeSessionId: "chat" }) },
+}));
+vi.mock("@/modules/ai/store/chatRuntime", () => ({
+  getOrCreateChat: () => responseFixture.chat,
+}));
+vi.mock("@/modules/ai/lib/responseAudio", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/modules/ai/lib/responseAudio")>(),
+  playResponseAudio: responseFixture.playResponse,
+}));
+
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@/modules/editor/lib/diffCache", () => ({ invalidateRepoDiffs: vi.fn() }));
 vi.mock("@/modules/spaces", () => ({
@@ -61,6 +80,19 @@ describe("workspace controls", () => {
     expect(() => commands["space.remove"]({ spaceId: useSpaces.getState().activeId! })).toThrow();
     expect(host.deleteSpace).not.toHaveBeenCalled();
     expect(useFlowControl.getState().filter).toBeUndefined();
+  });
+
+  it("shows completed response IDs and reads the selected response through Reader", async () => {
+    const { commands } = fixture();
+    await expect(commands["chat.responses"](undefined)).resolves.toEqual({
+      responses: [{ id: "done", characters: 18 }],
+    });
+    await expect(commands["chat.readResponse"]({ messageId: "pending" }))
+      .rejects.toMatchObject({ code: "command_failed" });
+    await expect(commands["chat.readResponse"]({ voiceId: "test-voice" })).resolves.toEqual({
+      docId: "reader-id", messageId: "done",
+    });
+    expect(responseFixture.playResponse).toHaveBeenCalledWith("Completed response", "test-voice");
   });
 
   it("rejects escaping paths and stages a safe explicit file through the native API", async () => {

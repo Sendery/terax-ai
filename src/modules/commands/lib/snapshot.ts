@@ -1,4 +1,5 @@
 import { indexLinkedTabs } from "@/modules/tabs/lib/linkedTabs";
+import type { GitComparisonMode } from "@/modules/pr-review/lib/comparison";
 import { fileRenderKind, resolveViewMode, type ViewMode } from "@/modules/renderable/viewMode";
 import { leafIds } from "@/modules/terminal";
 import type { SidebarViewId } from "@/modules/sidebar";
@@ -117,6 +118,7 @@ export type SnapshotTab =
       head: string;
       /** Branch it is compared against. */
       base: string;
+      compareMode?: GitComparisonMode;
       color?: TabColor;
     }
   | {
@@ -410,6 +412,7 @@ function serializeTab(tab: Tab): SnapshotTab {
       repoRoot: tab.repoRoot,
       head: tab.head,
       base: tab.base,
+      ...(tab.compareMode && { compareMode: tab.compareMode }),
       ...(tab.color ? { color: tab.color } : {}),
     };
   }

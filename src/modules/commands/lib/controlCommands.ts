@@ -1,4 +1,9 @@
 import { WORKSPACE_COMMAND_IDS, WORKSPACE_COMMAND_SPECS, type WorkspaceCommandId, type WorkspaceCommandHandlers, type WorkspaceCommandPayloads } from "./workspaceCommands";
+import {
+  GIT_COMPARISON_MODES,
+  type GitComparisonMode,
+  isGitComparisonRef,
+} from "@/modules/pr-review/lib/comparison";
 import { checkShellCommand } from "@/modules/ai/lib/security";
 import { CHAT_LAYOUT_MODES, type ChatLayoutMode } from "@/modules/ai/lib/chatLayout";
 import { WATCH_ACTIONS, type WatchAction } from "@/modules/watchers/lib/watch";
@@ -33,6 +38,7 @@ export const CONTROL_COMMAND_IDS = [
   "watch.setEnabled",
   "watch.run",
   "chat.layout",
+  "git.compare.open",
   "reader.open",
   "reader.list",
   "reader.state",
@@ -112,6 +118,12 @@ export type ControlPayloads = WorkspaceCommandPayloads & {
   "watch.setEnabled": { id: string; enabled: boolean };
   "watch.run": { id: string };
   "chat.layout": { mode: ChatLayoutMode; show?: boolean };
+  "git.compare.open": {
+    repoRoot: string;
+    base?: string;
+    head?: string;
+    compareMode?: GitComparisonMode;
+  };
   "reader.open": {
     text?: string;
     path?: string;
@@ -179,6 +191,7 @@ export type ControlHandlers = WorkspaceCommandHandlers & {
   removeWatch: (payload: ControlPayloads["watch.remove"]) => Reply;
   setWatchEnabled: (payload: ControlPayloads["watch.setEnabled"]) => Reply;
   runWatch: (payload: ControlPayloads["watch.run"]) => Reply;
+  openGitComparison: (payload: ControlPayloads["git.compare.open"]) => Reply;
   setChatLayout: (payload: ControlPayloads["chat.layout"]) => Reply;
   openReader: (payload: ControlPayloads["reader.open"]) => Reply;
   listReader: () => Reply;
@@ -517,6 +530,44 @@ const CONTROL_SPECS: Record<ControlCommandId, ControlSpec> = {
         type: "boolean",
         required: false,
         description: "Show the chat after placing it (default true); false hides it.",
+      },
+    ],
+  },
+  "git.compare.open": {
+    description:
+      "Open a Git comparison for an authorized repository or worktree. Browse the full file diff and each commit on head. Reads local refs without fetching or changing the checkout.",
+    params: [
+      {
+        name: "repoRoot",
+        type: "string",
+        required: true,
+        description: "Authorized repository or worktree directory.",
+        nonEmpty: true,
+        typed: true,
+        maxLength: 4096,
+      },
+      {
+        name: "base",
+        type: "string",
+        required: false,
+        description: "Base branch, tag or commit SHA. Defaults to the repository's base branch.",
+        nonEmpty: true,
+        maxLength: 255,
+      },
+      {
+        name: "head",
+        type: "string",
+        required: false,
+        description: "Head branch, tag or commit SHA. Defaults to HEAD of the selected worktree.",
+        nonEmpty: true,
+        maxLength: 255,
+      },
+      {
+        name: "compareMode",
+        type: "enum",
+        required: false,
+        description: "merge-base (default) compares from the common ancestor. direct compares the exact endpoints.",
+        values: [...GIT_COMPARISON_MODES],
       },
     ],
   },
@@ -876,6 +927,13 @@ export function validateControlPayload(
       message: `${id} requires at least one of: ${spec.anyOf.join(", ")}`,
     };
 
+  if (id === "git.compare.open") {
+    for (const key of ["base", "head"] as const) {
+      if (value[key] !== undefined && !isGitComparisonRef(value[key])) {
+        return { ok: false, message: `git.compare.open ${key} requires a ref name or commit SHA` };
+      }
+    }
+  }
   if (
     id === "terminal.send" &&
     value.submit !== false &&
@@ -934,6 +992,8 @@ export function dispatchControlCommand(
       return handlers.runWatch(p);
     case "chat.layout":
       return handlers.setChatLayout(p);
+    case "git.compare.open":
+      return handlers.openGitComparison(p);
     case "reader.open":
       return handlers.openReader(p);
     case "reader.list":

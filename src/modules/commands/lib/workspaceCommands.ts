@@ -88,7 +88,7 @@ export const WORKSPACE_COMMAND_SPECS = {
   "chat.attachFile": {
     description: "Attach an authorized local image or UTF-8 file to the active chat draft without sending it.",
     params: [
-      { name: "path", type: "string", required: true, description: "Chat: authorized file path. Git: path relative to the worktree root.", maxLength: 4096, nonEmpty: true, typed: true },
+      { name: "path", type: "string", required: true, description: "Authorized local image or UTF-8 file path.", maxLength: 4096, nonEmpty: true, typed: true },
     ],
   },
   "chat.responses": {
@@ -133,14 +133,14 @@ export const WORKSPACE_COMMAND_SPECS = {
     description: "Stage an explicit path relative to the Git worktree root.",
     params: [
       { name: "repoRoot", type: "string", required: true, description: "Authorized Git repository or worktree directory.", maxLength: 4096, nonEmpty: true, typed: true },
-      { name: "path", type: "string", required: true, description: "Chat: authorized file path. Git: path relative to the worktree root.", maxLength: 4096, nonEmpty: true, typed: true },
+      { name: "path", type: "string", required: true, description: "Relative file path within the requested worktree.", maxLength: 4096, nonEmpty: true, typed: true },
     ],
   },
   "git.unstage": {
     description: "Unstage an explicit path while keeping the working file.",
     params: [
       { name: "repoRoot", type: "string", required: true, description: "Authorized Git repository or worktree directory.", maxLength: 4096, nonEmpty: true, typed: true },
-      { name: "path", type: "string", required: true, description: "Chat: authorized file path. Git: path relative to the worktree root.", maxLength: 4096, nonEmpty: true, typed: true },
+      { name: "path", type: "string", required: true, description: "Relative file path within the requested worktree.", maxLength: 4096, nonEmpty: true, typed: true },
     ],
   },
   "git.commit": {

@@ -1,3 +1,4 @@
+import type { ControlHandlers } from "@/modules/commands/lib/controlCommands";
 import { STARTER_GRAPH } from "@/modules/graphx/lib/document";
 import type { GraphPlacement } from "@/modules/graphx/lib/document";
 import {
@@ -319,7 +320,7 @@ export default function App() {
     openReaderTab,
     openAgentFlowTab,
     closeAgentFlowTab,
-    setPrReviewBase,
+    setPrReviewComparison,
     moveTab,
     setTabPinned,
     closeTab,
@@ -1917,13 +1918,6 @@ export default function App() {
     groups: graphSourceGroups,
   } = useResolvedSession(graphAgentHint, graphBinding, terminalSources);
 
-  const handlePrReviewBaseChange = useCallback(
-    (tabId: number, base: string) => {
-      setPrReviewBase(tabId, base);
-    },
-    [setPrReviewBase],
-  );
-
   const handleReaderTitle = useCallback(
     (tabId: number, title: string) => {
       updateTab(tabId, { title });
@@ -2471,12 +2465,38 @@ export default function App() {
   }), [linkTabPair, unlinkTabPair, resizeTabPair, onOpenAgentFlow, closeAgentFlowTab,
     handleNewSpace, handleDeleteSpace, refreshSourceControl]);
 
+  const openGitComparison = useCallback<ControlHandlers["openGitComparison"]>(async ({
+    repoRoot, base, head = "HEAD", compareMode = "merge-base",
+  }) => {
+    const spaceId = useSpaces.getState().activeId;
+    try {
+      const safety = await checkReadableCanonical(repoRoot, (path) => native.canonicalize(path));
+      if (!safety.ok) throw new Error(safety.reason);
+      if (useSpaces.getState().activeId !== spaceId) throw new Error("The active space changed");
+      const repo = await native.gitResolveRepo(safety.canonical);
+      if (!repo) throw new Error("No Git repository at the requested path");
+      if (useSpaces.getState().activeId !== spaceId) throw new Error("The active space changed");
+      const targetBase = base ?? (await native.gitBranches(repo.repoRoot)).defaultBase;
+      if (!targetBase) throw new Error("No default base branch. Specify a base ref or commit.");
+      if (useSpaces.getState().activeId !== spaceId) throw new Error("The active space changed");
+      const tabId = openPrReviewTab({ repoRoot: repo.repoRoot, base: targetBase, head, compareMode });
+      showSidebar("source-control");
+      return { tabId, repoRoot: repo.repoRoot, base: targetBase, head, compareMode };
+    } catch (error) {
+      throw {
+        code: "command_failed",
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }, [openPrReviewTab, showSidebar]);
+
   const controlHandlers = useControlHandlers({
     workspaceHandlers,
     tabsRef,
     activeIdRef,
     terminalRefs,
     newTab,
+    openGitComparison,
     setActiveId,
     focusPane,
     splitActivePane,
@@ -3225,7 +3245,7 @@ export default function App() {
                         onAiDiffAccept={(id) => respondToApproval(id, true)}
                         onAiDiffReject={(id) => respondToApproval(id, false)}
                         onOpenCommitFile={openCommitFileDiffTab}
-                        onPrReviewBaseChange={handlePrReviewBaseChange}
+                        onPrReviewComparisonChange={setPrReviewComparison}
                         onReaderClose={(id) => void handleClose(id)}
                         onReaderTitle={handleReaderTitle}
                         readerDock={readerDockBinding}

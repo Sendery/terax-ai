@@ -450,7 +450,13 @@ export function AiComposerProvider({ children, registerAttachment }: ProviderPro
     files,
     addFiles,
     pasteFromClipboard,
-    attachFileByPath: async (path) => { await attachFileByPath(path); },
+    attachFileByPath: async (path) => {
+      try {
+        await attachFileByPath(path);
+      } catch (error) {
+        toast.error(String(error));
+      }
+    },
     removeFile,
     pickedSnippets,
     addSnippet,

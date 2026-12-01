@@ -87,6 +87,7 @@ export const TERAX_COMMAND_IDS = [
   "watch.setEnabled",
   "watch.run",
   "chat.layout",
+  "git.compare.open",
   "reader.open",
   "reader.list",
   "reader.state",

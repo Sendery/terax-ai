@@ -37,6 +37,7 @@ export const COMMAND_POLICY: Record<CommandId, CommandPolicy> = {
   "tab.move": "act",
   "tab.setPinned": "act",
   "git.diff.open": "act",
+  "git.compare.open": "act",
   "git.history.open": "act",
   "git.commitFile.open": "act",
   "search.content": "read",

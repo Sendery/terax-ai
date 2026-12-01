@@ -2,9 +2,9 @@ use tauri::{AppHandle, Manager};
 
 use crate::modules::git::operations;
 use crate::modules::git::types::{
-    DiscardEntry, GitBranchList, GitCommitFileChange, GitCommitResult, GitDiffContentResult,
-    GitDiffResult, GitLogEntry, GitPanelSnapshot, GitPushResult, GitRangeSummary, GitRepoInfo,
-    GitStatusSnapshot,
+    DiscardEntry, GitBranchList, GitCommitFileChange, GitCommitResult, GitComparisonMode,
+    GitDiffContentResult, GitDiffResult, GitLogEntry, GitPanelSnapshot, GitPushResult,
+    GitRangeSummary, GitRepoInfo, GitStatusSnapshot,
 };
 use crate::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
 
@@ -286,12 +286,39 @@ pub async fn git_range_summary(
     repo_root: String,
     base: String,
     head: String,
+    compare_mode: Option<GitComparisonMode>,
     workspace: Option<WorkspaceEnv>,
     app: AppHandle,
 ) -> Result<GitRangeSummary, String> {
     let workspace = WorkspaceEnv::from_option(workspace);
     blocking(app, move |r| {
-        operations::range_summary(r, &repo_root, &base, &head, &workspace).map_err(Into::into)
+        operations::range_summary(
+            r,
+            &repo_root,
+            &base,
+            &head,
+            compare_mode.unwrap_or_default(),
+            &workspace,
+        )
+        .map_err(Into::into)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn git_range_log(
+    repo_root: String,
+    base_sha: String,
+    head_sha: String,
+    offset: u32,
+    limit: u32,
+    workspace: Option<WorkspaceEnv>,
+    app: AppHandle,
+) -> Result<Vec<GitLogEntry>, String> {
+    let workspace = WorkspaceEnv::from_option(workspace);
+    blocking(app, move |r| {
+        operations::range_log(r, &repo_root, &base_sha, &head_sha, offset, limit, &workspace)
+            .map_err(Into::into)
     })
     .await
 }

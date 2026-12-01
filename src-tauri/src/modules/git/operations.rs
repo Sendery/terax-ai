@@ -9,11 +9,10 @@ use crate::modules::git::process::{
     read_text_file, run_git,
 };
 use crate::modules::git::types::{
-    DiscardEntry, GitChangedFile, GitCommitFileChange, GitCommitResult, GitDiffContentResult,
-    GitBranchList, GitDiffResult, GitLogEntry, GitOutput, GitPanelSnapshot, GitPushResult,
-    GitRangeFile, GitRangeSummary, GitRef,
-    GitRefKind, GitRepoInfo,
-    GitStatusSnapshot, TextSource, DEFAULT_TIMEOUT_SECS, NETWORK_TIMEOUT_SECS,
+    DiscardEntry, GitBranchList, GitChangedFile, GitCommitFileChange, GitCommitResult,
+    GitComparisonMode, GitDiffContentResult, GitDiffResult, GitLogEntry, GitOutput,
+    GitPanelSnapshot, GitPushResult, GitRangeFile, GitRangeSummary, GitRef, GitRefKind,
+    GitRepoInfo, GitStatusSnapshot, TextSource, DEFAULT_TIMEOUT_SECS, NETWORK_TIMEOUT_SECS,
 };
 use crate::modules::git::utils::{
     authorized_repo_root, canonical_dir, resolve_within_repo, split_upstream, ResolvedGitDirectory,
@@ -1786,30 +1785,85 @@ fn pick_default_base(
         .cloned()
 }
 
-/// What `head` adds on top of `base`, as a pull request would show it.
-///
-/// The diff is taken from the merge base, not from the tip of `base`, so
-/// commits that landed on the base branch after this one forked do not appear
-/// as changes the author made.
+fn resolve_commit(repo: &ResolvedGitDirectory, revision: &str) -> Result<String> {
+    if !ref_is_safe(revision) {
+        return Err(GitError::command("git rev-parse", "invalid revision"));
+    }
+    git_stdout_line_opt(
+        &repo.workspace,
+        &repo.git_path,
+        [
+            "rev-parse",
+            "--verify",
+            &format!("{revision}^{{commit}}"),
+        ],
+    )?
+    .filter(|sha| is_full_commit_id(sha))
+    .ok_or_else(|| GitError::command("git rev-parse", format!("commit not found: {revision}")))
+}
+
+fn is_full_commit_id(sha: &str) -> bool {
+    matches!(sha.len(), 40 | 64) && sha_is_safe(sha)
+}
+
+pub fn range_log(
+    registry: &WorkspaceRegistry,
+    repo_root: &str,
+    base_sha: &str,
+    head_sha: &str,
+    offset: u32,
+    limit: u32,
+    workspace: &WorkspaceEnv,
+) -> Result<Vec<GitLogEntry>> {
+    let repo = authorized_repo_root(registry, repo_root, workspace)?;
+    if !is_full_commit_id(base_sha) || !is_full_commit_id(head_sha) {
+        return Err(GitError::command("git log", "invalid comparison commit"));
+    }
+    // Pinned commits and topological order keep pages stable when a ref moves.
+    let output = run_git(
+        &repo.workspace,
+        Some(&repo.git_path),
+        [
+            "log",
+            "--no-color",
+            "--topo-order",
+            "--no-show-signature",
+            &format!("--max-count={}", limit.clamp(1, MAX_LOG_LIMIT)),
+            &format!("--skip={offset}"),
+            "--format=%x1e%H%x1f%an%x1f%ae%x1f%at%x1f%P%x1f%x1f%s%x1f",
+            &format!("{base_sha}..{head_sha}"),
+            "--",
+        ],
+        DEFAULT_TIMEOUT_SECS,
+    )?;
+    ensure_success(&output, "could not read comparison commits")?;
+    if output.truncated {
+        return Err(GitError::command("git log", "comparison commits exceeded the output limit"));
+    }
+    Ok(parse_log_records(&String::from_utf8_lossy(&output.stdout)))
+}
+
 pub fn range_summary(
     registry: &WorkspaceRegistry,
     repo_root: &str,
     base: &str,
     head: &str,
+    compare_mode: GitComparisonMode,
     workspace: &WorkspaceEnv,
 ) -> Result<GitRangeSummary> {
     let repo_root = authorized_repo_root(registry, repo_root, workspace)?;
     ensure_git_available(&repo_root.workspace)?;
-    if !ref_is_safe(base) || !ref_is_safe(head) {
-        return Err(GitError::command("git diff", "invalid branch name"));
-    }
-
-    let merge_base = git_stdout_line_opt(
-        &repo_root.workspace,
-        &repo_root.git_path,
-        ["merge-base", base, head],
-    )?
-    .ok_or_else(|| GitError::command("git merge-base", "branches share no history"))?;
+    let base_sha = resolve_commit(&repo_root, base)?;
+    let head_sha = resolve_commit(&repo_root, head)?;
+    let diff_base = match compare_mode {
+        GitComparisonMode::Direct => base_sha.clone(),
+        GitComparisonMode::MergeBase => git_stdout_line_opt(
+            &repo_root.workspace,
+            &repo_root.git_path,
+            ["merge-base", &base_sha, &head_sha],
+        )?
+        .ok_or_else(|| GitError::command("git merge-base", "revisions share no history"))?,
+    };
 
     let counts = git_stdout_line_opt(
         &repo_root.workspace,
@@ -1818,10 +1872,11 @@ pub fn range_summary(
             "rev-list",
             "--left-right",
             "--count",
-            &format!("{base}...{head}"),
+            &format!("{base_sha}...{head_sha}"),
+            "--",
         ],
     )?
-    .unwrap_or_default();
+    .ok_or_else(|| GitError::command("git rev-list", "could not count comparison commits"))?;
     let (ahead, behind) = parse_ahead_behind(&counts);
 
     let name_status = run_git(
@@ -1830,11 +1885,14 @@ pub fn range_summary(
         [
             OsStr::new("diff"),
             OsStr::new("--no-color"),
+            OsStr::new("--no-ext-diff"),
+            OsStr::new("--no-textconv"),
             OsStr::new("--name-status"),
             OsStr::new("-M"),
             OsStr::new("-z"),
-            OsStr::new(&merge_base),
-            OsStr::new(head),
+            OsStr::new(&diff_base),
+            OsStr::new(&head_sha),
+            OsStr::new("--"),
         ],
         DEFAULT_TIMEOUT_SECS,
     )?;
@@ -1845,20 +1903,26 @@ pub fn range_summary(
         [
             OsStr::new("diff"),
             OsStr::new("--no-color"),
+            OsStr::new("--no-ext-diff"),
+            OsStr::new("--no-textconv"),
             OsStr::new("--numstat"),
             OsStr::new("-M"),
             OsStr::new("-z"),
-            OsStr::new(&merge_base),
-            OsStr::new(head),
+            OsStr::new(&diff_base),
+            OsStr::new(&head_sha),
+            OsStr::new("--"),
         ],
         DEFAULT_TIMEOUT_SECS,
     )?;
     ensure_success(&numstat, "git diff --numstat failed")?;
 
+    if name_status.truncated || numstat.truncated {
+        return Err(GitError::command("git diff", "comparison file list exceeded the output limit"));
+    }
     Ok(GitRangeSummary {
-        merge_base,
-        base: base.to_string(),
-        head: head.to_string(),
+        diff_base,
+        base_sha,
+        head_sha,
         ahead,
         behind,
         files: parse_range_files(
@@ -1868,9 +1932,9 @@ pub fn range_summary(
     })
 }
 
-/// A file as it looked at the merge base and as it looks on the branch tip.
+/// A file as it looked at two pinned comparison endpoints.
 ///
-/// This is the whole-branch view of one file; reviewing a single commit uses
+/// Reviewing a single commit uses
 /// `commit_file_diff`, which is scoped to that commit's parent.
 pub fn range_file_diff(
     registry: &WorkspaceRegistry,
@@ -1883,49 +1947,43 @@ pub fn range_file_diff(
 ) -> Result<GitDiffContentResult> {
     let repo_root = authorized_repo_root(registry, repo_root, workspace)?;
     ensure_git_available(&repo_root.workspace)?;
-    // The base is a resolved merge base, the head a branch name.
-    if !sha_is_safe(base_rev) || !ref_is_safe(head_rev) {
+    if !is_full_commit_id(base_rev) || !is_full_commit_id(head_rev) {
         return Err(GitError::command("git diff", "invalid revision"));
     }
-    let resolved = resolve_within_repo(&repo_root.local_path, path)?;
-    let rel = resolved
-        .strip_prefix(&repo_root.local_path)
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|_| path.replace('\\', "/"));
-    let original_rel = match original_path {
-        Some(orig) if !orig.is_empty() => {
-            let resolved_orig = resolve_within_repo(&repo_root.local_path, orig)?;
-            resolved_orig
-                .strip_prefix(&repo_root.local_path)
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| orig.replace('\\', "/"))
+    // These names address blobs in commit trees, even when the current
+    // checkout deleted a path or replaced it with a symlink.
+    let original_path = original_path.filter(|path| !path.is_empty()).unwrap_or(path);
+    for name in [path, original_path] {
+        if name.contains('\0') || name.split('/').any(|part| matches!(part, "" | "." | "..")) {
+            return Err(GitError::InvalidPath(name.into()));
         }
-        _ => rel.clone(),
-    };
+    }
 
     let original = git_show_text(
         &repo_root.workspace,
         &repo_root.git_path,
-        &format!("{base_rev}:{original_rel}"),
+        &format!("{base_rev}:{original_path}"),
     )?;
     let modified = git_show_text(
         &repo_root.workspace,
         &repo_root.git_path,
-        &format!("{head_rev}:{rel}"),
+        &format!("{head_rev}:{path}"),
     )?;
 
     let mut diff_args: Vec<OsString> = vec![
+        "--literal-pathspecs".into(),
         "diff".into(),
         "--no-color".into(),
         "--no-ext-diff".into(),
+        "--no-textconv".into(),
         "-M".into(),
         base_rev.into(),
         head_rev.into(),
         "--".into(),
-        rel.clone().into(),
+        path.into(),
     ];
-    if original_rel != rel {
-        diff_args.push(original_rel.clone().into());
+    if original_path != path {
+        diff_args.push(original_path.into());
     }
     let patch = run_git(
         &repo_root.workspace,

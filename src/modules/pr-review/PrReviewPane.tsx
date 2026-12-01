@@ -1,3 +1,5 @@
+import type { GitComparison, GitComparisonMode } from "./lib/comparison";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -20,7 +22,7 @@ import {
   RefreshIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 
 import {
   PrReviewDiff,
@@ -37,19 +39,83 @@ import {
   basePointsAtRemote,
   fileDiffRequest,
   nextScopeAfterCommits,
+  type FileDiffRequest,
   type ReviewScope,
 } from "./lib/reviewScope";
 
-type Props = {
+const COMMIT_PAGE_SIZE = 75;
+const FULL_RANGE: ReviewScope = { kind: "branch" };
+
+type Props = GitComparison & {
   repoRoot: string;
-  head: string;
-  base: string;
-  onBaseChange: (base: string) => void;
+  onComparisonChange: (comparison: GitComparison) => void;
 };
 
-type DiffState =
-  | { kind: "idle" }
-  | { kind: "loading" }
+type RangeState = {
+  summary: GitRangeSummary;
+  commits: GitLogEntry[];
+  historyError: string | null;
+  loadingMore: boolean;
+};
+
+function ComparisonPicker({ base, head, compareMode, branches, onComparisonChange }: GitComparison & {
+  branches: readonly string[];
+  onComparisonChange: Props["onComparisonChange"];
+}) {
+  const [open, setOpen] = useState(false);
+  const [baseInput, setBaseInput] = useState(base);
+  const [headInput, setHeadInput] = useState(head);
+  const [mode, setMode] = useState<GitComparisonMode>(compareMode ?? "merge-base");
+  const refsId = useId();
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button size="xs" variant="ghost" className="h-6 min-w-0 gap-1 px-1.5 font-mono text-[11px]"
+          aria-label="Edit Git comparison" title={`${base} → ${head}`}>
+          <span className="truncate">{base} → {head}</span>
+          <HugeiconsIcon icon={ArrowDown01Icon} size={11} strokeWidth={2} />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 space-y-2">
+        <form className="flex flex-col gap-3" onSubmit={(event) => {
+          event.preventDefault();
+          if (!baseInput.trim() || !headInput.trim()) return;
+          onComparisonChange({
+            base: baseInput.trim(),
+            head: headInput.trim(),
+            compareMode: mode,
+          });
+          setOpen(false);
+        }}>
+          <datalist id={refsId}>
+            {branches.map((name) => <option key={name} value={name} />)}
+          </datalist>
+          <label className="grid gap-1 text-xs" htmlFor={`${refsId}-base`}>
+            Base ref
+            <Input id={`${refsId}-base`} value={baseInput} onChange={(event) => setBaseInput(event.target.value)}
+              list={refsId} placeholder="main or commit SHA" required maxLength={255} />
+          </label>
+          <label className="grid gap-1 text-xs" htmlFor={`${refsId}-head`}>
+            Head ref
+            <Input id={`${refsId}-head`} value={headInput} onChange={(event) => setHeadInput(event.target.value)}
+              list={refsId} placeholder="HEAD, a branch or a commit SHA" required maxLength={255} />
+          </label>
+          <label className="grid gap-1 text-xs">
+            Compare
+            <select className="h-8 rounded-md border border-input bg-background px-2"
+              value={mode} onChange={(event) => setMode(event.target.value === "direct" ? "direct" : "merge-base")}>
+              <option value="merge-base">From the common ancestor</option>
+              <option value="direct">Between these exact revisions</option>
+            </select>
+          </label>
+          <Button type="submit" size="sm" className="self-end">Compare</Button>
+        </form>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+type DiffState = { request: FileDiffRequest } & (
   | {
       kind: "loaded";
       originalContent: string;
@@ -57,7 +123,8 @@ type DiffState =
       isBinary: boolean;
       fallbackPatch: string;
     }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string }
+);
 
 function statusTone(status: string): string {
   switch (status.toUpperCase()) {
@@ -96,114 +163,123 @@ function asRangeFiles(files: GitCommitFileChange[]): GitRangeFile[] {
   }));
 }
 
-export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
+export function PrReviewPane({ repoRoot, head, base, compareMode, onComparisonChange }: Props) {
   const themeExt = usePrReviewThemeExt();
 
   const [branches, setBranches] = useState<GitBranchList | null>(null);
-  const [summary, setSummary] = useState<GitRangeSummary | null>(null);
-  const [commits, setCommits] = useState<GitLogEntry[]>([]);
-  const [scope, setScope] = useState<ReviewScope>({ kind: "branch" });
-  const [scopeFiles, setScopeFiles] = useState<GitRangeFile[] | null>(null);
+  const [range, setRange] = useState<RangeState | null>(null);
+  const [scope, setScope] = useState<ReviewScope>(FULL_RANGE);
+  const [commitFiles, setCommitFiles] = useState<{
+    sha: string;
+    files: GitRangeFile[];
+    error?: string;
+  } | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [diff, setDiff] = useState<DiffState>({ kind: "idle" });
+  const [diff, setDiff] = useState<DiffState | null>(null);
   const [prefs, setPrefs] = useState<DiffViewPrefs>(DEFAULT_DIFF_PREFS);
+  const [refreshCount, setRefreshCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [phase, setPhase] = useState<"fetching" | "reading">("reading");
-  /** Why the remote could not be reached, when it could not be. */
+  const [phase, setPhase] = useState<"fetching" | "reading" | "refreshing">("reading");
   const [fetchNote, setFetchNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // The range and its commits are one unit: the file list, the commit list and
-  // the scope all have to agree about which revisions are in play. Loading is a
-  // callback rather than an effect body so the refresh button can run the same
-  // path without a token whose only job is to invalidate a dependency list.
-  const loadRange = useCallback(
-    async (signal: { cancelled: boolean }) => {
-      setLoading(true);
-      setError(null);
-      setFetchNote(null);
-      try {
-        // The ref list comes first because it settles whether the base is a
-        // remote-tracking branch, and so whether the comparison would be
-        // against a stale copy of it.
-        const list = await native.gitBranches(repoRoot);
-        if (signal.cancelled) return;
-        setBranches(list);
+  const summary = range?.summary ?? null;
+  const activeScope = scope.kind === "commit" && range?.commits.some(({ sha }) => sha === scope.sha)
+    ? scope
+    : FULL_RANGE;
+  const selectedCommit = activeScope.kind === "commit" ? activeScope.sha : null;
+  const activeCommitFiles = commitFiles?.sha === selectedCommit ? commitFiles : null;
+  const scopeFiles = selectedCommit && summary ? activeCommitFiles?.files : summary?.files;
 
-        if (basePointsAtRemote(base, list.remote)) {
-          setPhase("fetching");
-          try {
-            await native.gitFetch(repoRoot);
-          } catch (cause) {
-            // Offline is not a reason to refuse the review: it just means the
-            // base is as the last fetch left it, and saying so beats a diff
-            // that quietly compares against something older than it looks.
-            if (!signal.cancelled) {
-              setFetchNote(
-                cause instanceof Error ? cause.message : String(cause),
-              );
-            }
-          }
-          if (signal.cancelled) return;
-        }
-        setPhase("reading");
-
-        const next = await native.gitRangeSummary(repoRoot, base, head);
-        const log = await native.gitLog(repoRoot, { limit: 200 });
-        if (signal.cancelled) return;
-        const inRange: GitLogEntry[] = [];
-        for (const commit of log) {
-          if (commit.sha === next.mergeBase) break;
-          inRange.push(commit);
-        }
-        setSummary(next);
-        setCommits(inRange);
-        setScope((current) =>
-          nextScopeAfterCommits(
-            current,
-            inRange.map((c) => c.sha),
-          ),
-        );
-      } catch (cause) {
-        if (signal.cancelled) return;
-        setError(cause instanceof Error ? cause.message : String(cause));
-        setSummary(null);
-        setCommits([]);
-      } finally {
-        if (!signal.cancelled) setLoading(false);
-      }
-    },
-    [repoRoot, base, head],
-  );
-
-  useEffect(() => {
-    const signal = { cancelled: false };
-    void loadRange(signal);
-    return () => {
-      signal.cancelled = true;
-    };
-  }, [loadRange]);
-
-  // Files follow the scope: the whole branch, or just what one commit touched.
   useEffect(() => {
     let cancelled = false;
-    if (scope.kind === "branch") {
-      setScopeFiles(summary?.files ?? null);
-      return;
+    setLoading(true);
+    const readingPhase = refreshCount ? "refreshing" : "reading";
+    setPhase(readingPhase);
+    setError(null);
+    setFetchNote(null);
+    setRange(null);
+    setCommitFiles(null);
+    setDiff(null);
+    async function load() {
+      try {
+        const branchList = native.gitBranches(repoRoot);
+        void branchList.then((list) => {
+          if (!cancelled) setBranches(list);
+        }).catch(() => {});
+        // The existing Source Control review still refreshes its remote base.
+        // Explicit comparisons, including ones from an agent, use local refs.
+        if (compareMode === undefined) {
+          const list = await branchList;
+          if (cancelled) return;
+          if (basePointsAtRemote(base, list.remote)) {
+            setPhase("fetching");
+            try {
+              await native.gitFetch(repoRoot);
+            } catch (cause) {
+              if (!cancelled) setFetchNote(String(cause));
+            }
+            if (cancelled) return;
+          }
+        }
+        setPhase(readingPhase);
+        const next = await native.gitRangeSummary(repoRoot, { base, head, compareMode });
+        if (!cancelled) setRange({ summary: next, commits: [], historyError: null, loadingMore: false });
+      } catch (cause) {
+        if (!cancelled) setError(String(cause));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     }
-    setScopeFiles(null);
-    void native
-      .gitCommitFiles(repoRoot, scope.sha)
-      .then((files) => {
-        if (!cancelled) setScopeFiles(asRangeFiles(files));
-      })
-      .catch(() => {
-        if (!cancelled) setScopeFiles([]);
-      });
+    void load();
     return () => {
       cancelled = true;
     };
-  }, [repoRoot, scope, summary]);
+  }, [repoRoot, base, head, compareMode, refreshCount]);
+
+  const loadCommits = useCallback(async (summary: GitRangeSummary, offset: number) => {
+    setRange((current) => current?.summary === summary
+      ? { ...current, historyError: null, loadingMore: true }
+      : current);
+    try {
+      const page = await native.gitRangeLog(repoRoot, summary, offset, COMMIT_PAGE_SIZE);
+      setRange((current) => current?.summary === summary && current.commits.length === offset
+        ? {
+          ...current,
+          commits: [...current.commits, ...page],
+          loadingMore: false,
+          historyError: page.length === 0 && offset < summary.ahead ? "No further commits were returned." : null,
+        }
+        : current);
+    } catch (cause) {
+      setRange((current) => current?.summary === summary
+        ? { ...current, historyError: String(cause), loadingMore: false }
+        : current);
+    }
+  }, [repoRoot]);
+
+  useEffect(() => {
+    if (summary && summary.ahead > 0) void loadCommits(summary, 0);
+  }, [summary, loadCommits]);
+
+  useEffect(() => {
+    if (!range || (range.commits.length === 0 && range.summary.ahead > 0)) return;
+    setScope((current) => nextScopeAfterCommits(current, range.commits.map(({ sha }) => sha)));
+  }, [range]);
+
+  useEffect(() => {
+    if (!selectedCommit || !summary) return;
+    let cancelled = false;
+    setCommitFiles(null);
+    void native.gitCommitFiles(repoRoot, selectedCommit).then((files) => {
+      if (!cancelled) setCommitFiles({ sha: selectedCommit, files: asRangeFiles(files) });
+    }).catch((cause) => {
+      if (!cancelled) setCommitFiles({ sha: selectedCommit, files: [], error: String(cause) });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [repoRoot, selectedCommit, summary]);
 
   // Keep a selection that still exists, so switching scope lands somewhere.
   useEffect(() => {
@@ -220,17 +296,19 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
     [scopeFiles, selectedPath],
   );
 
-  useEffect(() => {
-    if (!selected || !summary) {
-      setDiff({ kind: "idle" });
-      return;
-    }
-    let cancelled = false;
-    setDiff({ kind: "loading" });
-    const request = fileDiffRequest(scope, selected, {
-      mergeBase: summary.mergeBase,
-      head: summary.head,
+  const diffRequest = useMemo(() => {
+    if (!selected || !summary) return null;
+    return fileDiffRequest(activeScope, selected, {
+      baseRev: summary.diffBase,
+      headRev: summary.headSha,
     });
+  }, [activeScope, selected, summary]);
+  const shownDiff = diff?.request === diffRequest ? diff : null;
+
+  useEffect(() => {
+    if (!diffRequest) return;
+    let cancelled = false;
+    const request = diffRequest;
     const load =
       request.kind === "range"
         ? native.gitRangeFileDiff({
@@ -251,6 +329,7 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
         if (cancelled) return;
         setDiff({
           kind: "loaded",
+          request,
           originalContent: result.originalContent,
           modifiedContent: result.modifiedContent,
           isBinary: result.isBinary,
@@ -261,22 +340,21 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
         if (cancelled) return;
         setDiff({
           kind: "error",
+          request,
           message: cause instanceof Error ? cause.message : String(cause),
         });
       });
     return () => {
       cancelled = true;
     };
-  }, [repoRoot, scope, selected, summary]);
+  }, [repoRoot, diffRequest]);
 
-  const refresh = useCallback(() => {
-    void loadRange({ cancelled: false });
-  }, [loadRange]);
+  const refresh = () => setRefreshCount((count) => count + 1);
 
-  const baseOptions = useMemo(() => {
-    if (!branches) return [] as string[];
-    return [...branches.remote, ...branches.local].filter((b) => b !== head);
-  }, [branches, head]);
+  const baseOptions = useMemo(
+    () => [...new Set(["HEAD", ...(branches?.remote ?? []), ...(branches?.local ?? [])])],
+    [branches],
+  );
 
   const totals = useMemo(() => {
     const files = scopeFiles ?? [];
@@ -291,56 +369,24 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
-      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs">
+      <header className="flex min-h-9 shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-1 text-xs">
         <HugeiconsIcon
           icon={GitBranchIcon}
           size={13}
           strokeWidth={1.75}
           className="shrink-0 text-muted-foreground"
         />
-        <span className="shrink-0 font-medium">Review</span>
-        <span className="truncate font-mono text-[11px] text-foreground">
-          {head}
+        <ComparisonPicker
+          key={JSON.stringify([base, head, compareMode])}
+          base={base}
+          head={head}
+          compareMode={compareMode}
+          branches={baseOptions}
+          onComparisonChange={onComparisonChange}
+        />
+        <span title={summary?.diffBase} className="shrink-0 text-[10.5px] text-muted-foreground">
+          {compareMode === "direct" ? "Direct" : "Common ancestor"}
         </span>
-        <span className="shrink-0 text-muted-foreground">into</span>
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              size="xs"
-              variant="ghost"
-              className="h-6 shrink-0 gap-1 px-1.5 font-mono text-[11px]"
-              aria-label={`Compare against ${base}, choose another branch`}
-            >
-              {base}
-              <HugeiconsIcon icon={ArrowDown01Icon} size={11} strokeWidth={2} />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            align="start"
-            className="max-h-[60vh] w-72 overflow-y-auto p-1"
-          >
-            {baseOptions.length === 0 ? (
-              <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                No other branch to compare against.
-              </p>
-            ) : (
-              baseOptions.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  onClick={() => onBaseChange(name)}
-                  aria-current={name === base ? "true" : undefined}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center rounded px-2 py-1 text-left font-mono text-[11px] hover:bg-accent",
-                    name === base && "bg-accent/60 text-foreground",
-                  )}
-                >
-                  {name}
-                </button>
-              ))
-            )}
-          </PopoverContent>
-        </Popover>
 
         {fetchNote ? (
           <span
@@ -409,7 +455,7 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
           variant="ghost"
           className="size-6 shrink-0"
           onClick={refresh}
-          aria-label="Reload the review"
+          aria-label="Reload the comparison"
         >
           <HugeiconsIcon icon={RefreshIcon} size={13} strokeWidth={1.9} />
         </Button>
@@ -417,7 +463,7 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
 
       {error ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-          <p className="text-[13px] font-medium">Could not build the review</p>
+          <p className="text-[13px] font-medium">Could not compare the revisions</p>
           <p className="max-w-md text-[11px] text-muted-foreground">{error}</p>
           <Button size="sm" onClick={refresh}>
             Retry
@@ -427,7 +473,7 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
         <div className="flex min-h-0 flex-1">
           <aside
             className="flex w-72 shrink-0 flex-col overflow-hidden border-r border-border/50"
-            aria-label="Review contents"
+            aria-label="Comparison contents"
           >
             {/* Two independently scrolling lists. A long branch has hundreds of
                 commits, and letting them share one scroller buries the files,
@@ -438,32 +484,31 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
               </div>
               <button
                 type="button"
-                onClick={() => setScope({ kind: "branch" })}
-                aria-current={scope.kind === "branch" ? "true" : undefined}
+                onClick={() => setScope(FULL_RANGE)}
+                aria-current={activeScope.kind === "branch" ? "true" : undefined}
                 className={cn(
                   "flex w-full cursor-pointer items-center justify-between gap-2 px-2 py-1.5 text-left text-[11.5px] hover:bg-accent",
-                  scope.kind === "branch" && "bg-accent/60 font-medium",
+                  activeScope.kind === "branch" && "bg-accent/60 font-medium",
                 )}
               >
-                <span>Whole branch</span>
+                <span>All changes</span>
                 <span className="tabular-nums text-[10px] text-muted-foreground">
                   {summary?.files.length ?? 0} files
                 </span>
               </button>
-              {commits.map((commit) => (
+              {range?.commits.map((commit) => (
                 <button
                   key={commit.sha}
                   type="button"
                   onClick={() => setScope({ kind: "commit", sha: commit.sha })}
                   aria-current={
-                    scope.kind === "commit" && scope.sha === commit.sha
+                    selectedCommit === commit.sha
                       ? "true"
                       : undefined
                   }
                   className={cn(
                     "flex w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-left hover:bg-accent",
-                    scope.kind === "commit" &&
-                      scope.sha === commit.sha &&
+                    selectedCommit === commit.sha &&
                       "bg-accent/60",
                   )}
                 >
@@ -475,6 +520,16 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
                   </span>
                 </button>
               ))}
+              {range?.historyError ? (
+                <p role="status" className="px-2 py-1 text-[11px] text-destructive">{range.historyError}</p>
+              ) : null}
+              {range && range.commits.length < range.summary.ahead ? (
+                <Button variant="ghost" size="sm" className="m-1 self-start"
+                  disabled={range.loadingMore}
+                  onClick={() => void loadCommits(range.summary, range.commits.length)}>
+                  {range.loadingMore ? "Loading commits…" : range.historyError ? "Retry commits" : "Load more commits"}
+                </Button>
+              ) : null}
             </div>
 
             <div className="flex items-baseline justify-between px-2 pt-2 pb-1">
@@ -491,12 +546,14 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
               </span>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
-              {loading && !scopeFiles ? (
+              {activeCommitFiles?.error ? (
+                <p role="status" className="px-2 py-3 text-[11px] text-destructive">{activeCommitFiles.error}</p>
+              ) : (loading || selectedCommit) && !scopeFiles ? (
                 <div className="flex items-center gap-2 px-2 py-3 text-[11px] text-muted-foreground">
                   <Spinner className="size-3" />
                   {phase === "fetching"
                     ? "Fetching the base…"
-                    : "Reading the branch…"}
+                    : phase === "refreshing" ? "Refreshing changes…" : "Reading changes…"}
                 </div>
               ) : (scopeFiles?.length ?? 0) === 0 ? (
                 <p className="px-2 py-3 text-[11px] text-muted-foreground">
@@ -572,20 +629,20 @@ export function PrReviewPane({ repoRoot, head, base, onBaseChange }: Props) {
               </div>
             ) : null}
             <div className="min-h-0 flex-1">
-              {diff.kind === "loading" ? (
+              {diffRequest && !shownDiff ? (
                 <PrReviewDiffLoading />
-              ) : diff.kind === "error" ? (
+              ) : shownDiff?.kind === "error" ? (
                 <p className="px-4 py-6 text-center text-xs text-muted-foreground">
-                  {diff.message}
+                  {shownDiff.message}
                 </p>
-              ) : diff.kind === "loaded" && selected ? (
+              ) : shownDiff?.kind === "loaded" && selected ? (
                 <PrReviewDiff
                   key={`${selected.path}:${prefs.layout}:${prefs.context}`}
                   path={selected.path}
-                  originalContent={diff.originalContent}
-                  modifiedContent={diff.modifiedContent}
-                  isBinary={diff.isBinary}
-                  fallbackPatch={diff.fallbackPatch}
+                  originalContent={shownDiff.originalContent}
+                  modifiedContent={shownDiff.modifiedContent}
+                  isBinary={shownDiff.isBinary}
+                  fallbackPatch={shownDiff.fallbackPatch}
                   prefs={prefs}
                   themeExt={themeExt}
                 />
