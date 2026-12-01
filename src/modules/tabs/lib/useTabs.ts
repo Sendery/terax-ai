@@ -1,3 +1,4 @@
+import { type GitComparison, prReviewTitle } from "@/modules/pr-review/lib/comparison";
 import { applyRenderableView, type ViewMode } from "@/modules/renderable/viewMode";
 import {
   findGraph,
@@ -190,16 +191,11 @@ export type GitCommitFileDiffTab = TabBase & {
   originalPath: string | null;
 };
 
-/** A local review of one branch against the branch it would merge into. */
-export type PrReviewTab = TabBase & {
+export type PrReviewTab = TabBase & GitComparison & {
   id: number;
   kind: "pr-review";
   title: string;
   repoRoot: string;
-  /** Branch under review. */
-  head: string;
-  /** Branch it is compared against; the user can change it in the pane. */
-  base: string;
 };
 
 /** A document read aloud with word-by-word highlighting. */
@@ -1131,7 +1127,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
   );
 
   const openPrReviewTab = useCallback(
-    (input: { repoRoot: string; head: string; base: string }) => {
+    (input: GitComparison & { repoRoot: string }) => {
       const curr = tabsRef.current;
       // One review per branch: reopening from the panel should return to the
       // review already in progress rather than start a second copy of it.
@@ -1139,9 +1135,12 @@ export function useTabs(initial?: Partial<TerminalTab>) {
         (t) =>
           t.kind === "pr-review" &&
           t.repoRoot === input.repoRoot &&
-          t.head === input.head,
+          t.head === input.head &&
+          t.compareMode === input.compareMode &&
+          (input.compareMode === undefined ||
+            (t.base === input.base && t.spaceId === activeSpaceIdRef.current)),
       );
-      const title = `Review ${input.head}`;
+      const title = prReviewTitle(input);
       if (existing) {
         const nextTabs = curr.map((t) =>
           t.id === existing.id ? { ...t, title, base: input.base } : t,
@@ -1162,6 +1161,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
           repoRoot: input.repoRoot,
           head: input.head,
           base: input.base,
+          compareMode: input.compareMode,
         } satisfies PrReviewTab,
       ];
       tabsRef.current = nextTabs;
@@ -1224,10 +1224,12 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     [setTabs],
   );
 
-  const setPrReviewBase = useCallback((tabId: number, base: string) => {
+  const setPrReviewComparison = useCallback((tabId: number, comparison: GitComparison) => {
     setTabs((curr) =>
       curr.map((t) =>
-        t.id === tabId && t.kind === "pr-review" ? { ...t, base } : t,
+        t.id === tabId && t.kind === "pr-review"
+          ? { ...t, ...comparison, title: prReviewTitle(comparison) }
+          : t,
       ),
     );
   }, [setTabs]);
@@ -1621,7 +1623,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     openReaderTab,
     openAgentFlowTab,
     closeAgentFlowTab,
-    setPrReviewBase,
+    setPrReviewComparison,
     setAiDiffStatus,
     closeAiDiffTab,
     closeTab,

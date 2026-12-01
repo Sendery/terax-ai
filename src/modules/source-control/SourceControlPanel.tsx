@@ -606,7 +606,7 @@ export const SourceControlPanel = memo(function SourceControlPanel({
               className="shrink-0"
             />
             <span className="flex-1 text-[12px] font-medium">
-              Review branch
+              Compare revisions
             </span>
             <HugeiconsIcon
               icon={ArrowRight01Icon}

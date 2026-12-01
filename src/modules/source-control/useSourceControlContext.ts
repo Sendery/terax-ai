@@ -61,7 +61,7 @@ export function useSourceControlContext({
     if (activeTab?.kind === "editor") return dirname(activeTab.path);
     if (activeTab?.kind === "git-diff") return activeTab.repoRoot;
     if (activeTab?.kind === "git-commit-file") return activeTab.repoRoot;
-    if (activeTab?.kind === "git-history") return activeTab.repoRoot;
+    if (activeTab?.kind === "git-history" || activeTab?.kind === "pr-review") return activeTab.repoRoot;
     return explorerRoot ?? workspaceFallbackPath;
   })();
   const hasOpenGitTab = useMemo(
@@ -70,7 +70,8 @@ export function useSourceControlContext({
         (t) =>
           t.kind === "git-diff" ||
           t.kind === "git-history" ||
-          t.kind === "git-commit-file",
+          t.kind === "git-commit-file" ||
+          t.kind === "pr-review",
       ),
     [tabs],
   );
@@ -113,44 +114,19 @@ export function useSourceControlContext({
     sourceControlContextPath,
   ]);
 
-  /**
-   * Opens a review of the checked-out branch.
-   *
-   * The base comes from the repository rather than a guess in the UI: git knows
-   * which branch the remote points at, and that is the one a pull request would
-   * target. A detached HEAD has no branch to review, so the action is skipped.
-   */
   const openReviewFromContext = useCallback(async () => {
-    const known = sourceControl.hasRepo ? sourceControl.repo : null;
-    let repoRoot = known?.repoRoot ?? null;
-    let head = sourceControl.status?.branch ?? known?.branch ?? null;
-    if (!repoRoot && sourceControlContextPath) {
-      try {
-        const repo = await native.gitResolveRepo(sourceControlContextPath);
-        if (repo) {
-          repoRoot = repo.repoRoot;
-          head = head ?? repo.branch;
-        }
-      } catch {
-        return;
-      }
-    }
-    if (!repoRoot || !head) return;
     try {
-      const branches = await native.gitBranches(repoRoot);
-      const base = branches.defaultBase;
-      if (!base) return;
-      openPrReviewTab({ repoRoot, head, base });
+      const known = sourceControl.hasRepo ? sourceControl.repo : null;
+      const repo = known ??
+        (sourceControlContextPath ? await native.gitResolveRepo(sourceControlContextPath) : null);
+      if (!repo) return;
+      const { current, defaultBase } = await native.gitBranches(repo.repoRoot);
+      const head = current ?? "HEAD";
+      openPrReviewTab({ repoRoot: repo.repoRoot, head, base: defaultBase ?? head });
     } catch {
-      /* the panel keeps working without a review */
+      /* keep the Source Control panel available */
     }
-  }, [
-    openPrReviewTab,
-    sourceControl.hasRepo,
-    sourceControl.repo,
-    sourceControl.status?.branch,
-    sourceControlContextPath,
-  ]);
+  }, [openPrReviewTab, sourceControl.hasRepo, sourceControl.repo, sourceControlContextPath]);
 
   return {
     sourceControl,

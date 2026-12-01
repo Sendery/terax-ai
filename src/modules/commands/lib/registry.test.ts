@@ -17,6 +17,7 @@ import {
 
 function handlers(): CommandHandlers {
   return {
+    openGitComparison: vi.fn(() => ({})),
     listTerminals: vi.fn(() => ({})),
     readTerminal: vi.fn(() => ({})),
     openTerminal: vi.fn(() => ({})),
@@ -804,6 +805,7 @@ describe("command registry", () => {
       "watch.setEnabled",
       "watch.run",
       "chat.layout",
+      "git.compare.open",
       "reader.open",
       "reader.list",
       "reader.state",

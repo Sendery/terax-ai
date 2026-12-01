@@ -230,7 +230,7 @@
     {
       "name": "terax_open_view",
       "title": "Open views in Terax",
-      "description": "Put something in front of the user in a Terax tab: a file in the editor, a local web preview, a Mermaid diagram, a git diff, the commit graph or a file at a commit. An existing tab for the same target is focused instead of duplicated where the command supports it.\n\nActions:\n- open_file(path, pin?): Open a file in an editor tab.\n- open_preview(url, title?): Open a loopback URL (localhost, 127.0.0.1, [::1]) in a preview tab.\n- open_graphx(source, graphId?): Create or reopen a stable offline GraphX document from JSON.\n- update_graphx(graphId, documentId, expectedRevision, source): Update the same GraphX document using its expected revision.\n- place_graphx(graphId, placement): Dock GraphX beside a terminal, float it or return it to its tab.\n- open_mermaid(source, title?): Open Mermaid source (48 KiB max) in a new diagram tab.\n- update_mermaid(tabId, source, title?): Replace the source of an existing Mermaid tab.\n- open_git_diff(repoRoot, path, mode, originalPath?, title?): Open the working-tree (+) or staged (-) diff of one file.\n- open_git_history(repoRoot, branch?): Open the commit graph of a repository.\n- open_commit_file(repoRoot, sha, path, originalPath?, subject?): Open one file as changed by one commit.",
+      "description": "Put something in front of the user in a Terax tab: a file in the editor, a local web preview, a Mermaid diagram, a git diff, the commit graph or a file at a commit. An existing tab for the same target is focused instead of duplicated where the command supports it.\n\nActions:\n- open_file(path, pin?): Open a file in an editor tab.\n- open_preview(url, title?): Open a loopback URL (localhost, 127.0.0.1, [::1]) in a preview tab.\n- open_graphx(source, graphId?): Create or reopen a stable offline GraphX document from JSON.\n- update_graphx(graphId, documentId, expectedRevision, source): Update the same GraphX document using its expected revision.\n- place_graphx(graphId, placement): Dock GraphX beside a terminal, float it or return it to its tab.\n- open_mermaid(source, title?): Open Mermaid source (48 KiB max) in a new diagram tab.\n- update_mermaid(tabId, source, title?): Replace the source of an existing Mermaid tab.\n- open_git_diff(repoRoot, path, mode, originalPath?, title?): Open the working-tree (+) or staged (-) diff of one file.\n- open_git_comparison(repoRoot, base?, head?, compareMode?): Show a branch, worktree HEAD or commit range with changed files and per-commit diffs.\n- open_git_history(repoRoot, branch?): Open the commit graph of a repository.\n- open_commit_file(repoRoot, sha, path, originalPath?, subject?): Open one file as changed by one commit.",
       "annotations": {
         "title": "Open views in Terax",
         "readOnlyHint": false,
@@ -252,6 +252,7 @@
               "open_mermaid",
               "update_mermaid",
               "open_git_diff",
+              "open_git_comparison",
               "open_git_history",
               "open_commit_file"
             ],
@@ -305,7 +306,7 @@
           },
           "repoRoot": {
             "type": "string",
-            "description": "Repository root path."
+            "description": "open_git_diff, open_git_history, open_commit_file: Repository root path. open_git_comparison: Authorized repository or worktree directory."
           },
           "mode": {
             "type": "string",
@@ -321,6 +322,22 @@
               "null"
             ],
             "description": "Previous path when the file was renamed."
+          },
+          "base": {
+            "type": "string",
+            "description": "Base branch, tag or commit SHA. Defaults to the repository's base branch."
+          },
+          "head": {
+            "type": "string",
+            "description": "Head branch, tag or commit SHA. Defaults to HEAD of the selected worktree."
+          },
+          "compareMode": {
+            "type": "string",
+            "enum": [
+              "merge-base",
+              "direct"
+            ],
+            "description": "merge-base (default) compares from the common ancestor. direct compares the exact endpoints."
           },
           "branch": {
             "type": "string",
@@ -401,6 +418,15 @@
             "mode",
             "originalPath",
             "title"
+          ]
+        },
+        "open_git_comparison": {
+          "command": "git.compare.open",
+          "params": [
+            "repoRoot",
+            "base",
+            "head",
+            "compareMode"
           ]
         },
         "open_git_history": {

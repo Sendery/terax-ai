@@ -47,6 +47,7 @@ The frontend registry lives in `src/modules/commands`. It is separate from the c
 - `tab.setPinned`
 - `git.diff.open`
 - `git.history.open`
+- `git.compare.open`
 - `git.commitFile.open`
 - `search.content`
 - `settings.open`
@@ -181,6 +182,30 @@ repository is focused instead of duplicated.
 ```
 
 `branch` only titles the tab. The result reports `{ tabId }`.
+
+### git.compare.open
+
+Open the Source Control comparison for an authorized repository or worktree.
+The tab shows every changed file in the range and lets the user switch from the
+full diff to any commit on the head side. Each commit uses its first parent.
+Uncommitted edits remain available in the Source Control sidebar for that worktree.
+
+```json
+{ "id": "git.compare.open", "payload": { "repoRoot": "/worktrees/topic", "base": "main" } }
+```
+
+`head` defaults to the selected worktree's `HEAD`. Omit `base` to use the
+repository's default review branch. Branch, tag and commit names are accepted.
+The default `merge-base` mode shows changes from the common ancestor.
+Set `compareMode` to `direct` to compare the two endpoints exactly.
+
+```json
+{ "id": "git.compare.open", "payload": { "repoRoot": "/worktrees/topic", "base": "4d7e3d4", "head": "e0cc06d", "compareMode": "direct" } }
+```
+
+The MCP equivalent is `terax_open_view` with action `open_git_comparison` and
+the same arguments as flat fields. The command uses local refs and opens the
+view without running a checkout or fetch.
 
 ### git.commitFile.open
 

@@ -24,14 +24,12 @@ export type FileDiffRequest =
 /**
  * Which two revisions a file's diff should compare.
  *
- * Whole-branch reads from the merge base, so commits that landed on the base
- * branch after this one forked are not attributed to the author. A single
- * commit reads against its own parent, which is the change that commit made.
+ * The full comparison uses the pinned range. A commit uses its first parent.
  */
 export function fileDiffRequest(
   scope: ReviewScope,
   file: ReviewFileRef,
-  range: { mergeBase: string; head: string },
+  range: { baseRev: string; headRev: string },
 ): FileDiffRequest {
   if (scope.kind === "commit") {
     return {
@@ -43,8 +41,8 @@ export function fileDiffRequest(
   }
   return {
     kind: "range",
-    baseRev: range.mergeBase,
-    headRev: range.head,
+    baseRev: range.baseRev,
+    headRev: range.headRev,
     path: file.path,
     originalPath: file.originalPath,
   };

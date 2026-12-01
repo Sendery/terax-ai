@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub(crate) const DEFAULT_TIMEOUT_SECS: u64 = 30;
 pub(crate) const NETWORK_TIMEOUT_SECS: u64 = 120;
@@ -163,14 +163,20 @@ pub struct GitRangeFile {
     pub is_binary: bool,
 }
 
-/// What a branch contains relative to the branch it would merge into.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GitComparisonMode {
+    #[default]
+    MergeBase,
+    Direct,
+}
+
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GitRangeSummary {
-    /// Commit the two branches last shared, which is what the review diffs from.
-    pub merge_base: String,
-    pub base: String,
-    pub head: String,
+    pub diff_base: String,
+    pub base_sha: String,
+    pub head_sha: String,
     /// Commits on head that base does not have.
     pub ahead: u32,
     /// Commits on base that head does not have, so the reviewer knows it is stale.

@@ -30,6 +30,7 @@ type Params = {
   activeIdRef: RefObject<number>;
   terminalRefs: RefObject<Map<number, TerminalPaneHandle>>;
   newTab: (cwd?: string) => number;
+  openGitComparison: ControlHandlers["openGitComparison"];
   setActiveId: (id: number) => void;
   focusPane: (tabId: number, leafId: number) => void;
   splitActivePane: (tabId: number, dir: "row" | "col") => number | null;
@@ -87,6 +88,7 @@ export function useControlHandlers(params: Params): ControlHandlers {
     activeIdRef,
     terminalRefs,
     newTab,
+    openGitComparison,
     setActiveId,
     focusPane,
     splitActivePane,
@@ -147,6 +149,7 @@ export function useControlHandlers(params: Params): ControlHandlers {
 
     return {
       ...terminals,
+      openGitComparison,
       listSpaces: () => {
         const { spaces, activeId } = useSpaces.getState();
         return {
@@ -210,6 +213,7 @@ export function useControlHandlers(params: Params): ControlHandlers {
     activeIdRef,
     terminalRefs,
     newTab,
+    openGitComparison,
     setActiveId,
     focusPane,
     splitActivePane,

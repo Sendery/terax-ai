@@ -191,6 +191,7 @@ fn is_allowed_command(command: &str) -> bool {
             | "tab.setPinned"
             | "git.diff.open"
             | "git.history.open"
+            | "git.compare.open"
             | "git.commitFile.open"
             | "search.content"
             | "settings.open"

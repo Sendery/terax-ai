@@ -16,7 +16,7 @@ describe("fileDiffRequest", () => {
     // A review shows what the branch added, so the left side is where it
     // forked, not the tip of the base branch.
     expect(
-      fileDiffRequest(BRANCH, file, { mergeBase: "base9", head: "feature" }),
+      fileDiffRequest(BRANCH, file, { baseRev: "base9", headRev: "feature" }),
     ).toEqual({
       kind: "range",
       baseRev: "base9",
@@ -28,7 +28,7 @@ describe("fileDiffRequest", () => {
 
   it("diffs a single commit against its own parent", () => {
     expect(
-      fileDiffRequest(COMMIT, file, { mergeBase: "base9", head: "feature" }),
+      fileDiffRequest(COMMIT, file, { baseRev: "base9", headRev: "feature" }),
     ).toEqual({
       kind: "commit",
       sha: "abc1234def",
@@ -41,7 +41,7 @@ describe("fileDiffRequest", () => {
     const renamed = { path: "src/new.ts", originalPath: "src/old.ts" };
 
     expect(
-      fileDiffRequest(BRANCH, renamed, { mergeBase: "base9", head: "feature" }),
+      fileDiffRequest(BRANCH, renamed, { baseRev: "base9", headRev: "feature" }),
     ).toMatchObject({ originalPath: "src/old.ts" });
   });
 });

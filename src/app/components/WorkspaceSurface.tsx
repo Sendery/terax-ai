@@ -1,3 +1,4 @@
+import type { GitComparison } from "@/modules/pr-review/lib/comparison";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { LinkedTabContext } from "@/modules/tabs/LinkedTabPane";
 import { type LinkedTabs, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT } from "@/modules/tabs/lib/linkedTabs";
@@ -73,7 +74,7 @@ type Props = {
   onAiDiffAccept: AiDiffStackProps["onAccept"];
   onAiDiffReject: AiDiffStackProps["onReject"];
   onOpenCommitFile: GitHistoryStackProps["onOpenCommitFile"];
-  onPrReviewBaseChange: (tabId: number, base: string) => void;
+  onPrReviewComparisonChange: (tabId: number, comparison: GitComparison) => void;
   onReaderClose: (tabId: number) => void;
   onReaderTitle: (tabId: number, title: string) => void;
   readerDock: ReaderDockBinding;
@@ -120,7 +121,7 @@ export function WorkspaceSurface({
   onAiDiffAccept,
   onAiDiffReject,
   onOpenCommitFile,
-  onPrReviewBaseChange,
+  onPrReviewComparisonChange,
   onReaderClose,
   onReaderTitle,
   readerDock,
@@ -289,7 +290,7 @@ export function WorkspaceSurface({
             <PrReviewStack
               tabs={tabs}
               activeId={activeId}
-              onBaseChange={onPrReviewBaseChange}
+              onComparisonChange={onPrReviewComparisonChange}
             />
           </div>
           <div
