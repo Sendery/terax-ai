@@ -390,25 +390,26 @@ Each turn runs `pi --mode json --print --session-id <id>` through `agent_cli_spa
 - `--append-system-prompt` tells Pi it runs in the chat panel, how to use the Terax tools, and carries the active agent persona, custom instructions and plan mode.
 - The parser streams `text_delta`/`thinking_delta`, renders `tool_execution_*` as provider-executed tool cards (text output capped at 32 KiB), holds a failed provider turn until Pi stops retrying, and reports startup failures (unknown model, missing credentials) from stderr when Pi exits non-zero.
 
-The built-in Terax agent gets the same registry without Pi: `terax_app_state` and `terax_app_command` (`src/modules/ai/tools/app.ts`) call the window's live registry in process (`callAppCommand`, published by `useExternalCommandBridge`). Navigation and reads run directly; `tasks.*` mutations, `tts.install`/`tts.download`, `notes.remove` and `tab.close` go through the approval card.
+The built-in Terax agent gets the same registry without Pi: `terax_app_state` and `terax_app_command` (`src/modules/ai/tools/app.ts`) call the window's live registry in process (`callAppCommand`, published by `useExternalCommandBridge`). Navigation and reads run directly; `tasks.*` mutations, `tts.install`/`tts.download`, `notes.remove`, `tab.close`, `space.create`, `space.remove` and Source Control mutations go through the approval card.
 
 ## MCP server
 
 The same capabilities reach every MCP-speaking agent (Claude Code, Codex, Cursor, OpenCode, Antigravity) through `terax --mcp`: the Terax binary itself, branching before any Tauri state exists, speaks MCP over stdio (protocol 2025-11-25 back to 2024-11-05, newline-delimited JSON-RPC, tools only) and relays each call over the authenticated Pi bridge to the running instance. It honours `TERAX_PI_DISCOVERY` like the extension, starts in tens of milliseconds and holds no state between calls.
 
-**Tools are grouped, not one per command.** Following the FastMCP guidance (outcomes over operations, flat arguments with closed enums, every description written as agent context, a curated handful of tools, honest annotations, errors returned as results that say how to recover), the registry commands become nine tools that take an `action` plus flat arguments:
+**Tools are grouped, not one per command.** Following the FastMCP guidance (outcomes over operations, flat arguments with closed enums, every description written as agent context, a curated handful of tools, honest annotations, errors returned as results that say how to recover), the registry commands become ten tools that take an `action` plus flat arguments:
 
 | Tool | Actions | Annotations |
 |---|---|---|
-| `terax_inspect` | status, snapshot, list_commands, build_info, list_terminals, read_terminal, list_spaces, list_watches, read_watch, list_notes, list_tasks, speech_status, list_voices, search_content, capture, wait | read-only |
-| `terax_open_view` | open_file, open_preview, open_mermaid, update_mermaid, open_git_diff, open_git_history, open_commit_file | |
-| `terax_manage_tabs` | focus_tab, close_tab, rename_tab, reset_tab_title, set_tab_color, move_tab, pin_tab, move_tab_to_space, focus_space | destructive (close_tab) |
+| `terax_inspect` | status, snapshot, list_commands, build_info, list_terminals, read_terminal, list_spaces, list_watches, read_watch, list_notes, list_tasks, speech_status, list_voices, search_content, git_status, list_chat_responses, capture, wait | read-only |
+| `terax_open_view` | open_file, open_preview, open_mermaid, update_mermaid, open_git_diff, open_git_history, open_git_comparison, open_commit_file | |
+| `terax_manage_tabs` | focus_tab, close_tab, rename_tab, reset_tab_title, set_tab_color, move_tab, pin_tab, move_tab_to_space, focus_space, link_tabs, unlink_tabs, resize_linked_tabs, create_space, rename_space, remove_space | destructive |
+| `terax_source_control` | stage_git_file, unstage_git_file, commit_git_changes, push_git_commits | destructive, open world |
 | `terax_terminals` | open_terminal, split_terminal, focus_terminal, close_terminal, send_to_terminal | destructive, open world |
 | `terax_watch` | add_watch, update_watch, remove_watch, set_watch_enabled, run_watch | destructive, open world |
-| `terax_manage_panels` | show/hide/toggle of sidebar, notes, tasks, history and agent monitor, detach/attach notes, open_settings, open_task_editor | |
+| `terax_manage_panels` | show/hide/toggle of sidebar, notes, tasks, history and agent monitor, detach/attach notes, open_settings, open_task_editor, show_agent_flow, filter_agent_flow, replay_agent_flow, attach_chat_file | |
 | `terax_manage_notes` | add_note, update_note, remove_note | destructive |
 | `terax_schedule_tasks` | add_task, update_task, clone_task, reseed_task, remove_task, run_task, set_task_enabled, pause_all, resume_all, wake | destructive, open world |
-| `terax_speak` | speak, stop_speaking, start_engine, stop_engine, install_engine, download_model | open world |
+| `terax_speak` | speak, stop_speaking, start_engine, stop_engine, install_engine, download_model, read_chat_response | open world |
 
 The listing costs about 4k tokens. An argument an action does not take, an unknown action or a closed Terax comes back as a tool error naming the fix; bridge validation errors point at `list_commands`.
 

@@ -19,7 +19,7 @@ The extension detects whether Pi runs inside a Terax terminal via the `TERAX_TER
 
 ## MCP counterpart
 
-Terax serves the same capabilities to MCP clients (Claude Code, Codex, Cursor, OpenCode) with `terax --mcp`, grouped into nine tools. A test keeps both surfaces aligned: every Pi-Terax tool must be mapped to an MCP action or marked Pi-only in `src/modules/commands/lib/mcpSurface.ts`, and every registry command reachable through `terax_call` is also reachable over MCP. See `docs/pi-terax.md#mcp-server`.
+Terax serves the same capabilities to MCP clients (Claude Code, Codex, Cursor, OpenCode) with `terax --mcp`, grouped by workflow. A test keeps both surfaces aligned: every Pi-Terax tool must be mapped to an MCP action or marked Pi-only in `src/modules/commands/lib/mcpSurface.ts`, and every registry command reachable through `terax_call` is also reachable over MCP. See `docs/pi-terax.md#mcp-server`.
 
 ## Tools
 
