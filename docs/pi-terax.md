@@ -47,6 +47,7 @@ The frontend registry lives in `src/modules/commands`. It is separate from the c
 - `tab.setPinned`
 - `git.diff.open`
 - `git.history.open`
+- `git.compare.open`
 - `git.commitFile.open`
 - `search.content`
 - `settings.open`
@@ -171,6 +172,46 @@ Private terminal text is never offered for speech, and the snapshot's `tts`
 section carries engine and model state only. Full user guide:
 [`docs/tts.md`](tts.md).
 
+## Workspace controls
+
+These commands are available through Pi's `terax_call`. MCP clients use the
+corresponding action with flat arguments.
+
+| Registry command | MCP tool | Action | Arguments |
+| --- | --- | --- | --- |
+| `tab.link` | `terax_manage_tabs` | `link_tabs` | `tabId`, `partnerTabId` |
+| `tab.unlink` | `terax_manage_tabs` | `unlink_tabs` | `tabId` |
+| `tab.resizeLinked` | `terax_manage_tabs` | `resize_linked_tabs` | `tabId`, `percent` |
+| `agent-flow.show` | `terax_manage_panels` | `show_agent_flow` | optional `placement` |
+| `agent-flow.filter` | `terax_manage_panels` | `filter_agent_flow` | `scope`, optional `tabId` and `leafId` |
+| `agent-flow.replay` | `terax_manage_panels` | `replay_agent_flow` | `op`, `at` for seek |
+| `chat.attachFile` | `terax_manage_panels` | `attach_chat_file` | `path` |
+| `chat.responses` | `terax_inspect` | `list_chat_responses` | none |
+| `chat.readResponse` | `terax_speak` | `read_chat_response` | optional `messageId` and `voiceId` |
+| `space.create` | `terax_manage_tabs` | `create_space` | `name`, optional `root` |
+| `space.rename` | `terax_manage_tabs` | `rename_space` | `spaceId`, `name` |
+| `space.remove` | `terax_manage_tabs` | `remove_space` | `spaceId` |
+| `git.status` | `terax_inspect` | `git_status` | `repoRoot`, optional `offset` |
+| `git.stage` | `terax_source_control` | `stage_git_file` | `repoRoot`, relative `path` |
+| `git.unstage` | `terax_source_control` | `unstage_git_file` | `repoRoot`, relative `path` |
+| `git.commit` | `terax_source_control` | `commit_git_changes` | `repoRoot`, `message` |
+| `git.push` | `terax_source_control` | `push_git_commits` | `repoRoot` |
+
+`app.snapshot` reports linked tab pairs with left and right IDs and the left
+pane width (20 to 80 percent). Agent Flow opens in a `tab` by default; pass
+`window` to detach it. Scope is `active` or `all`, and omitting the IDs clears
+the source filter. Replay supports `play`, `pause`, `live` and `seek`; timestamps
+are Unix milliseconds. Private terminals stay outside linked tabs, Agent Flow
+filtering and agent-initiated space removal.
+
+Attachments go into the active draft for review. Chat reading uses the latest
+completed assistant response when no ID is supplied. Git status supplies
+`nextOffset` for more changed paths. Space creation and removal and all Git
+mutations require approval under the agent's tool policy. Confirm before
+sending committed changes to the upstream remote.
+
+## Git views
+
 ### git.history.open
 
 Open the commit graph for a repository. An already open graph for the same
@@ -181,6 +222,30 @@ repository is focused instead of duplicated.
 ```
 
 `branch` only titles the tab. The result reports `{ tabId }`.
+
+### git.compare.open
+
+Open the Source Control comparison for an authorized repository or worktree.
+The tab shows every changed file in the range and lets the user switch from the
+full diff to any commit on the head side. Each commit uses its first parent.
+Uncommitted edits remain available in the Source Control sidebar for that worktree.
+
+```json
+{ "id": "git.compare.open", "payload": { "repoRoot": "/worktrees/topic", "base": "main" } }
+```
+
+`head` defaults to the selected worktree's `HEAD`. Omit `base` to use the
+repository's default review branch. Branch, tag and commit names are accepted.
+The default `merge-base` mode shows changes from the common ancestor.
+Set `compareMode` to `direct` to compare the two endpoints exactly.
+
+```json
+{ "id": "git.compare.open", "payload": { "repoRoot": "/worktrees/topic", "base": "4d7e3d4", "head": "e0cc06d", "compareMode": "direct" } }
+```
+
+The MCP equivalent is `terax_open_view` with action `open_git_comparison` and
+the same arguments as flat fields. The command uses local refs and opens the
+view without running a checkout or fetch.
 
 ### git.commitFile.open
 

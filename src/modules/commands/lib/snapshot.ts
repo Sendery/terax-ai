@@ -1,3 +1,5 @@
+import { indexLinkedTabs } from "@/modules/tabs/lib/linkedTabs";
+import type { GitComparisonMode } from "@/modules/pr-review/lib/comparison";
 import { fileRenderKind, resolveViewMode, type ViewMode } from "@/modules/renderable/viewMode";
 import { leafIds } from "@/modules/terminal";
 import type { SidebarViewId } from "@/modules/sidebar";
@@ -116,6 +118,7 @@ export type SnapshotTab =
       head: string;
       /** Branch it is compared against. */
       base: string;
+      compareMode?: GitComparisonMode;
       color?: TabColor;
     }
   | {
@@ -177,6 +180,7 @@ export type SnapshotTtsInput = {
 };
 
 export type AppSnapshot = {
+  linkedTabs?: { leftId: number; rightId: number; percent: number }[];
   version: 1;
   activeTabId: number | null;
   activeSpaceId: string | null;
@@ -408,6 +412,7 @@ function serializeTab(tab: Tab): SnapshotTab {
       repoRoot: tab.repoRoot,
       head: tab.head,
       base: tab.base,
+      ...(tab.compareMode && { compareMode: tab.compareMode }),
       ...(tab.color ? { color: tab.color } : {}),
     };
   }
@@ -452,7 +457,12 @@ function withReaderPanel(
 }
 
 export function buildAppSnapshot(input: AppSnapshotInput): AppSnapshot {
+  const linkedTabs = [...indexLinkedTabs(input.tabs)]
+    .flatMap(([tabId, pair]) => tabId === pair.leftId
+      ? [{ leftId: pair.leftId, rightId: pair.rightId, percent: pair.percent }]
+      : []);
   return {
+    ...(linkedTabs.length ? { linkedTabs } : {}),
     version: 1,
     activeTabId: input.activeTabId,
     activeSpaceId: input.activeSpaceId,

@@ -23,3 +23,8 @@ This repository (`Sendery/terax-ai`) is operated with the **Sendery** credential
 ## Capability parity
 
 A capability an agent can use ships in the command registry, the MCP server, the Pi-Terax extension and the Pi-Terax Agente in the same change, or it does not ship. `TERAX.md` ("Capability parity") lists the seven places to touch and the tests that enforce it (`allowlistParity.test.ts`, `mcpSurface.test.ts`, `parityRule.test.ts`). Regenerate the MCP manifest with `pnpm gen:mcp-surface`. Never relax those tests to land a partial change.
+
+When reviewing a user-facing action, identify its entry point in the command
+registry and exercise it through the extension and the MCP action. Document an
+intentional exclusion alongside the feature. An allowlist test cannot detect
+an action that has no command.

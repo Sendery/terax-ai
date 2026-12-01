@@ -6,6 +6,7 @@ import { useFlowBackground } from "@/modules/agent-flow/background";
 import {
   FLOW_CLOSED, FLOW_DIFF_RESULT, FLOW_REQUEST, FLOW_SNAPSHOT, FLOW_WINDOW, windowSnapshot, type FlowWindowRequest,
 } from "@/modules/agent-flow/flowWindow";
+import { useFlowControl } from "@/modules/agent-flow/flowControl";
 import { useFlowData } from "@/modules/agent-flow/useFlowData";
 import type { Tab } from "@/modules/tabs/lib/useTabs";
 
@@ -19,6 +20,7 @@ export function FlowWindowBridge({ tabs, onActivate, onDock }: {
   const [refresh, setRefresh] = useState(0);
   const data = useFlowData(tabs, connected, refresh);
   const background = useFlowBackground(connected);
+  const control = useFlowControl();
   const latest = useRef({ data, onActivate, onDock });
   latest.current = { data, onActivate, onDock };
   const { runs, children, digests, panes, hidden, deliveries, notifications, loading, failed } = data;
@@ -63,7 +65,7 @@ export function FlowWindowBridge({ tabs, onActivate, onDock }: {
   useEffect(() => {
     if (!connection) return;
     const snapshot = windowSnapshot({ runs, children, digests, panes, hidden, deliveries, notifications, loading, failed }, background);
-    void emitTo(FLOW_WINDOW, FLOW_SNAPSHOT, snapshot).catch(() => {});
-  }, [connection, runs, children, digests, panes, hidden, deliveries, notifications, loading, failed, background]);
+    void emitTo(FLOW_WINDOW, FLOW_SNAPSHOT, { ...snapshot, control }).catch(() => {});
+  }, [connection, runs, children, digests, panes, hidden, deliveries, notifications, loading, failed, background, control]);
   return null;
 }

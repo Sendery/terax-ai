@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import {
   ArrowDown01Icon, ArrowRight01Icon, Cancel01Icon, Flowchart01Icon,
@@ -22,6 +22,8 @@ import { buildTimeline } from "@/modules/agent-flow/timeline";
 import { useFlowData, type FlowData } from "@/modules/agent-flow/useFlowData";
 import { useFlowBackground } from "@/modules/agent-flow/background";
 import type { FlowBranch } from "@/modules/agent-flow/scene";
+import { type FlowControl, useFlowControl } from "@/modules/agent-flow/flowControl";
+
 import "./agent-flow.css";
 
 const HISTORY_READ_AHEAD = 28;
@@ -39,6 +41,7 @@ export default function AgentFlow({
   const [detaching, setDetaching] = useState(false);
   const data = useFlowData(tabs, open, refresh);
   const background = useFlowBackground(open);
+  const control = useFlowControl();
 
   function detach() {
     setMessage("");
@@ -49,13 +52,13 @@ export default function AgentFlow({
     });
   }
 
-  return <AgentFlowView open={open} data={data} background={background} onActivate={onActivate}
+  return <AgentFlowView control={control} open={open} data={data} background={background} onActivate={onActivate}
     refresh={refresh} onRefresh={() => setRefresh((value) => value + 1)}
     windowAction={isTauri() ? { label: "Detach", run: detach, pending: detaching } : undefined} windowMessage={message} />;
 }
 
 export function AgentFlowView({
-  open, data, background, refresh, onRefresh, onActivate, onOpenDiff, windowAction, windowMessage,
+  open, data, background, refresh, onRefresh, onActivate, onOpenDiff, windowAction, windowMessage, control,
 }: {
   open: boolean;
   data: FlowData;
@@ -66,6 +69,7 @@ export function AgentFlowView({
   onOpenDiff?: (file: FileCrossing) => Promise<string | undefined>;
   windowAction?: { label: string; run: () => void; pending?: boolean };
   windowMessage?: string;
+  control?: FlowControl;
 }) {
   const [direction, setDirection] = useState<FlowDirection>("down");
   const [arrangement, setArrangement] = useState<FlowArrangement>("fit");
@@ -205,6 +209,45 @@ export function AgentFlowView({
     cost: entry?.cost === undefined ? total.cost : (total.cost ?? 0) + entry.cost,
   }), { tokens: 0, cost: undefined });
   const peakUsage = Math.max(1, ...measurements.map((item) => item.value.tokens));
+
+  const lastFilter = useRef<string | null>(null);
+  const lastReplay = useRef<string | null>(null);
+  const requestedFilter = control?.filter;
+  useEffect(() => {
+    if (!open || !requestedFilter || lastFilter.current === requestedFilter.id) return;
+    if (requestedFilter.leafId !== undefined || requestedFilter.tabId !== undefined) {
+      const pane = panes.find((candidate) =>
+        (requestedFilter.tabId === undefined || candidate.tabId === requestedFilter.tabId) &&
+        (requestedFilter.leafId === undefined || candidate.leafId === requestedFilter.leafId));
+      if (!pane) return;
+      setGroupsFilter(new Map([[shellGroup(pane.shellKey),
+        requestedFilter.leafId === undefined ? null : new Set([pane.shellKey])]]));
+    } else {
+      setGroupsFilter(new Map());
+    }
+    lastFilter.current = requestedFilter.id;
+    setScope(requestedFilter.scope);
+    setSelection(null);
+    setRelationKey(null);
+    setPlaying(false);
+    setTime(null);
+  }, [open, requestedFilter, panes]);
+
+  const requestedReplay = control?.replay;
+  useEffect(() => {
+    if (!open || !requestedReplay || lastReplay.current === requestedReplay.id) return;
+    const marks = timeline.marks;
+    if (requestedReplay.op === "play" && marks.length < 2) return;
+    lastReplay.current = requestedReplay.id;
+    setPlaying(requestedReplay.op === "play");
+    if (requestedReplay.op === "live") setTime(null);
+    if (requestedReplay.op === "seek" && requestedReplay.at !== undefined) setTime(requestedReplay.at);
+    if (requestedReplay.op === "play") {
+      const start = marks[0].at;
+      const end = marks[marks.length - 1].at;
+      setTime((current) => current === null || current >= end ? start : current);
+    }
+  }, [open, requestedReplay, timeline.marks]);
 
   if (!open) return null;
 

@@ -220,6 +220,7 @@ export const TERAX_SPEAK_ACTIONS = {
   start_dictation: "dictation.start",
   stop_dictation: "dictation.stop",
   transcribe_audio: "dictation.transcribe",
+  read_chat_response: "chat.readResponse",
   open_reader: "reader.open",
   dock_reader: "reader.dock",
   delete_reader_documents: "reader.delete",

@@ -1,3 +1,5 @@
+import { checkReadableCanonical } from "@/modules/ai/lib/security";
+import { native } from "@/modules/ai/lib/native";
 import { invoke } from "@tauri-apps/api/core";
 import {
   createContext,
@@ -15,7 +17,7 @@ import { getChat, useChatStore } from "../store/chatStore";
 import { useSnippetsStore } from "../store/snippetsStore";
 import { currentWorkspaceEnv } from "@/modules/workspace";
 import { toast } from "sonner";
-import { cliAcceptsImages, IMAGE_TYPES, MAX_IMAGE_BYTES, readChatAttachment, type FileAttachment } from "@/modules/ai/lib/attachments";
+import { chatAttachmentMime, cliAcceptsImages, IMAGE_TYPES, MAX_IMAGE_BYTES, readChatAttachment, type FileAttachment } from "@/modules/ai/lib/attachments";
 import { CLI_PROVIDERS, getModel } from "@/modules/ai/config";
 import { readTerminalClipboard } from "@/modules/terminal/lib/terminalClipboard";
 
@@ -66,7 +68,11 @@ type ProviderProps = {
   children: React.ReactNode;
 };
 
-export function AiComposerProvider({ children }: ProviderProps) {
+export type AttachDraftFile = (path: string) => Promise<{ id: string; name: string; kind: string }>;
+
+export function AiComposerProvider({ children, registerAttachment }: ProviderProps & {
+  registerAttachment?: (handler: AttachDraftFile | null) => void;
+}) {
   const sessionId = useChatStore((s) => s.activeSessionId);
   const status = useChatStore((s) => s.agentMeta.status);
   const isBusy = status === "thinking" || status === "streaming";
@@ -102,20 +108,6 @@ export function AiComposerProvider({ children }: ProviderProps) {
     }
     prevIsBusyRef.current = isBusy;
   }, [isBusy, textareaRef]);
-
-  // Listen for explorer's "Attach to Agent" event.
-  useEffect(() => {
-    const onAttach = (e: Event) => {
-      const path = (e as CustomEvent<string>).detail;
-      if (typeof path === "string" && path.length > 0) {
-        void attachFileByPath(path);
-      }
-    };
-    window.addEventListener("terax:ai-attach-file", onAttach);
-    return () => window.removeEventListener("terax:ai-attach-file", onAttach);
-    // attachFileByPath is stable for our purposes (closes over setFiles only)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     if (pendingSelections.length === 0) return;
@@ -217,41 +209,43 @@ export function AiComposerProvider({ children }: ProviderProps) {
   const removeCommand = (name: string) =>
     setPickedCommands((prev) => prev.filter((c) => c.name !== name));
 
-  const attachFileByPath = async (path: string) => {
+  const attachFileByPath = useCallback<AttachDraftFile>(async (path) => {
+    const sessionId = useChatStore.getState().activeSessionId;
+    const workspace = currentWorkspaceEnv();
+    const safety = await checkReadableCanonical(path, native.canonicalize);
+    if (!safety.ok) throw new Error(safety.reason);
+    if (sessionId !== useChatStore.getState().activeSessionId) throw new Error("The active chat changed");
+    pendingFiles.current++;
+    setReadingFiles(true);
     try {
-      type ReadResult =
-        | { kind: "text"; content: string; size: number }
-        | { kind: "binary"; size: number }
-        | { kind: "toolarge"; size: number; limit: number };
-      const result = await invoke<ReadResult>("fs_read_file", {
-        path,
-        workspace: currentWorkspaceEnv(),
-      });
-      if (result.kind !== "text") {
-        // Binary/oversize files: skip (could surface a toast in future).
-        console.warn("attachFileByPath: skipped non-text file", path, result);
-        return;
-      }
-      const name = path.split("/").pop() || path;
-      const id = `path-${path}`;
-      setFiles((prev) => {
-        if (prev.some((f) => f.id === id)) return prev;
-        const att: FileAttachment = {
-          id,
-          name,
-          kind: "text",
-          mediaType: "text/plain",
-          text: result.content,
-          size: result.size,
-        };
-        return [...prev, att];
-      });
-      // Open the AI panel & focus the input so the user sees the chip.
+      const bytes = await invoke<ArrayBuffer>("fs_read_chat_attachment", { path: safety.canonical, workspace });
+      const name = safety.canonical.split(/[\\/]/).pop() || path;
+      const att = await readChatAttachment(new File([bytes], name, { type: chatAttachmentMime(bytes) }));
+      if (sessionId !== useChatStore.getState().activeSessionId) throw new Error("The active chat changed");
+      const id = `path-${safety.canonical}`;
+      setFiles((previous) => previous.some((file) => file.id === id)
+        ? previous : [...previous, { ...att, id }]);
       useChatStore.getState().focusInput();
-    } catch (e) {
-      console.error("attachFileByPath failed:", e);
+      return { id, name, kind: att.kind };
+    } finally {
+      if (--pendingFiles.current === 0) setReadingFiles(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    registerAttachment?.(attachFileByPath);
+    function onAttach(event: Event) {
+      const path = (event as CustomEvent<unknown>).detail;
+      if (typeof path === "string" && path.length) {
+        void attachFileByPath(path).catch((error: unknown) => toast.error(String(error)));
+      }
+    }
+    window.addEventListener("terax:ai-attach-file", onAttach);
+    return () => {
+      registerAttachment?.(null);
+      window.removeEventListener("terax:ai-attach-file", onAttach);
+    };
+  }, [attachFileByPath, registerAttachment]);
 
   const submit = () => {
     if (isBusy || pendingFiles.current > 0) return;
@@ -456,7 +450,13 @@ export function AiComposerProvider({ children }: ProviderProps) {
     files,
     addFiles,
     pasteFromClipboard,
-    attachFileByPath,
+    attachFileByPath: async (path) => {
+      try {
+        await attachFileByPath(path);
+      } catch (error) {
+        toast.error(String(error));
+      }
+    },
     removeFile,
     pickedSnippets,
     addSnippet,

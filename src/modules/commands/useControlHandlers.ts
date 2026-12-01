@@ -22,14 +22,17 @@ import {
   createReaderHandlers,
   type ReaderHost,
 } from "@/modules/reader/lib/readerCommands";
+import type { WorkspaceCommandHandlers } from "./lib/workspaceCommands";
 import type { ControlHandlers } from "./lib/controlCommands";
 import { createTerminalControl } from "./lib/terminalControl";
 
 type Params = {
+  workspaceHandlers: WorkspaceCommandHandlers;
   tabsRef: RefObject<Tab[]>;
   activeIdRef: RefObject<number>;
   terminalRefs: RefObject<Map<number, TerminalPaneHandle>>;
   newTab: (cwd?: string) => number;
+  openGitComparison: ControlHandlers["openGitComparison"];
   setActiveId: (id: number) => void;
   focusPane: (tabId: number, leafId: number) => void;
   splitActivePane: (tabId: number, dir: "row" | "col") => number | null;
@@ -83,10 +86,12 @@ async function deliverToAgent(message: string): Promise<boolean> {
  */
 export function useControlHandlers(params: Params): ControlHandlers {
   const {
+    workspaceHandlers,
     tabsRef,
     activeIdRef,
     terminalRefs,
     newTab,
+    openGitComparison,
     setActiveId,
     focusPane,
     splitActivePane,
@@ -147,6 +152,8 @@ export function useControlHandlers(params: Params): ControlHandlers {
 
     return {
       ...terminals,
+      ...workspaceHandlers,
+      openGitComparison,
       listSpaces: () => {
         const { spaces, activeId } = useSpaces.getState();
         return {
@@ -206,10 +213,12 @@ export function useControlHandlers(params: Params): ControlHandlers {
       }),
     };
   }, [
+    workspaceHandlers,
     tabsRef,
     activeIdRef,
     terminalRefs,
     newTab,
+    openGitComparison,
     setActiveId,
     focusPane,
     splitActivePane,

@@ -1,12 +1,12 @@
 use std::path::Path;
 use std::time::UNIX_EPOCH;
-use std::{fs, io::Write};
+use std::{fs, io::{Read, Write}};
 
 use serde::Serialize;
 use tauri::Emitter;
 use tempfile::NamedTempFile;
 
-use crate::modules::workspace::{resolve_path, WorkspaceEnv};
+use crate::modules::workspace::{resolve_path, WorkspaceEnv, WorkspaceRegistry};
 
 const MAX_READ_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
 /// Ceiling for explicit "open anyway"; mirrored as FORCE_READ_LIMIT in useDocument.ts.
@@ -62,6 +62,32 @@ pub async fn fs_read_file(
 ) -> Result<ReadResult, String> {
     let workspace = WorkspaceEnv::from_option(workspace);
     read_file_sync(&resolve_path(&path, &workspace), force.unwrap_or(false))
+}
+
+#[tauri::command]
+pub async fn fs_read_chat_attachment(
+    path: String,
+    workspace: Option<WorkspaceEnv>,
+    registry: tauri::State<'_, WorkspaceRegistry>,
+) -> Result<tauri::ipc::Response, String> {
+    let workspace = WorkspaceEnv::from_option(workspace);
+    let path = resolve_path(&path, &workspace).canonicalize().map_err(|error| error.to_string())?;
+    if !registry.is_authorized(&path) {
+        return Err("File is outside the authorized workspace".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
+        if !metadata.is_file() || metadata.len() > MAX_READ_BYTES {
+            return Err("Choose a regular file of up to 10 MB".into());
+        }
+        let file = fs::File::open(&path).map_err(|error| error.to_string())?;
+        let mut bytes = Vec::new();
+        file.take(MAX_READ_BYTES + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+        if bytes.len() as u64 > MAX_READ_BYTES {
+            return Err("Attachment exceeds 10 MB".into());
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    }).await.map_err(|error| error.to_string())?
 }
 
 fn read_file_sync(p: &Path, force: bool) -> Result<ReadResult, String> {

@@ -107,6 +107,8 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         summary: "One watch with the output of its last run.",
       },
       list_notes: { command: "notes.list", summary: "Note cards on the active tab." },
+      list_chat_responses: { command: "chat.responses", summary: "List the active Terax AI chat's completed response IDs for Read here, without returning message contents." },
+      git_status: { command: "git.status", summary: "Read staged, unstaged and untracked paths in an authorized Git worktree." },
       list_tasks: {
         command: "tasks.list",
         summary: "Scheduled tasks with their prompts and schedules.",
@@ -194,6 +196,10 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         command: "git.diff.open",
         summary: "Open the working-tree (+) or staged (-) diff of one file.",
       },
+      open_git_comparison: {
+        command: "git.compare.open",
+        summary: "Show a branch, worktree HEAD or commit range with changed files and per-commit diffs.",
+      },
       open_git_history: {
         command: "git.history.open",
         summary: "Open the commit graph of a repository.",
@@ -219,6 +225,12 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       tabId: "Id of the tab, from terax_inspect snapshot. close_tab closes the active tab when omitted; pin_tab needs an editor tab.",
     },
     actions: {
+      link_tabs: { command: "tab.link", summary: "Link two eligible tabs in one space and open their side-by-side view." },
+      unlink_tabs: { command: "tab.unlink", summary: "Separate linked tabs, keeping both tabs open." },
+      resize_linked_tabs: { command: "tab.resizeLinked", summary: "Set the left side of a linked pair to 20–80 percent." },
+      create_space: { command: "space.create", summary: "Create and switch to a space with a terminal, optionally in an authorized directory." },
+      rename_space: { command: "space.rename", summary: "Rename an existing space." },
+      remove_space: { command: "space.remove", summary: "Remove a space and close its tabs. Spaces with private terminals cannot be removed by an agent." },
       focus_tab: { command: "tab.focus", summary: "Make a tab active." },
       close_tab: {
         command: "tab.close",
@@ -237,6 +249,18 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         summary: "Move a tab to another space.",
       },
       focus_space: { command: "space.focus", summary: "Switch to a space." },
+    },
+  },
+  {
+    name: "terax_source_control",
+    title: "Work with Source Control",
+    purpose: "Stage, unstage, commit or push in an authorized worktree. Confirm intent before changing the Git index, creating a commit or sending data to the upstream remote.",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    actions: {
+      stage_git_file: { command: "git.stage", summary: "Stage an explicit path relative to the Git worktree root." },
+      unstage_git_file: { command: "git.unstage", summary: "Unstage an explicit path while keeping the working file." },
+      commit_git_changes: { command: "git.commit", summary: "Create a commit from the existing Git index and a message." },
+      push_git_commits: { command: "git.push", summary: "Push committed changes with the repository's existing upstream rules and no force." },
     },
   },
   {
@@ -316,6 +340,10 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       openWorldHint: false,
     },
     actions: {
+      show_agent_flow: { command: "agent-flow.show", summary: "Open Agent Flow in a tab or a separate window. Defaults to a tab." },
+      filter_agent_flow: { command: "agent-flow.filter", summary: "Set the Agent Flow session scope and optionally show only a public terminal tab or shell. Omit both ids for all sources." },
+      replay_agent_flow: { command: "agent-flow.replay", summary: "Play or pause Agent Flow replay, seek to a Unix timestamp in milliseconds, or return to live activity." },
+      attach_chat_file: { command: "chat.attachFile", summary: "Attach an authorized local image or UTF-8 file to the active chat draft without sending it." },
       show_sidebar: { command: "sidebar.show", summary: "Show the sidebar, optionally on a view." },
       hide_sidebar: { command: "sidebar.hide", summary: "Hide the sidebar." },
       show_notes: { command: "notes.show", summary: "Show the notes panel." },
@@ -440,6 +468,7 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         summary:
           "Transcribe an audio file on this machine with the local dictation engine and the user's dictionary and style.",
       },
+      read_chat_response: { command: "chat.readResponse", summary: "Play a completed response in the active Terax AI chat. Omit messageId for the latest response." },
       open_reader: {
         command: "reader.open",
         summary:

@@ -1,3 +1,8 @@
+import {
+  type GitComparisonMode,
+  isGitComparisonRef,
+  prReviewTitle,
+} from "@/modules/pr-review/lib/comparison";
 import { cleanLinkedTabs, indexLinkedTabs, parseTabLink, type TabLink } from "@/modules/tabs/lib/linkedTabs";
 import { isViewMode, type ViewMode } from "@/modules/renderable/viewMode";
 import {
@@ -98,6 +103,7 @@ export type SerializedTab =
       repoRoot: string;
       head: string;
       base: string;
+      compareMode?: GitComparisonMode;
     })
   | (SerializedTabBase & {
       kind: "mermaid";
@@ -105,19 +111,6 @@ export type SerializedTab =
       source: string;
       visualLayout?: MermaidVisualLayout;
     });
-
-/** Mirrors the Rust-side check, so a stored name cannot reach git as a flag. */
-function isStorableRefName(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= 255 &&
-    !value.startsWith("-") &&
-    !value.includes("..") &&
-    !value.includes("@{") &&
-    !/[\s~^:?*[\\]|[\u0000-\u001f\u007f]/.test(value)
-  );
-}
 
 const MAX_MERMAID_LAYOUT_NODES = 256;
 const MAX_MERMAID_LAYOUT_COORDINATE = 100_000;
@@ -239,6 +232,7 @@ function serializeTab(tab: Tab): SerializedTab | null {
         repoRoot: tab.repoRoot,
         head: tab.head,
         base: tab.base,
+        ...(tab.compareMode && { compareMode: tab.compareMode }),
         ...(tab.color !== undefined && { color: tab.color }),
       };
     case "reader":
@@ -414,20 +408,24 @@ function hydrateTab(
       if (
         typeof s.repoRoot !== "string" ||
         !s.repoRoot ||
-        !isStorableRefName(s.head) ||
-        !isStorableRefName(s.base)
+        !isGitComparisonRef(s.head) ||
+        !isGitComparisonRef(s.base)
       ) {
         return null;
       }
+      const { compareMode } = s;
+      if (compareMode !== undefined && compareMode !== "merge-base" && compareMode !== "direct")
+        return null;
       return {
         id: allocId(),
         kind: "pr-review",
         spaceId,
         cold: true,
-        title: `Review ${s.head}`,
+        title: prReviewTitle({ base: s.base, head: s.head, compareMode }),
         repoRoot: s.repoRoot,
         head: s.head,
         base: s.base,
+        ...(compareMode && { compareMode }),
         ...color,
       } satisfies PrReviewTab;
     }

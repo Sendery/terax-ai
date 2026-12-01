@@ -5,7 +5,7 @@ use tempfile::TempDir;
 use terax_lib::modules::fs::to_canon;
 use terax_lib::modules::git::errors::GitError;
 use terax_lib::modules::git::operations;
-use terax_lib::modules::git::types::DiscardEntry;
+use terax_lib::modules::git::types::{DiscardEntry, GitComparisonMode};
 use terax_lib::modules::workspace::{WorkspaceEnv, WorkspaceRegistry};
 
 fn skip_if_no_git() -> bool {
@@ -561,4 +561,70 @@ fn unauthorized_path_is_rejected() {
         Err(other) => panic!("expected PathOutsideWorkspace, got {other}"),
         Ok(_) => panic!("expected error for unauthorized dir"),
     }
+}
+
+#[test]
+fn comparison_uses_the_requested_worktree_and_pins_the_range() {
+    if skip_if_no_git() {
+        return;
+    }
+    let fx = GitRepoFixture::new();
+    fx.write_file("renamed.txt", "same content\n");
+    fx.run_git(&["add", "."]);
+    fx.run_git(&["commit", "-qm", "fork point"]);
+    let other = TempDir::new().unwrap();
+    let worktree_path = other.path().join("topic");
+    let worktree = to_canon(&worktree_path);
+    fx.run_git(&["worktree", "add", "-qb", "topic", &worktree]);
+    fx.registry.authorize(&worktree_path).unwrap();
+
+    fx.write_file("main-only.txt", "base advanced\n");
+    fx.run_git(&["add", "."]);
+    fx.run_git(&["commit", "-qm", "base advanced"]);
+    fx.run_git(&["-C", &worktree, "mv", "renamed.txt", "moved.txt"]);
+    fx.run_git(&["-C", &worktree, "commit", "-qm", "rename"]);
+    std::fs::write(worktree_path.join("topic.txt"), "topic content\n").unwrap();
+    fx.run_git(&["-C", &worktree, "add", "."]);
+    fx.run_git(&["-C", &worktree, "commit", "-qm", "topic change"]);
+
+    let branch = operations::range_summary(
+        &fx.registry, &worktree, "main", "HEAD", GitComparisonMode::MergeBase, &fx.workspace,
+    )
+    .unwrap();
+    assert_eq!((branch.ahead, branch.behind), (2, 1));
+    assert_ne!(branch.diff_base, branch.base_sha);
+    assert_eq!(branch.files.len(), 2);
+    assert!(branch.files.iter().any(|file| file.path == "moved.txt"
+        && file.original_path.as_deref() == Some("renamed.txt")));
+
+    let exact = operations::range_summary(
+        &fx.registry, &fx.repo_str(), &branch.base_sha, &branch.head_sha,
+        GitComparisonMode::Direct, &fx.workspace,
+    )
+    .unwrap();
+    assert_eq!(exact.diff_base, branch.base_sha);
+    assert!(exact.files.iter().any(|file| file.path == "main-only.txt" && file.status == "D"));
+
+    fx.run_git(&["-C", &worktree, "commit", "--allow-empty", "-qm", "later commit"]);
+    for (offset, expected) in [(0, "topic change"), (1, "rename")] {
+        let page = operations::range_log(
+            &fx.registry, &worktree, &branch.base_sha, &branch.head_sha, offset, 1, &fx.workspace,
+        )
+        .unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].subject, expected);
+    }
+
+    let renamed = operations::range_file_diff(
+        &fx.registry, &worktree, &branch.diff_base, &branch.head_sha,
+        "moved.txt", Some("renamed.txt"), &fx.workspace,
+    )
+    .unwrap();
+    assert_eq!(renamed.original_content, "same content\n");
+    assert_eq!(renamed.modified_content, "same content\n");
+
+    assert!(operations::range_summary(
+        &fx.registry, &worktree, "--all", "HEAD", GitComparisonMode::Direct, &fx.workspace,
+    )
+    .is_err());
 }

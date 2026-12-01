@@ -1,3 +1,4 @@
+import type { ControlHandlers } from "@/modules/commands/lib/controlCommands";
 import { STARTER_GRAPH } from "@/modules/graphx/lib/document";
 import type { GraphPlacement } from "@/modules/graphx/lib/document";
 import {
@@ -42,7 +43,8 @@ import {
   useChatLayoutStore,
   useChatStore,
 } from "@/modules/ai";
-import { AiComposerProvider } from "@/modules/ai/lib/composer";
+import { createWorkspaceCommands } from "@/modules/commands/lib/workspaceControl";
+import { AiComposerProvider, type AttachDraftFile } from "@/modules/ai/lib/composer";
 import { AiResponseActionsContext } from "@/modules/ai/components/AiResponseContextMenu";
 import { native } from "@/modules/ai/lib/native";
 import {
@@ -318,7 +320,7 @@ export default function App() {
     openReaderTab,
     openAgentFlowTab,
     closeAgentFlowTab,
-    setPrReviewBase,
+    setPrReviewComparison,
     moveTab,
     setTabPinned,
     closeTab,
@@ -1916,13 +1918,6 @@ export default function App() {
     groups: graphSourceGroups,
   } = useResolvedSession(graphAgentHint, graphBinding, terminalSources);
 
-  const handlePrReviewBaseChange = useCallback(
-    (tabId: number, base: string) => {
-      setPrReviewBase(tabId, base);
-    },
-    [setPrReviewBase],
-  );
-
   const handleReaderTitle = useCallback(
     (tabId: number, title: string) => {
       updateTab(tabId, { title });
@@ -2258,15 +2253,15 @@ export default function App() {
     ],
   );
 
-  const handleNewSpace = useCallback(() => {
+  const handleNewSpace = useCallback((name?: string, root?: string) => {
     const { spaces, create, setActive } = useSpaces.getState();
     const meta = create({
-      name: `Space ${spaces.length + 1}`,
-      root: activeCwd ?? home ?? null,
+      name: name ?? `Space ${spaces.length + 1}`,
+      root: root ?? activeCwd ?? home ?? null,
       env: workspaceEnv,
     });
     setActiveSpaceForNewTabs(meta.id);
-    newTab(activeCwd ?? undefined);
+    newTab(root ?? activeCwd ?? undefined);
     setActive(meta.id);
     return meta.id;
   }, [activeCwd, home, workspaceEnv, newTab, setActiveSpaceForNewTabs]);
@@ -2447,11 +2442,61 @@ export default function App() {
     ],
   );
 
+  const attachDraftFileRef = useRef<AttachDraftFile | null>(null);
+  const registerAttachment = useCallback((handler: AttachDraftFile | null) => {
+    attachDraftFileRef.current = handler;
+  }, []);
+  const refreshSourceControl = sourceControl.refresh;
+  const workspaceHandlers = useMemo(() => createWorkspaceCommands({
+    tabs: () => tabsRef.current,
+    linkTabs: linkTabPair,
+    unlinkTabs: unlinkTabPair,
+    resizeTabs: resizeTabPair,
+    showFlow: onOpenAgentFlow,
+    closeFlowTab: closeAgentFlowTab,
+    createSpace: handleNewSpace,
+    deleteSpace: handleDeleteSpace,
+    attachFile: (path) => {
+      const attach = attachDraftFileRef.current;
+      if (!attach) throw new Error("Chat composer is unavailable");
+      return attach(path);
+    },
+    refreshGit: () => { void refreshSourceControl({ remote: "never" }).catch(() => {}); },
+  }), [linkTabPair, unlinkTabPair, resizeTabPair, onOpenAgentFlow, closeAgentFlowTab,
+    handleNewSpace, handleDeleteSpace, refreshSourceControl]);
+
+  const openGitComparison = useCallback<ControlHandlers["openGitComparison"]>(async ({
+    repoRoot, base, head = "HEAD", compareMode = "merge-base",
+  }) => {
+    const spaceId = useSpaces.getState().activeId;
+    try {
+      const safety = await checkReadableCanonical(repoRoot, (path) => native.canonicalize(path));
+      if (!safety.ok) throw new Error(safety.reason);
+      if (useSpaces.getState().activeId !== spaceId) throw new Error("The active space changed");
+      const repo = await native.gitResolveRepo(safety.canonical);
+      if (!repo) throw new Error("No Git repository at the requested path");
+      if (useSpaces.getState().activeId !== spaceId) throw new Error("The active space changed");
+      const targetBase = base ?? (await native.gitBranches(repo.repoRoot)).defaultBase;
+      if (!targetBase) throw new Error("No default base branch. Specify a base ref or commit.");
+      if (useSpaces.getState().activeId !== spaceId) throw new Error("The active space changed");
+      const tabId = openPrReviewTab({ repoRoot: repo.repoRoot, base: targetBase, head, compareMode });
+      showSidebar("source-control");
+      return { tabId, repoRoot: repo.repoRoot, base: targetBase, head, compareMode };
+    } catch (error) {
+      throw {
+        code: "command_failed",
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }, [openPrReviewTab, showSidebar]);
+
   const controlHandlers = useControlHandlers({
+    workspaceHandlers,
     tabsRef,
     activeIdRef,
     terminalRefs,
     newTab,
+    openGitComparison,
     setActiveId,
     focusPane,
     splitActivePane,
@@ -3200,7 +3245,7 @@ export default function App() {
                         onAiDiffAccept={(id) => respondToApproval(id, true)}
                         onAiDiffReject={(id) => respondToApproval(id, false)}
                         onOpenCommitFile={openCommitFileDiffTab}
-                        onPrReviewBaseChange={handlePrReviewBaseChange}
+                        onPrReviewComparisonChange={setPrReviewComparison}
                         onReaderClose={(id) => void handleClose(id)}
                         onReaderTitle={handleReaderTitle}
                         readerDock={readerDockBinding}
@@ -3468,7 +3513,7 @@ export default function App() {
 
   return (
     <AiResponseActionsContext.Provider value={chatResponseActions}>
-      <AiComposerProvider>{shell}</AiComposerProvider>
+      <AiComposerProvider registerAttachment={registerAttachment}>{shell}</AiComposerProvider>
     </AiResponseActionsContext.Provider>
   );
 }

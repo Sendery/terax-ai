@@ -9,7 +9,7 @@
     {
       "name": "terax_inspect",
       "title": "Inspect Terax",
-      "description": "Read the running Terax app without changing it: window layout, tabs, spaces, terminal panes and their scrollback, notes, scheduled tasks, watches, speech, the command catalog, file content search and PNG captures of a surface. Private terminals are never listed or read.\n\nActions:\n- read_graphx(graphId): Read a GraphX document source and revision explicitly.\n- status(): Whether a Terax instance is reachable from this server, and which one. Call it first when another call fails to connect.\n- snapshot(): Redacted window state: active space and tab, every tab (id, kind, title, cwd), sidebar, scheduled tasks and speech status. Tab ids from here feed the other tools.\n- list_commands(): The full registry catalog with every argument, type and enum value.\n- build_info(): Repository, branch, commit and channel of the running binary.\n- list_terminals(): Every terminal pane that is not private: pane id (leafId), tab, space, directory, focus and the coding agent running in it.\n- read_terminal(leafId, lines?): Tail of one terminal pane's scrollback, secrets redacted.\n- list_spaces(): Spaces (named groups of tabs) and which one is active.\n- list_watches(): Watches with their command, interval, state and last change.\n- read_watch(id): One watch with the output of its last run.\n- list_notes(): Note cards on the active tab.\n- list_tasks(): Scheduled tasks with their prompts and schedules.\n- speech_status(): Installed and running speech engines and downloaded models.\n- list_voices(language?): Every voice (profiles and presets), with readiness, for speak.\n- dictation_status(): Local dictation: provider, engine, model, install jobs, style and memory tiers.\n- list_reader_documents(): Documents in the Reader library and where reading stopped.\n- reader_state(docId?): A Reader document's position, word, timing, speed and cut points.\n- search_content(query, root, caseInsensitive?, maxResults?): Ripgrep content search under a root; secret paths are never returned.\n- capture(target, tabId?): Rasterize a Terax surface to a PNG in the app cache and return its path. Refused while a private terminal is in scope.\n- wait(ms): Pause before reading state again, for UI changes that settle asynchronously.",
+      "description": "Read the running Terax app without changing it: window layout, tabs, spaces, terminal panes and their scrollback, notes, scheduled tasks, watches, speech, the command catalog, file content search and PNG captures of a surface. Private terminals are never listed or read.\n\nActions:\n- read_graphx(graphId): Read a GraphX document source and revision explicitly.\n- status(): Whether a Terax instance is reachable from this server, and which one. Call it first when another call fails to connect.\n- snapshot(): Redacted window state: active space and tab, every tab (id, kind, title, cwd), sidebar, scheduled tasks and speech status. Tab ids from here feed the other tools.\n- list_commands(): The full registry catalog with every argument, type and enum value.\n- build_info(): Repository, branch, commit and channel of the running binary.\n- list_terminals(): Every terminal pane that is not private: pane id (leafId), tab, space, directory, focus and the coding agent running in it.\n- read_terminal(leafId, lines?): Tail of one terminal pane's scrollback, secrets redacted.\n- list_spaces(): Spaces (named groups of tabs) and which one is active.\n- list_watches(): Watches with their command, interval, state and last change.\n- read_watch(id): One watch with the output of its last run.\n- list_notes(): Note cards on the active tab.\n- list_chat_responses(): List the active Terax AI chat's completed response IDs for Read here, without returning message contents.\n- git_status(repoRoot, offset?): Read staged, unstaged and untracked paths in an authorized Git worktree.\n- list_tasks(): Scheduled tasks with their prompts and schedules.\n- speech_status(): Installed and running speech engines and downloaded models.\n- list_voices(language?): Every voice (profiles and presets), with readiness, for speak.\n- dictation_status(): Local dictation: provider, engine, model, install jobs, style and memory tiers.\n- list_reader_documents(): Documents in the Reader library and where reading stopped.\n- reader_state(docId?): A Reader document's position, word, timing, speed and cut points.\n- search_content(query, root, caseInsensitive?, maxResults?): Ripgrep content search under a root; secret paths are never returned.\n- capture(target, tabId?): Rasterize a Terax surface to a PNG in the app cache and return its path. Refused while a private terminal is in scope.\n- wait(ms): Pause before reading state again, for UI changes that settle asynchronously.",
       "annotations": {
         "title": "Inspect Terax",
         "readOnlyHint": true,
@@ -34,6 +34,8 @@
               "list_watches",
               "read_watch",
               "list_notes",
+              "list_chat_responses",
+              "git_status",
               "list_tasks",
               "speech_status",
               "list_voices",
@@ -61,6 +63,14 @@
           "id": {
             "type": "string",
             "description": "Id of the watch, from watch.list."
+          },
+          "repoRoot": {
+            "type": "string",
+            "description": "Authorized Git repository or worktree directory."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Start at the last page's nextOffset."
           },
           "language": {
             "type": "string",
@@ -175,6 +185,17 @@
           "command": "notes.list",
           "params": []
         },
+        "list_chat_responses": {
+          "command": "chat.responses",
+          "params": []
+        },
+        "git_status": {
+          "command": "git.status",
+          "params": [
+            "repoRoot",
+            "offset"
+          ]
+        },
         "list_tasks": {
           "command": "tasks.list",
           "params": []
@@ -230,7 +251,7 @@
     {
       "name": "terax_open_view",
       "title": "Open views in Terax",
-      "description": "Put something in front of the user in a Terax tab: a file in the editor, a local web preview, a Mermaid diagram, a git diff, the commit graph or a file at a commit. An existing tab for the same target is focused instead of duplicated where the command supports it.\n\nActions:\n- open_file(path, pin?): Open a file in an editor tab.\n- open_preview(url, title?): Open a loopback URL (localhost, 127.0.0.1, [::1]) in a preview tab.\n- open_graphx(source, graphId?): Create or reopen a stable offline GraphX document from JSON.\n- update_graphx(graphId, documentId, expectedRevision, source): Update the same GraphX document using its expected revision.\n- place_graphx(graphId, placement): Dock GraphX beside a terminal, float it or return it to its tab.\n- open_mermaid(source, title?): Open Mermaid source (48 KiB max) in a new diagram tab.\n- update_mermaid(tabId, source, title?): Replace the source of an existing Mermaid tab.\n- open_git_diff(repoRoot, path, mode, originalPath?, title?): Open the working-tree (+) or staged (-) diff of one file.\n- open_git_history(repoRoot, branch?): Open the commit graph of a repository.\n- open_commit_file(repoRoot, sha, path, originalPath?, subject?): Open one file as changed by one commit.",
+      "description": "Put something in front of the user in a Terax tab: a file in the editor, a local web preview, a Mermaid diagram, a git diff, the commit graph or a file at a commit. An existing tab for the same target is focused instead of duplicated where the command supports it.\n\nActions:\n- open_file(path, pin?): Open a file in an editor tab.\n- open_preview(url, title?): Open a loopback URL (localhost, 127.0.0.1, [::1]) in a preview tab.\n- open_graphx(source, graphId?): Create or reopen a stable offline GraphX document from JSON.\n- update_graphx(graphId, documentId, expectedRevision, source): Update the same GraphX document using its expected revision.\n- place_graphx(graphId, placement): Dock GraphX beside a terminal, float it or return it to its tab.\n- open_mermaid(source, title?): Open Mermaid source (48 KiB max) in a new diagram tab.\n- update_mermaid(tabId, source, title?): Replace the source of an existing Mermaid tab.\n- open_git_diff(repoRoot, path, mode, originalPath?, title?): Open the working-tree (+) or staged (-) diff of one file.\n- open_git_comparison(repoRoot, base?, head?, compareMode?): Show a branch, worktree HEAD or commit range with changed files and per-commit diffs.\n- open_git_history(repoRoot, branch?): Open the commit graph of a repository.\n- open_commit_file(repoRoot, sha, path, originalPath?, subject?): Open one file as changed by one commit.",
       "annotations": {
         "title": "Open views in Terax",
         "readOnlyHint": false,
@@ -252,6 +273,7 @@
               "open_mermaid",
               "update_mermaid",
               "open_git_diff",
+              "open_git_comparison",
               "open_git_history",
               "open_commit_file"
             ],
@@ -305,7 +327,7 @@
           },
           "repoRoot": {
             "type": "string",
-            "description": "Repository root path."
+            "description": "open_git_diff, open_git_history, open_commit_file: Repository root path. open_git_comparison: Authorized repository or worktree directory."
           },
           "mode": {
             "type": "string",
@@ -321,6 +343,22 @@
               "null"
             ],
             "description": "Previous path when the file was renamed."
+          },
+          "base": {
+            "type": "string",
+            "description": "Base branch, tag or commit SHA. Defaults to the repository's base branch."
+          },
+          "head": {
+            "type": "string",
+            "description": "Head branch, tag or commit SHA. Defaults to HEAD of the selected worktree."
+          },
+          "compareMode": {
+            "type": "string",
+            "enum": [
+              "merge-base",
+              "direct"
+            ],
+            "description": "merge-base (default) compares from the common ancestor. direct compares the exact endpoints."
           },
           "branch": {
             "type": "string",
@@ -403,6 +441,15 @@
             "title"
           ]
         },
+        "open_git_comparison": {
+          "command": "git.compare.open",
+          "params": [
+            "repoRoot",
+            "base",
+            "head",
+            "compareMode"
+          ]
+        },
         "open_git_history": {
           "command": "git.history.open",
           "params": [
@@ -425,7 +472,7 @@
     {
       "name": "terax_manage_tabs",
       "title": "Manage Terax tabs",
-      "description": "Arrange existing tabs and spaces: focus, rename, colour, reorder, pin or close tabs, move a tab to another space, switch space. Read tab ids with terax_inspect snapshot and space ids with terax_inspect list_spaces first. close_tab removes a tab; everything else is reversible.\n\nActions:\n- focus_tab(tabId): Make a tab active.\n- close_tab(tabId?): Close a tab, or the active one when tabId is omitted.\n- rename_tab(tabId, title): Set a custom tab title.\n- reset_tab_title(tabId): Drop the custom title so the tab follows its content again.\n- set_tab_color(tabId, color): Set or clear a tab's accent colour.\n- move_tab(tabId, index): Move a tab to an index within its space.\n- pin_tab(tabId, pinned): Pin or unpin an editor tab.\n- move_tab_to_space(tabId, spaceId): Move a tab to another space.\n- focus_space(spaceId): Switch to a space.",
+      "description": "Arrange existing tabs and spaces: focus, rename, colour, reorder, pin or close tabs, move a tab to another space, switch space. Read tab ids with terax_inspect snapshot and space ids with terax_inspect list_spaces first. close_tab removes a tab; everything else is reversible.\n\nActions:\n- link_tabs(tabId, partnerTabId): Link two eligible tabs in one space and open their side-by-side view.\n- unlink_tabs(tabId): Separate linked tabs, keeping both tabs open.\n- resize_linked_tabs(tabId, percent): Set the left side of a linked pair to 20–80 percent.\n- create_space(name, root?): Create and switch to a space with a terminal, optionally in an authorized directory.\n- rename_space(spaceId, name): Rename an existing space.\n- remove_space(spaceId): Remove a space and close its tabs. Spaces with private terminals cannot be removed by an agent.\n- focus_tab(tabId): Make a tab active.\n- close_tab(tabId?): Close a tab, or the active one when tabId is omitted.\n- rename_tab(tabId, title): Set a custom tab title.\n- reset_tab_title(tabId): Drop the custom title so the tab follows its content again.\n- set_tab_color(tabId, color): Set or clear a tab's accent colour.\n- move_tab(tabId, index): Move a tab to an index within its space.\n- pin_tab(tabId, pinned): Pin or unpin an editor tab.\n- move_tab_to_space(tabId, spaceId): Move a tab to another space.\n- focus_space(spaceId): Switch to a space.",
       "annotations": {
         "title": "Manage Terax tabs",
         "readOnlyHint": false,
@@ -439,6 +486,12 @@
           "action": {
             "type": "string",
             "enum": [
+              "link_tabs",
+              "unlink_tabs",
+              "resize_linked_tabs",
+              "create_space",
+              "rename_space",
+              "remove_space",
               "focus_tab",
               "close_tab",
               "rename_tab",
@@ -454,6 +507,26 @@
           "tabId": {
             "type": "integer",
             "description": "Id of the tab, from terax_inspect snapshot. close_tab closes the active tab when omitted; pin_tab needs an editor tab."
+          },
+          "partnerTabId": {
+            "type": "integer",
+            "description": "ID of the second tab in the same space."
+          },
+          "percent": {
+            "type": "integer",
+            "description": "Width of the left pane as a percentage."
+          },
+          "name": {
+            "type": "string",
+            "description": "Space name."
+          },
+          "root": {
+            "type": "string",
+            "description": "Authorized directory for the new space."
+          },
+          "spaceId": {
+            "type": "string",
+            "description": "rename_space, remove_space: Space ID from space.list. move_tab_to_space: Id of the destination space, from space.list. focus_space: Id of the space, from space.list."
           },
           "title": {
             "type": "string",
@@ -485,10 +558,6 @@
           "pinned": {
             "type": "boolean",
             "description": "true to pin the tab, false to return it to the preview slot."
-          },
-          "spaceId": {
-            "type": "string",
-            "description": "move_tab_to_space: Id of the destination space, from space.list. focus_space: Id of the space, from space.list."
           }
         },
         "required": [
@@ -497,6 +566,46 @@
         "additionalProperties": false
       },
       "actions": {
+        "link_tabs": {
+          "command": "tab.link",
+          "params": [
+            "tabId",
+            "partnerTabId"
+          ]
+        },
+        "unlink_tabs": {
+          "command": "tab.unlink",
+          "params": [
+            "tabId"
+          ]
+        },
+        "resize_linked_tabs": {
+          "command": "tab.resizeLinked",
+          "params": [
+            "tabId",
+            "percent"
+          ]
+        },
+        "create_space": {
+          "command": "space.create",
+          "params": [
+            "name",
+            "root"
+          ]
+        },
+        "rename_space": {
+          "command": "space.rename",
+          "params": [
+            "spaceId",
+            "name"
+          ]
+        },
+        "remove_space": {
+          "command": "space.remove",
+          "params": [
+            "spaceId"
+          ]
+        },
         "focus_tab": {
           "command": "tab.focus",
           "params": [
@@ -554,6 +663,78 @@
           "command": "space.focus",
           "params": [
             "spaceId"
+          ]
+        }
+      }
+    },
+    {
+      "name": "terax_source_control",
+      "title": "Work with Source Control",
+      "description": "Stage, unstage, commit or push in an authorized worktree. Confirm intent before changing the Git index, creating a commit or sending data to the upstream remote.\n\nActions:\n- stage_git_file(repoRoot, path): Stage an explicit path relative to the Git worktree root.\n- unstage_git_file(repoRoot, path): Unstage an explicit path while keeping the working file.\n- commit_git_changes(repoRoot, message): Create a commit from the existing Git index and a message.\n- push_git_commits(repoRoot): Push committed changes with the repository's existing upstream rules and no force.",
+      "annotations": {
+        "title": "Work with Source Control",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "stage_git_file",
+              "unstage_git_file",
+              "commit_git_changes",
+              "push_git_commits"
+            ],
+            "description": "What to do. Each action's arguments are listed in the tool description; ? marks optional ones."
+          },
+          "repoRoot": {
+            "type": "string",
+            "description": "Authorized Git repository or worktree directory."
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative file path within the requested worktree."
+          },
+          "message": {
+            "type": "string",
+            "description": "Commit message."
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "actions": {
+        "stage_git_file": {
+          "command": "git.stage",
+          "params": [
+            "repoRoot",
+            "path"
+          ]
+        },
+        "unstage_git_file": {
+          "command": "git.unstage",
+          "params": [
+            "repoRoot",
+            "path"
+          ]
+        },
+        "commit_git_changes": {
+          "command": "git.commit",
+          "params": [
+            "repoRoot",
+            "message"
+          ]
+        },
+        "push_git_commits": {
+          "command": "git.push",
+          "params": [
+            "repoRoot"
           ]
         }
       }
@@ -781,7 +962,7 @@
     {
       "name": "terax_manage_panels",
       "title": "Show and hide Terax panels",
-      "description": "Show, hide or toggle the side panels (file sidebar, notes, scheduled tasks, session history, agent monitor), float or dock the notes panel, and open the settings window or the task editor for the user.\n\nActions:\n- show_sidebar(view?): Show the sidebar, optionally on a view.\n- hide_sidebar(): Hide the sidebar.\n- show_notes(): Show the notes panel.\n- hide_notes(): Hide the notes panel.\n- toggle_notes(): Toggle the notes panel.\n- detach_notes(): Float notes in their own window.\n- attach_notes(): Dock floating notes back.\n- show_tasks(): Show the scheduled tasks panel.\n- hide_tasks(): Hide the scheduled tasks panel.\n- toggle_tasks(): Toggle the scheduled tasks panel.\n- show_history(): Show the session history graph.\n- hide_history(): Hide the session history graph.\n- toggle_history(): Toggle the session history graph.\n- show_agent_monitor(): Show the agent monitor.\n- hide_agent_monitor(): Hide the agent monitor.\n- toggle_agent_monitor(): Toggle the agent monitor.\n- set_chat_layout(mode, show?): Float the Terax AI chat, dock it left or right, or put it above the bottom bar.\n- open_settings(tab?): Open the settings window.\n- open_task_editor(id?): Open the task editor so the user can review or finish a task.",
+      "description": "Show, hide or toggle the side panels (file sidebar, notes, scheduled tasks, session history, agent monitor), float or dock the notes panel, and open the settings window or the task editor for the user.\n\nActions:\n- show_agent_flow(placement?): Open Agent Flow in a tab or a separate window. Defaults to a tab.\n- filter_agent_flow(scope, tabId?, leafId?): Set the Agent Flow session scope and optionally show only a public terminal tab or shell. Omit both ids for all sources.\n- replay_agent_flow(op, at?): Play or pause Agent Flow replay, seek to a Unix timestamp in milliseconds, or return to live activity.\n- attach_chat_file(path): Attach an authorized local image or UTF-8 file to the active chat draft without sending it.\n- show_sidebar(view?): Show the sidebar, optionally on a view.\n- hide_sidebar(): Hide the sidebar.\n- show_notes(): Show the notes panel.\n- hide_notes(): Hide the notes panel.\n- toggle_notes(): Toggle the notes panel.\n- detach_notes(): Float notes in their own window.\n- attach_notes(): Dock floating notes back.\n- show_tasks(): Show the scheduled tasks panel.\n- hide_tasks(): Hide the scheduled tasks panel.\n- toggle_tasks(): Toggle the scheduled tasks panel.\n- show_history(): Show the session history graph.\n- hide_history(): Hide the session history graph.\n- toggle_history(): Toggle the session history graph.\n- show_agent_monitor(): Show the agent monitor.\n- hide_agent_monitor(): Hide the agent monitor.\n- toggle_agent_monitor(): Toggle the agent monitor.\n- set_chat_layout(mode, show?): Float the Terax AI chat, dock it left or right, or put it above the bottom bar.\n- open_settings(tab?): Open the settings window.\n- open_task_editor(id?): Open the task editor so the user can review or finish a task.",
       "annotations": {
         "title": "Show and hide Terax panels",
         "readOnlyHint": false,
@@ -795,6 +976,10 @@
           "action": {
             "type": "string",
             "enum": [
+              "show_agent_flow",
+              "filter_agent_flow",
+              "replay_agent_flow",
+              "attach_chat_file",
               "show_sidebar",
               "hide_sidebar",
               "show_notes",
@@ -816,6 +1001,48 @@
               "open_task_editor"
             ],
             "description": "What to do. Each action's arguments are listed in the tool description; ? marks optional ones."
+          },
+          "placement": {
+            "type": "string",
+            "enum": [
+              "tab",
+              "window"
+            ],
+            "description": "Show Agent Flow in a tab or a separate window."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "active",
+              "all"
+            ],
+            "description": "Show active or all recorded sessions."
+          },
+          "tabId": {
+            "type": "integer",
+            "description": "Tab ID from the app snapshot."
+          },
+          "leafId": {
+            "type": "integer",
+            "description": "Public terminal pane ID from terminal.list."
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "play",
+              "pause",
+              "live",
+              "seek"
+            ],
+            "description": "Playback operation."
+          },
+          "at": {
+            "type": "integer",
+            "description": "Unix timestamp in milliseconds, required for seek."
+          },
+          "path": {
+            "type": "string",
+            "description": "Authorized local image or UTF-8 file path."
           },
           "view": {
             "type": "string",
@@ -864,6 +1091,33 @@
         "additionalProperties": false
       },
       "actions": {
+        "show_agent_flow": {
+          "command": "agent-flow.show",
+          "params": [
+            "placement"
+          ]
+        },
+        "filter_agent_flow": {
+          "command": "agent-flow.filter",
+          "params": [
+            "scope",
+            "tabId",
+            "leafId"
+          ]
+        },
+        "replay_agent_flow": {
+          "command": "agent-flow.replay",
+          "params": [
+            "op",
+            "at"
+          ]
+        },
+        "attach_chat_file": {
+          "command": "chat.attachFile",
+          "params": [
+            "path"
+          ]
+        },
         "show_sidebar": {
           "command": "sidebar.show",
           "params": [
@@ -1248,7 +1502,7 @@
     {
       "name": "terax_speak",
       "title": "Speak through Terax",
-      "description": "Read short text aloud on the user's machine with Terax's local speech engines, manage those engines, and run the Reader: a read-along view for long texts, docked as a panel under the tab on screen or in a tab of its own, with word highlighting, bookmarks, scripted pauses, audio export and a library of past readings. Use speech for confirmations and requested summaries, never for logs. Engine installs and model downloads fetch from the network; delete_reader_documents deletes readings and their audio.\n\nActions:\n- speak(text, voiceId?, language?): Speak plain prose; returns once playback starts.\n- stop_speaking(): Stop playback and drop the queue.\n- start_engine(engine): Start a speech engine.\n- stop_engine(engine?): Stop one engine, or all when omitted.\n- install_engine(engine, withModel?): Install a speech engine and its default model.\n- download_model(model): Download a speech model.\n- install_dictation(withModel?): Install the local dictation engine (Rumble-2-Flash, about 1 GB) and its model.\n- start_dictation(): Start the local dictation engine.\n- stop_dictation(): Stop the local dictation engine.\n- transcribe_audio(path, spokenLanguage?, writingStyle?): Transcribe an audio file on this machine with the local dictation engine and the user's dictionary and style.\n- open_reader(text?, path?, title?, play?, stdin?, placement?, tabId?, callerPtyId?): Open a text or file in the Reader panel under a tab (or a Reader tab), optionally playing it.\n- dock_reader(tabId?, docId?, close?): Show a reading or the library in the Reader panel under a tab, or close it.\n- delete_reader_documents(docId?, all?): Delete one reading, or all of them, with their audio.\n- control_reader(op, docId?, wordIndex?, positionMs?, speedPercent?): Play, pause, stop, step, seek or change the speed of a Reader document.\n- mark_reader(wordIndex, kind, docId?, label?, pauseMs?, remove?): Place or remove a bookmark, scripted pause or stop before a word.\n- export_reader(docId?, split?, voiceId?): Start exporting a reading as one WAV, or as one WAV per section, paragraph or sentence; poll reader_state.\n- generate_reading(text?, path?, docId?, title?, split?, voiceId?, show?): Generate audio fragments of a text, file or reading in the background (paragraph, heading, sentence or one file); poll reader_state.",
+      "description": "Read short text aloud on the user's machine with Terax's local speech engines, manage those engines, and run the Reader: a read-along view for long texts, docked as a panel under the tab on screen or in a tab of its own, with word highlighting, bookmarks, scripted pauses, audio export and a library of past readings. Use speech for confirmations and requested summaries, never for logs. Engine installs and model downloads fetch from the network; delete_reader_documents deletes readings and their audio.\n\nActions:\n- speak(text, voiceId?, language?): Speak plain prose; returns once playback starts.\n- stop_speaking(): Stop playback and drop the queue.\n- start_engine(engine): Start a speech engine.\n- stop_engine(engine?): Stop one engine, or all when omitted.\n- install_engine(engine, withModel?): Install a speech engine and its default model.\n- download_model(model): Download a speech model.\n- install_dictation(withModel?): Install the local dictation engine (Rumble-2-Flash, about 1 GB) and its model.\n- start_dictation(): Start the local dictation engine.\n- stop_dictation(): Stop the local dictation engine.\n- transcribe_audio(path, spokenLanguage?, writingStyle?): Transcribe an audio file on this machine with the local dictation engine and the user's dictionary and style.\n- read_chat_response(messageId?, voiceId?): Play a completed response in the active Terax AI chat. Omit messageId for the latest response.\n- open_reader(text?, path?, title?, play?, stdin?, placement?, tabId?, callerPtyId?): Open a text or file in the Reader panel under a tab (or a Reader tab), optionally playing it.\n- dock_reader(tabId?, docId?, close?): Show a reading or the library in the Reader panel under a tab, or close it.\n- delete_reader_documents(docId?, all?): Delete one reading, or all of them, with their audio.\n- control_reader(op, docId?, wordIndex?, positionMs?, speedPercent?): Play, pause, stop, step, seek or change the speed of a Reader document.\n- mark_reader(wordIndex, kind, docId?, label?, pauseMs?, remove?): Place or remove a bookmark, scripted pause or stop before a word.\n- export_reader(docId?, split?, voiceId?): Start exporting a reading as one WAV, or as one WAV per section, paragraph or sentence; poll reader_state.\n- generate_reading(text?, path?, docId?, title?, split?, voiceId?, show?): Generate audio fragments of a text, file or reading in the background (paragraph, heading, sentence or one file); poll reader_state.",
       "annotations": {
         "title": "Speak through Terax",
         "readOnlyHint": false,
@@ -1272,6 +1526,7 @@
               "start_dictation",
               "stop_dictation",
               "transcribe_audio",
+              "read_chat_response",
               "open_reader",
               "dock_reader",
               "delete_reader_documents",
@@ -1288,7 +1543,7 @@
           },
           "voiceId": {
             "type": "string",
-            "description": "speak: Voice profile id from tts.voices. Wins over language when both are given. export_reader, generate_reading: Voice profile id (see tts list_voices); it becomes the document's voice."
+            "description": "speak: Voice profile id from tts.voices. Wins over language when both are given. read_chat_response: Optional voice ID from tts.voices. export_reader, generate_reading: Voice profile id (see tts list_voices); it becomes the document's voice."
           },
           "language": {
             "type": "string",
@@ -1356,6 +1611,10 @@
               "formal"
             ],
             "description": "Writing style: minimal (drop fillers only), prompt, casual or formal. Default: the Dictation setting."
+          },
+          "messageId": {
+            "type": "string",
+            "description": "Completed response ID from chat.responses."
           },
           "title": {
             "type": "string",
@@ -1521,6 +1780,13 @@
             "path",
             "spokenLanguage",
             "writingStyle"
+          ]
+        },
+        "read_chat_response": {
+          "command": "chat.readResponse",
+          "params": [
+            "messageId",
+            "voiceId"
           ]
         },
         "open_reader": {

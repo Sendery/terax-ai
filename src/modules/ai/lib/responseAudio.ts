@@ -21,3 +21,13 @@ export function queueResponseAudio(text: string): void {
     // The inline reader can retry and display an error when the user presses Play.
   });
 }
+
+
+export async function playResponseAudio(text: string, voiceId?: string, toggle = false) {
+  const { openStored, playReader, setReaderVoice, toggleReader } = await import("@/modules/reader/lib/player");
+  const entry = await openStored({ text });
+  if (voiceId) await setReaderVoice(entry.id, voiceId);
+  if (toggle && !voiceId) await toggleReader(entry.id);
+  else await playReader(entry.id);
+  return entry.id;
+}

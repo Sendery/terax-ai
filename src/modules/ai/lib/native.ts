@@ -1,3 +1,4 @@
+import type { GitComparison } from "@/modules/pr-review/lib/comparison";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   NotificationTone,
@@ -147,10 +148,9 @@ export type GitRangeFile = {
 };
 
 export type GitRangeSummary = {
-  /** Commit the branches last shared, which is what the review diffs from. */
-  mergeBase: string;
-  base: string;
-  head: string;
+  diffBase: string;
+  baseSha: string;
+  headSha: string;
   ahead: number;
   behind: number;
   files: GitRangeFile[];
@@ -514,11 +514,24 @@ export const native = {
       repoRoot,
       workspace: currentWorkspaceEnv(),
     }),
-  gitRangeSummary: (repoRoot: string, base: string, head: string) =>
+  gitRangeSummary: (repoRoot: string, comparison: GitComparison) =>
     invoke<GitRangeSummary>("git_range_summary", {
       repoRoot,
-      base,
-      head,
+      ...comparison,
+      workspace: currentWorkspaceEnv(),
+    }),
+  gitRangeLog: (
+    repoRoot: string,
+    range: Pick<GitRangeSummary, "baseSha" | "headSha">,
+    offset: number,
+    limit: number,
+  ) =>
+    invoke<GitLogEntry[]>("git_range_log", {
+      repoRoot,
+      baseSha: range.baseSha,
+      headSha: range.headSha,
+      offset,
+      limit,
       workspace: currentWorkspaceEnv(),
     }),
   gitRangeFileDiff: (params: {

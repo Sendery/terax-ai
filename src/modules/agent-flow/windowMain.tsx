@@ -51,7 +51,7 @@ function DetachedAgentFlow() {
   }
 
   if (!snapshot) return <section className="agent-flow"><p className="flow-window-message" role="status">{message || "Connecting to Agent Flow…"}</p></section>;
-  return <AgentFlowView open data={{ ...snapshot.data, hidden }} background={snapshot.background}
+  return <AgentFlowView open control={snapshot.control} data={{ ...snapshot.data, hidden }} background={snapshot.background}
     onActivate={(tabId, leafId) => { void send({ kind: "activate", tabId, leafId }).catch(() => {}); }}
     onOpenDiff={openDiff} refresh={refresh} onRefresh={() => {
       setRefresh((value) => value + 1);
