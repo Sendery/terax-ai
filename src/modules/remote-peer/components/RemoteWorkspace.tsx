@@ -87,9 +87,11 @@ export function RemoteWorkspace() {
       <PeerBanner peer={peer} pollError={connected ? pollError : null} />
       {readOnly ? (
         <Banner tone="info">
-          {peer.name} lets this device read only. Turn on{" "}
+          {peer.name} lets this device read only, so its terminals cannot be
+          shown here. Turn on{" "}
           <strong className="font-semibold">Can type</strong> for it in the
-          host's Settings &gt; Remote to type and manage tabs.
+          host's Settings &gt; Remote access to see them, type and manage
+          tabs.
         </Banner>
       ) : notice ? (
         <Banner tone="warn" onDismiss={() => setNotice(null)}>

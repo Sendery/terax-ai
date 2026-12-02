@@ -73,8 +73,11 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
             (EVENT_REMOTE_COMMAND, false)
         }
         "remote.tabs" | "remote.chat.state" => (EVENT_REMOTE_COMMAND, false),
-        // A desktop peer mirrors a pane; the grant it records is read-only.
-        "remote.terminal.attach" => (EVENT_REMOTE_COMMAND, false),
+        // A desktop peer replicates a pane from the bytes its terminal
+        // parses, which nothing can redact the way `terminal.read` redacts
+        // text. So replicating needs Can type: a device that may type could
+        // read anything anyway.
+        "remote.terminal.attach" => (EVENT_REMOTE_COMMAND, true),
         // Registry commands a desktop peer drives the host with. They go
         // through the webview's remote handlers first, which refuse private
         // and non-terminal tabs before calling the registry.
@@ -625,6 +628,11 @@ fn terminal_stream(
         Err(response) => return response,
     };
     let baseline = stream_test_flag("TERAX_REMOTE_TEST_STREAM_BASELINE");
+    // The stream is unredacted (see `classify_command`); a device that lost
+    // Can type after attaching stops here.
+    if !device.write {
+        return Response::error(403, "read_only", "This device is paired as read-only");
+    }
     if let Err(response) = authorize_session(app, device, session, false) {
         return response;
     }
@@ -896,7 +904,7 @@ mod tests {
             assert_eq!(route.event, EVENT_REMOTE_COMMAND, "{command} skips the remote gate");
         }
         let attach = classify_command(ATTACH_COMMAND).expect("attach is allowed");
-        assert!(!attach.write);
+        assert!(attach.write);
         assert_eq!(attach.event, EVENT_REMOTE_COMMAND);
     }
 

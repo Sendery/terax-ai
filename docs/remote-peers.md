@@ -43,9 +43,14 @@ peers").
 
 Everything a phone may send, plus, with **Can type**: `terminal.open`,
 `terminal.split`, `terminal.close`, `tab.close`, `tab.focus`, `tab.rename`,
-`tab.setColor`, from the app's command registry, and `remote.terminal.attach`
-(which needs no **Can type**: it only lets the device follow the terminal).
+`tab.setColor`, from the app's command registry, and `remote.terminal.attach`.
 They act only on public tabs and panes, as the phone's commands do.
+
+Replicating a terminal needs **Can type** too, for attach and for every
+stream poll: the stream is the bytes the terminal parses, history included,
+and nothing can redact them the way `terminal.read` redacts text. A read-only
+device keeps the redacted reads the phone uses and cannot open a replica; a
+device that loses **Can type** stops receiving the stream at its next poll.
 
 The host does not look at the device's kind: any device with **Can type**,
 a phone included, may send them, so the phone can catch up later without a

@@ -82,7 +82,7 @@ Commands a device may send:
 | `terminal.list`, `terminal.read`, `space.list` | no | the app's command registry |
 | `terminal.focus` | yes | the app's command registry |
 | `terminal.open`, `terminal.split`, `terminal.close`, `tab.close`, `tab.focus`, `tab.rename`, `tab.setColor` | yes | `lib/peerCommands.ts`, then the app's command registry |
-| `remote.terminal.attach` | no | `lib/peerCommands.ts` |
+| `remote.terminal.attach` | yes (the stream is unredacted) | `lib/peerCommands.ts` |
 | `remote.agents` | no | the remote bridge |
 | `remote.flow.snapshot`, `remote.flow.trace` | no | the remote bridge |
 | `remote.terminal.input` | yes | the remote bridge |

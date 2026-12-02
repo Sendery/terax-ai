@@ -98,6 +98,8 @@ export const REMOTE_WRITE_COMMANDS: readonly RemoteCommand[] = [
   "tab.rename",
   "tab.setColor",
   "remote.terminal.input",
+  // Unredacted, unlike terminal.read: replicating a pane needs Can type.
+  "remote.terminal.attach",
   "remote.chat.send",
   "remote.chat.configure",
   "remote.chat.approve",
