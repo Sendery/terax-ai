@@ -246,6 +246,56 @@ export type RemoteReaderProgressPayload = {
   mark?: { label?: string };
 };
 
+/* ---------------------- Desktop peers (docs/remote-peers.md) ------------ */
+/*                                                                          */
+/* A second Terax pairs as a device of kind "desktop" and mirrors this one: */
+/* it draws the same engine frames and sends the same input events.        */
+/*                                                                          */
+/*   remote.terminal.attach   JSON command (frontend), grants the session  */
+/*   GET  /api/terminal/<session>/frames?after=<seq>&wait=<ms>             */
+/*        binary, long-poll (wait <= 25000): zero or more frames, each a   */
+/*        u32 little-endian length followed by one frame in the engine's   */
+/*        own frameCodec format. After an attach, a gap or a lost baseline */
+/*        the first frame is a full frame. Header X-Terax-Seq: last seq.   */
+/*        204 when nothing changed within wait; 410 when the session ended.*/
+/*   POST /api/terminal/<session>/input   JSON RemoteTerminalInput[];      */
+/*        needs Can type. Applied as if typed on the host.                 */
+/*                                                                          */
+/* Both routes accept only a session this device attached, while its pane  */
+/* is still public and open.                                                */
+/* ------------------------------------------------------------------------ */
+
+export type RemoteDeviceKind = "phone" | "desktop";
+
+/** remote.terminal.attach */
+export type RemoteTerminalAttachPayload = { leafId: number };
+export type RemoteTerminalAttachResult = {
+  leafId: number;
+  tabId: number;
+  /** The engine session id on the host; only valid for the frame routes. */
+  session: number;
+  cols: number;
+  rows: number;
+};
+
+/** One input event, the same shapes the local engine session takes. */
+export type RemoteTerminalInput =
+  | {
+      kind: "key";
+      event: {
+        code: string;
+        text?: string;
+        action?: "press" | "release" | "repeat";
+        mods?: number;
+        consumedMods?: number;
+        unshifted?: string;
+        legacyShiftEnter?: boolean;
+      };
+    }
+  | { kind: "paste"; text: string }
+  | { kind: "scroll"; delta: number }
+  | { kind: "focus"; focused: boolean };
+
 /**
  * Keys a phone keyboard cannot type, as the bytes a terminal expects. Arrows
  * use the normal cursor encoding, which shells and the agent CLIs accept.
