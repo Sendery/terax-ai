@@ -49,7 +49,7 @@ A paired device can:
 - with **Can type**: type text, press Enter, and send the keys a phone keyboard lacks (Esc, Tab, arrows, Ctrl-C and others), and start a pane that has not been started yet by focusing it on the desktop;
 - with **Can type**: write to the Terax AI chat (with photos), start a new chat, change its agent or model, stop it and answer its approvals; dictate with the desktop's local dictation; open text in the Reader, render its next segments and save the reading position and bookmarks.
 
-A paired device with **Can type** may also open, split and close terminals and focus, rename, colour and close tabs, and attach a pane to mirror its engine frames; that is what a second Terax paired as a desktop uses (see [Desktop peers](remote-peers.md)). It cannot reach private terminals or non-terminal tabs at all, cannot run a shell command through those commands, and cannot call any other Terax command.
+A paired device with **Can type** may also open, split and close terminals and focus, rename, colour and close tabs, and attach a pane to replicate its terminal; that is what a second Terax paired as a desktop uses (see [Desktop peers](remote-peers.md)). It cannot reach private terminals or non-terminal tabs at all, cannot run a shell command through those commands, and cannot call any other Terax command.
 
 ## Protocol
 
@@ -64,10 +64,10 @@ The bridge speaks a small subset of HTTP/1.1. Requests carry a sized body or non
 | `POST /api/upload` | device token, **Can type** | Raw body with `Content-Type` `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `audio/wav`, at most 16 MiB. The bytes must match the type. Answers `{uploadId, mime, bytes}`. |
 | `GET /api/media/<id>` | device token | `audio/wav` the desktop rendered for this phone (`remote.voice.speak`). |
 | `GET /api/reader/<docId>/<voiceKey>/<segmentKey>.wav` | device token | One rendered Reader segment, straight from the Reader store. `404` until it is rendered. |
-| `GET /api/terminal/<session>/frames?after=<seq>&wait=<ms>` | device token, attach grant | Long poll (`wait` at most 25000) for the engine frames of a pane this device attached. `200` with `X-Terax-Seq` and zero or more frames, each a u32 little-endian length and one frame in the engine's format; `204` when nothing changed; `403 not_attached`; `410` when the session ended. |
-| `POST /api/terminal/<session>/input` | device token, attach grant, **Can type** | JSON array of at most 256 `RemoteTerminalInput` events (key, paste, scroll, focus), applied as the local pane applies them. Answers `{ok: true}`. |
+| `GET /api/terminal/<session>/stream?after=<offset>&wait=<ms>` | device token, attach grant | Long poll (`wait` at most 25000) for the terminal stream of a pane this device attached, which a desktop peer replicates (`docs/remote-peers.md`). `200` with `X-Terax-Offset` (the next `after`) and zero or more records, each a `u8` type, a `u32` little-endian length and its payload: `1` snapshot (JSON header line `{cols, rows, offset, alt}`, `\n`, VT bytes), `2` output, `3` resize (`{cols, rows}`), `4` exit (`{code}`). `after` absent, 0 or older than the host's log starts with a snapshot. `204` when nothing changed; `403 not_attached`; `410` when the session ended. |
+| `POST /api/terminal/<session>/input` | device token, attach grant, **Can type** | JSON array of at most 256 `{kind: "bytes", data: <base64>}` chunks, at most 48 KiB decoded: bytes the peer's replica encoded, written to the PTY as typed. Answers `{ok: true}`. |
 
-Every `/api` request body is capped at 64 KiB except `/api/upload`. Each connection is served by its own thread, so a frame long poll holds only its own connection; at most 32 polls wait at once and any further poll answers at once, which keeps connections free for every other request. The parser reads the head first and allows the larger body only when the token in that head belongs to a device with **Can type**, so an unpaired client cannot make the bridge buffer 16 MiB. Chunked bodies stay refused on every route.
+Every `/api` request body is capped at 64 KiB except `/api/upload`. Each connection is served by its own thread, so a stream long poll holds only its own connection; at most 32 polls wait at once and any further poll answers at once, which keeps connections free for every other request. The parser reads the head first and allows the larger body only when the token in that head belongs to a device with **Can type**, so an unpaired client cannot make the bridge buffer 16 MiB. Chunked bodies stay refused on every route.
 
 Both audio routes honour a single `Range: bytes=` range (`206` with `Content-Range`, `416` past the end), which Android's media player relies on. Upload and media ids are 32 lowercase hex characters; Reader path parts must match `[A-Za-z0-9_-]{1,96}` before any path is built, and the Reader store checks them again against its own, stricter shapes.
 
@@ -153,7 +153,7 @@ A remote terminal is a shell on the machine. Pair only devices you control, and 
 | `src-tauri/src/modules/remote/` | Bridge: `http.rs` (parser), `server.rs` (socket and routes), `host.rs` (state, pairing, lifecycle), `devices.rs` (store and tokens), `sidecar.rs` (tailcat processes) |
 | `src-tauri/src/modules/remote/files.rs` | Uploads and rendered media: validation, storage, pruning, ranged reads |
 | `src-tauri/src/modules/remote/grants.rs` | Attach grants: which device may read and type into which engine session |
-| `src-tauri/src/modules/pty/peer.rs`, `src-tauri/src/modules/pty/engine/mirror.rs` | Frame mirror and remote input for desktop peers (`docs/remote-peers.md`) |
+| `src-tauri/src/modules/pty/peer.rs`, `src-tauri/src/modules/pty/engine/stream.rs`, `src-tauri/src/modules/pty/engine/vt_snapshot.rs`, `src-tauri/src/modules/pty/wire.rs` | Terminal stream and remote input for desktop peers (`docs/remote-peers.md`) |
 | `src/modules/remote/lib/` | Shared protocol table, the remote-only command handlers (`remoteCommands.ts` for terminals, `tabsCommands.ts`, `chatCommands.ts`, `voiceCommands.ts`, `readerCommands.ts`, wired by `companionHandlers.ts`, and `peerCommands.ts` for desktop peers), settings bindings |
 | `src/modules/remote/web/`, `remote.html` | The page the phone loads |
 | `src/settings/sections/RemoteSection.tsx` | Settings > Remote |

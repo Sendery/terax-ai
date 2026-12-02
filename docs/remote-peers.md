@@ -3,10 +3,13 @@
 One Terax (the **client**) pairs with another (the **host**) through the same
 remote bridge the phone uses. The host then appears in the client's Spaces
 menu as a space. Switching to it shows the host's tabs, panes and terminals in
-the client's own interface: the terminals are drawn from the host's engine
-frames, and typing, pasting and scrolling are sent to the host as the same
-input events a local pane sends to its engine. Opening, splitting and closing
-terminals and tabs run on the host.
+the client's own interface. Each terminal is a **replica**: the client runs
+its own terminal engine session, with no process behind it, fed the same
+bytes the host's terminal parses, so both terminals hold the same state and
+the client gets its own scrollback, selection, copy, search, links and IME
+from the ordinary pane code. What the client's engine encodes for keys,
+pastes, focus and the mouse goes back to the host's PTY as bytes. Opening,
+splitting and closing terminals and tabs run on the host.
 
 ## Pairing
 
@@ -28,9 +31,10 @@ into a short code.
 
 | Side | Piece | Owner files |
 | --- | --- | --- |
-| Host | `remote.terminal.attach`, frame mirror, `/api/terminal/<session>/frames` and `/input`, registry write commands for tabs and terminals | `src-tauri/src/modules/remote/server.rs`, `src-tauri/src/modules/pty/` (mirror tap), `src/modules/remote/lib/` |
-| Client | Peer store, client key, one `tailcat forward` per peer, proxy commands, frame subscription | `src-tauri/src/modules/remote/peers.rs` (new) |
-| Client | Remote spaces in the Spaces menu, the connect dialog, the mirrored workspace (tab strip, pane tree, terminals) | `src/modules/remote-peer/` (new), `src/modules/spaces/SpaceSwitcher.tsx` |
+| Host | `remote.terminal.attach`, the output log and snapshots, `/api/terminal/<session>/stream` and `/input`, registry write commands for tabs and terminals | `src-tauri/src/modules/remote/server.rs`, `src-tauri/src/modules/pty/engine/stream.rs` and `vt_snapshot.rs` (the tap), `src-tauri/src/modules/pty/peer.rs`, `src/modules/remote/lib/` |
+| Both | The record format of the stream | `src-tauri/src/modules/pty/wire.rs` |
+| Client | Peer store, client key, one `tailcat forward` per peer, proxy commands, replica streams and input | `src-tauri/src/modules/remote/peers.rs`, `src-tauri/src/modules/pty/replica.rs` |
+| Client | Remote spaces in the Spaces menu, the connect dialog, the remote workspace (tab strip, pane tree, terminals) | `src/modules/remote-peer/`, `src/modules/spaces/SpaceSwitcher.tsx`, `src/modules/terminal/gl/engineSession.ts` (`openReplica`) |
 
 The contract is in `src/modules/remote/lib/protocol.ts` (section "Desktop
 peers").
@@ -40,7 +44,7 @@ peers").
 Everything a phone may send, plus, with **Can type**: `terminal.open`,
 `terminal.split`, `terminal.close`, `tab.close`, `tab.focus`, `tab.rename`,
 `tab.setColor`, from the app's command registry, and `remote.terminal.attach`
-(which needs no **Can type**: it only lets the device read frames).
+(which needs no **Can type**: it only lets the device follow the terminal).
 They act only on public tabs and panes, as the phone's commands do.
 
 The host does not look at the device's kind: any device with **Can type**,
@@ -51,66 +55,100 @@ terminal tab, `tab.close` needs an explicit `tabId`, and `terminal.open` and
 `terminal.split` refuse a `command` field, so none of them runs shell input.
 The client types instead.
 
-## Attaching and the frame routes
+## Attaching and the terminal routes
 
 1. The client sends `remote.terminal.attach {leafId}`. The host answers
    `{leafId, tabId, session, cols, rows}` for a public pane whose engine
    session has started, and Rust records a grant for that device and session
    as the answer passes.
-2. The client polls `GET /api/terminal/<session>/frames?after=<seq>&wait=<ms>`.
-   The first poll omits `after` (or sends 0) and receives a full frame. Each
-   answer carries `X-Terax-Seq`, the seq of its last frame; the next poll
-   sends it as `after`. A poll whose `after` is not what the host last handed
-   this device (a lost answer) starts again from a full frame. `204` means
-   nothing changed within `wait`; `403 not_attached` means attach again;
-   `410` means the session ended.
+2. The client polls `GET /api/terminal/<session>/stream?after=<offset>&wait=<ms>`
+   (`wait` at most 25000). The answer is zero or more records, each a `u8`
+   type, a `u32` little-endian length and that many bytes:
+
+   | Type | Record | Payload |
+   | --- | --- | --- |
+   | 1 | snapshot | a JSON line `{cols, rows, offset, alt}`, `\n`, then VT bytes that rebuild the terminal in an empty one of that size |
+   | 2 | output | bytes the host's terminal parsed, in order |
+   | 3 | resize | JSON `{cols, rows}`: the host's grid changed here |
+   | 4 | exit | JSON `{code}`: the session ended (`code` null when unknown) |
+
+   `X-Terax-Offset` is the offset to send as the next `after`. Offsets count
+   bytes of the record stream and only grow, and 0 is never handed out. A
+   poll whose `after` is omitted, 0, not a record boundary, or older than the
+   host's log starts with a snapshot. `204` means nothing changed within
+   `wait`; `403 not_attached` means attach again; `410` means the session
+   ended. Unknown record types are skipped.
 3. Input goes to `POST /api/terminal/<session>/input` as a JSON array of
-   `RemoteTerminalInput`. Keys, pastes (bracketed when the program asked for
-   it) and focus go through the engine's own encoder for the pane's current
-   modes and are written to the PTY, as `gterm_encode_input` and `pty_write`
-   do for a local pane; `scroll` moves the engine viewport like `gterm_scroll`.
-   Mouse events are refused.
+   `{kind: "bytes", data: <base64>}` (at most 256 chunks, 48 KiB decoded, the
+   usual 64 KiB body cap; **Can type**). The host writes the bytes to the PTY
+   as `pty_write` does for a local pane: the client's replica already encoded
+   them for the program's current modes (bracketed paste, keyboard protocol,
+   focus and mouse reporting), which it shares with the host's terminal.
 
 A grant is confirmed again with the webview, through the same attach, once it
 is 10 seconds old, so a pane that turns private or closes stops serving
 within seconds. Grants end when the device is removed or pairs again, when
 remote access is turned off, and when the session ends.
 
-There is one frame subscriber per device and session: two client panes
-showing the same host pane should share one poll.
+## The terminal replica
 
-## The frame mirror
+The host's local renderer path is untouched: frames, credits and the
+snapshotter work as they do without a peer. The replica adds a tap
+(`src-tauri/src/modules/pty/engine/stream.rs`):
 
-The local renderer receives frames through a credit channel: one frame in
-flight, and the engine encodes the rows that changed since the last frame it
-sent. The mirror (`src-tauri/src/modules/pty/engine/mirror.rs`) never touches
-that channel:
+- **Tap.** The engine appends to a per-session log exactly the bytes its
+  terminal parses: after the erase-wrap fix (`erase_wrap.rs`), which changes
+  what the terminal sees, including the prompt erase it writes before a
+  reflow (`prompt_redraw.rs`), and every grid change as a resize record in
+  order with the output around it. Only while a peer follows: with nobody,
+  each feed costs one atomic load. The log is a ring of encoded records of
+  about 2 MiB; a peer that falls out of it gets a new snapshot. It stops and
+  frees itself once nobody has polled for 60 seconds.
+- **Snapshot.** Taken on the engine thread between two feeds, so it and its
+  offset agree (`vt_snapshot.rs`). Built with the vendored Ghostty formatter
+  (VT format) in two passes, because its single pass emits the modes before
+  the content and the cursor before the scrolling region and tabstops, which
+  move it: colour overrides a program set (OSC 4/10/11/12, never the host's
+  theme, so the replica keeps the client's) and the title; the modes that
+  differ from their defaults, then every row of the active screen with its
+  history, soft wraps unwrapped so the replay wraps them again, with
+  autowrap, insert and origin mode held at their defaults during the replay;
+  line feeds at the bottom row for the trailing blank rows the formatter
+  leaves out, so history and screen split where the host's do; then cursor
+  style, hyperlink, protection, Kitty keyboard flags, charsets, scrolling
+  region, tabstops, modifyOtherKeys and the working directory (the formatter
+  emits state only with some content, so that pass rewrites the top left
+  cell in place); and last the cursor position. A snapshot is cached and
+  handed out again while less than 256 KiB of output follows it.
+- **Alternate screen.** The formatter serializes the active screen only. A
+  snapshot taken on the alternate screen carries `alt: true`; when the host
+  returns to the primary screen the log starts over, so peers get a snapshot
+  of the primary screen and its history.
+- **Discontinuities.** A host clear (Cmd+K), which no byte describes, also
+  starts the log over.
+- **Query replies.** The engine answers device queries (DA, DSR, OSC colour
+  queries) through its reply sink. The host's real terminal answers them
+  for the program; the replica's replies go nowhere, since the same queries
+  reach it in the log.
+- **End.** When the session's input finishes, the log gets an exit record
+  with the child's status, then polls answer `410`.
 
-- **Tap.** After a frame has been handed to the local channel, the engine
-  copies it to the mirror, only while some device is subscribed. Each
-  subscriber has a baseline: the engine seq of the newest frame it holds. A
-  delta is queued for a subscriber only if its baseline is the frame before;
-  a full frame replaces the queue. So a subscriber that keeps up receives
-  exactly the bytes the local pane drew, in order.
-- **Full frames for the mirror alone.** A subscriber without a baseline
-  (new, after a lost answer, or one whose queue passed 64 frames or 512 KiB)
-  asks the engine for a full frame. The engine builds it from the same render
-  state without clearing row or frame dirtiness, the last header, link
-  records or the images it has sent (`Snapshotter::build_mirror`), so the
-  local pane's next delta is byte-identical to the one it would have had. It
-  carries the engine seq of the last local frame, and the next local delta
-  applies on top.
-- **A held credit.** While the local pane holds its credit (its window
-  hidden, say) and a subscriber waits, the engine builds a mirror full frame
-  after 50 ms of unsent changes, at most one every 33 ms. Nothing else is
-  ever built for the mirror.
-- **Seq.** Frames reach the client with the mirror's own seq written into
-  the header: strictly increasing per session, so a mirror full frame never
-  repeats the seq of the frame before it. The bytes are otherwise the
-  engine's own format, which `src/modules/terminal/gl/frameCodec.ts` decodes.
-- **Bounds.** At most 8 subscribers per session (the oldest is dropped), a
-  queue of 64 frames or 512 KiB each, and a subscriber that has not polled
-  for 60 seconds is dropped. With no subscriber the engine copies nothing.
+On the client (`src-tauri/src/modules/pty/replica.rs`) a replica is an
+engine session with no process in `PtyState`, under its own id like any
+engine session, so the webview drives it with the ordinary `gterm_*` and
+`pty_*` commands. Its engine skips the erase-wrap fix (the host applied it),
+answers no queries, never writes the clipboard and has no shell token. A
+stream thread per replica (`peers.rs`) applies the records in order: a
+snapshot resets the terminal (RIS, colour overrides reset), sets the host's
+size and feeds the VT; output feeds; resize resizes, which reflows exactly as
+the host's terminal did; exit finishes the replica, which stays readable
+until its pane closes it. `pty_write` on a replica queues the bytes for an
+input thread that posts them to `/input` in order, one request in flight, at
+most 32 KiB per request and 1 MiB waiting. `gterm_resize` on a replica only
+updates its cell metrics: its grid is always the host's, so a local pane
+never resizes the host or the replica, and the pane letterboxes or clips the
+grid. `gterm_clear` is refused on a replica, which would otherwise fall out
+of step with the host.
 
 The host's HTTP server serves each connection on its own thread, so a long
 poll blocks only its connection. At most 32 polls wait at once; past that a
@@ -118,22 +156,36 @@ poll answers immediately, which keeps connections free for commands.
 
 ## Limits of the first version
 
-- The client draws the host's grid at the host's size; it never resizes the
-  host's panes. A smaller client pane scrolls or scales the grid.
-- Mouse reporting, selection on the host and links are not forwarded yet;
-  selection and copy work locally on the mirrored frame.
-- Mirror full frames show the host's selection but not its search
-  highlights; the host's own frames, which carry them, are full frames
-  anyway while a search is open.
+- The client shows the host's grid at the host's size; it never resizes the
+  host's panes. A larger client pane leaves room around the grid; a smaller
+  one clips it at the pane's edge.
+- Splits are drawn at equal sizes: `remote.tabs` does not carry the host's
+  split ratios.
+- What the formatter cannot serialize is missing from a snapshot until the
+  program sets it again: the cursor saved with DECSC, a pending wrap at the
+  last column, the cursor shape (DECSCUSR), Kitty images (images sent after
+  the snapshot do arrive), rows whose only content is a background colour,
+  the Kitty keyboard flags of the screen that is not active, and the cursor
+  position while origin mode is on (the snapshot sets origin mode last,
+  which homes the cursor; programs in origin mode position before they
+  print).
+- A snapshot taken on the alternate screen carries no primary screen; the
+  client gets one when the host returns to it.
+- OSC 52 clipboard writes of the host's program reach the host's clipboard,
+  not the client's.
+- File links resolve against the client, which does not know the host's
+  working directory.
 - Terax AI chat, Agent Flow, files, git and the Reader of a remote space stay
   on the host; the phone views of those are the reference for a later step.
 
 ## The client as built
 
 Files: `src-tauri/src/modules/remote/peers.rs` (store, forwards, commands,
-frame streams), `peer_http.rs` (the HTTP client), the forward spawner and
-client key in `sidecar.rs`, and `src/modules/remote-peer/` (store, Spaces menu
-group, connect dialog, tab strip, mirrored workspace, remote terminal pane).
+replica streams and input), `peer_http.rs` (the HTTP client), the forward
+spawner and client key in `sidecar.rs`, `src-tauri/src/modules/pty/replica.rs`
+(the replica engine session), and `src/modules/remote-peer/` (store, Spaces
+menu group, connect dialog, tab strip, remote workspace, remote terminal
+pane).
 
 ### Storage and tunnel
 
@@ -165,16 +217,14 @@ group, connect dialog, tab strip, mirrored workspace, remote terminal pane).
 | --- | --- |
 | `remote_peer_pair(text, name)` | Parse `terax://pair?…`, forward to the pairing address, `POST /api/pair`, store, connect |
 | `remote_peer_list` / `remote_peer_update(id, name?, color?)` / `remote_peer_remove(id)` | The store; `color: ""` clears it |
-| `remote_peer_connect(id)` / `remote_peer_disconnect(id)` | Start or stop the forward and every frame stream of the peer |
+| `remote_peer_connect(id)` / `remote_peer_disconnect(id)` | Start or stop the forward and every replica stream of the peer |
 | `remote_peer_command(id, command, payload)` | `POST /api/command`; answers the host's `{ok, value}` / `{ok, error}` as is |
-| `remote_peer_input(id, session, events)` | `POST /api/terminal/<session>/input`, at most 256 events and 64 KiB |
-| `remote_peer_frames(id, session, after, frames, status)` | Long-polls `/frames` (`wait=25000`) in a thread, passing as `after` the seq in the header (bytes 4..8) of the last frame it got; each frame goes into `frames` as raw bytes; `status` gets `{kind, message}`: `live`, `retrying`, `ended` (410), `denied` (400/403/404), `revoked`, `offline` |
-| `remote_peer_frames_stop(subscription)` / `remote_peer_frames_reset(subscription)` | Stop a stream; start the next poll over from `after=0` |
+| `remote_peer_replica_open(id, session, cols, rows, colors, cursorBlink, scrollbackRows, onFrame, onExit, onFailure, onState, onStatus)` | Opens a replica of an attached session (the channels `gterm_open` takes) and answers its engine session id. A thread long-polls `/stream` (`wait=25000`) into it; `pty_write` on that id posts to `/input`; `pty_close` stops both. `onStatus` gets `{kind, code, message}`: `live`, `retrying`, `ended` (exit record or 410), `denied` (400/403/404), `revoked`, `offline`, and `input` for input the host refused |
 
 Rejections are `{code, message}`; `read_only` is the host's 403 for a device
 without **Can type**.
 
-### The mirrored workspace
+### The remote workspace
 
 - The remote peers are listed under a **Remote** group of the Spaces menu, with
   a status dot (connected, connecting, offline, revoked), their colour, and a
@@ -188,14 +238,16 @@ without **Can type**.
   (`Header`'s `tabStrip`), with a picker of the host's spaces when it has more
   than one. `remote.tabs` is polled every 1.5 s while the peer is connected and
   the window visible, and at once after an action.
-- Only the shown tab streams frames. Its panes are attached
-  (`remote.terminal.attach`) and drawn by a `NativeTerminalSurface` of their
-  own at the host's grid size. Splits are drawn at equal sizes: `remote.tabs`
-  does not carry the host's split ratios.
-- Keys go through `nativeKeyEvent`, so the host receives the same
-  `NativeKeyEvent` a local pane would send its engine; key releases, IME
-  commits, paste (Cmd+V / Ctrl+Shift+V), wheel and Shift+PageUp/PageDown
-  scrolling and focus changes are batched per session, one request in flight.
+- Only the shown tab follows its terminals. Each pane is an ordinary
+  `NativeTerminalPane` in a `NativeTerminalSurface` of the remote workspace,
+  whose leaf opens a replica (`openSession`: attach, then
+  `EngineSession.openReplica`) instead of a shell. Remote panes take negative
+  local leaf ids, stable per peer and host pane, since host leaf ids can
+  equal local ones, and close their replica when they unmount.
+- Keys, IME, paste, mouse, selection, copy, search, links and scrolling are
+  the local pane's own: the replica encodes input for the modes it shares
+  with the host's terminal, and scrolling, selection and search act on its
+  own history.
 - New tab, Close tab, Close pane, Split right/down, Rename and Color run
   `terminal.open`, `tab.close`, `terminal.close`, `terminal.split`,
   `tab.rename` and `tab.setColor` on the host. The app's tab and pane
@@ -208,23 +260,15 @@ without **Can type**.
 
 ### How the client follows the host's rules
 
-- A poll with `after=0` starts with a full frame; the client uses it to
-  recover a lost baseline (`remote_peer_frames_reset`) instead of
-  re-attaching.
-- One frame subscriber per device and session: the mirrored view shows one
-  tab at a time and each host pane once, so every session has one poll.
+- The first poll sends `after=0` and gets a snapshot; an unreadable answer
+  sends the stream back to `after=0`.
 - `terminal.open` answers `{tabId, leafId}` as the local registry does; the
   client selects the new tab once the next poll lists it.
-- `403 not_attached` (or `404`) attaches again and resubscribes, up to three
-  times in a row before the pane says it is unavailable; `410` ends the pane.
-- Input batches stay under 256 events (128 per request) and 64 KiB; mouse
-  events are never sent.
+- `403 not_attached` (or `404`) attaches again and opens a new replica, up to
+  three times in a row (1, 2, 3 s apart) before the pane says it is
+  unavailable; `410` or an exit record ends the pane.
+- Input requests stay under 32 KiB of bytes each, in order, one in flight.
 
 ### Not done yet
 
-- Selection and copy on the mirrored frame, mouse reporting, links.
-- The macOS readline mappings a local pane writes as raw bytes (Option+Arrow
-  word moves without a kitty or modifyOtherKeys program): the input contract
-  has no raw-bytes event, so those keys go as plain key events.
-- Scaling a grid larger than the pane: it is clipped at the pane's edge.
 - Windows: the commands answer `unsupported`, like the bridge itself.
