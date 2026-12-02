@@ -38,6 +38,13 @@ data class CommandReply(val ok: Boolean, val value: Any?, val error: String?) {
     fun valueObject(): JSONObject? = if (ok) value as? JSONObject else null
 }
 
+/** What this app tells a desktop about itself (`docs/remote-access.md`). */
+object ClientInfo {
+    val version: String get() = BuildConfig.VERSION_NAME
+    /** `X-Terax-Client`: `companion-android/<version>`. */
+    val header: String get() = "companion-android/$version"
+}
+
 class DesktopApi(
     private val port: Int,
     private val isCancelled: () -> Boolean,
@@ -52,6 +59,8 @@ class DesktopApi(
             .put("code", code)
             .put("name", deviceName)
             .put("clientKey", clientKey)
+            .put("kind", "phone")
+            .put("appVersion", ClientInfo.version)
             .toString()
             .toByteArray(Charsets.UTF_8)
         return request("POST", "/api/pair", null, body) { json -> parsePair(json) }
@@ -128,6 +137,7 @@ class DesktopApi(
             connection.useCaches = false
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("X-Terax-Client", ClientInfo.header)
             if (token != null) {
                 connection.setRequestProperty("Authorization", "Bearer $token")
             }

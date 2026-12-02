@@ -25,6 +25,8 @@ data class DesktopStats(
     val theme: String? = null,
     val latencyMs: Long = 0L,
     val updatedAtMs: Long = 0L,
+    /** The desktop's bridge protocol from its hello; 0 when it did not say. */
+    val protocol: Int = 0,
 ) {
     val tasks: Int get() = working + waiting + error + idle
 
@@ -58,6 +60,7 @@ data class DesktopStats(
             .put("theme", theme ?: JSONObject.NULL)
             .put("latencyMs", latencyMs)
             .put("updatedAtMs", updatedAtMs)
+            .put("protocol", protocol)
             .put("ring", ring)
     }
 
@@ -75,6 +78,7 @@ data class DesktopStats(
                 theme = if (json.isNull("theme")) null else json.optString("theme", "").ifEmpty { null },
                 latencyMs = json.optLong("latencyMs", 0L),
                 updatedAtMs = json.optLong("updatedAtMs", 0L),
+                protocol = json.optInt("protocol", 0).coerceAtLeast(0),
             )
         }
     }

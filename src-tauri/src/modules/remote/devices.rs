@@ -10,6 +10,8 @@ pub const MAX_DEVICES: usize = 16;
 const MAX_NAME_CHARS: usize = 48;
 const TOKEN_HEX_CHARS: usize = 64;
 const CLIENT_KEY_PREFIX: &str = "nodekey:";
+const MAX_VERSION_CHARS: usize = 40;
+const MAX_CLIENT_KIND_CHARS: usize = 32;
 
 pub use super::DeviceKind;
 
@@ -38,6 +40,10 @@ pub struct Device {
     /// missing field reads as one.
     #[serde(default)]
     pub kind: DeviceKind,
+    /// The app version the device last reported, at pairing or in its hello.
+    /// Absent for stores and clients older than the version exchange.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_version: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -142,6 +148,48 @@ pub fn sanitize_name(raw: &str, fallback: &str) -> String {
     }
 }
 
+/// A version as a client reports it (`0.9.0-dev.33`), or `None` when it is
+/// not one: it is shown in Settings, so only a short run of version
+/// characters is kept.
+pub fn sanitize_version(raw: &str) -> Option<String> {
+    let value = raw.trim();
+    let value = value.strip_prefix('v').unwrap_or(value);
+    let valid = !value.is_empty()
+        && value.len() <= MAX_VERSION_CHARS
+        && value.starts_with(|c: char| c.is_ascii_digit())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'));
+    valid.then(|| value.to_string())
+}
+
+/// The `X-Terax-Client` header, `<kind>/<version>` (`companion-android/0.9.0-dev.33`,
+/// `desktop/0.9.0-dev.33`): the client's kind and its version, or `None`.
+pub fn parse_client_header(value: &str) -> Option<(String, String)> {
+    let (kind, version) = value.trim().split_once('/')?;
+    let kind_ok = !kind.is_empty()
+        && kind.len() <= MAX_CLIENT_KIND_CHARS
+        && kind
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !kind_ok {
+        return None;
+    }
+    Some((kind.to_string(), sanitize_version(version)?))
+}
+
+/// Records the version a device reported; answers whether it changed.
+pub fn record_version(config: &mut Config, device_id: &str, version: &str) -> bool {
+    let Some(device) = config.devices.iter_mut().find(|d| d.id == device_id) else {
+        return false;
+    };
+    if device.app_version.as_deref() == Some(version) {
+        return false;
+    }
+    device.app_version = Some(version.to_string());
+    true
+}
+
 /// The value of tailcat's `--allow`: the paired client keys, or `none` so an
 /// instance with no devices admits nobody rather than everybody.
 pub fn allow_arg(devices: &[Device]) -> String {
@@ -162,6 +210,7 @@ pub fn enroll(
     name: &str,
     client_key: &str,
     kind: DeviceKind,
+    app_version: Option<String>,
     now_ms: u64,
 ) -> Result<(Device, String), String> {
     if !valid_client_key(client_key) {
@@ -181,6 +230,7 @@ pub fn enroll(
         last_seen_at_ms: now_ms,
         write: true,
         kind,
+        app_version,
     };
     config.devices.push(device.clone());
     Ok((device, token))
@@ -201,8 +251,8 @@ mod tests {
     #[test]
     fn enrolled_devices_are_listed_for_the_tunnel() {
         let mut config = Config::default();
-        enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, 1).expect("first");
-        enroll(&mut config, "Tablet", KEY_B, DeviceKind::Phone, 2).expect("second");
+        enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, None, 1).expect("first");
+        enroll(&mut config, "Tablet", KEY_B, DeviceKind::Phone, None, 2).expect("second");
 
         assert_eq!(allow_arg(&config.devices), format!("{KEY_A},{KEY_B}"));
     }
@@ -210,7 +260,7 @@ mod tests {
     #[test]
     fn the_token_is_found_by_its_hash_only() {
         let mut config = Config::default();
-        let (device, token) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, 1).expect("enroll");
+        let (device, token) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, None, 1).expect("enroll");
 
         assert_ne!(device.token_hash, token);
         assert_eq!(find_by_token(&config.devices, &token), Some(0));
@@ -222,8 +272,8 @@ mod tests {
     #[test]
     fn pairing_again_replaces_the_same_phone() {
         let mut config = Config::default();
-        let (_, old) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, 1).expect("first");
-        let (_, new) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, 2).expect("again");
+        let (_, old) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, None, 1).expect("first");
+        let (_, new) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, None, 2).expect("again");
 
         assert_eq!(config.devices.len(), 1);
         assert_eq!(find_by_token(&config.devices, &old), None);
@@ -234,7 +284,7 @@ mod tests {
     fn refuses_a_key_that_is_not_a_client_key() {
         let mut config = Config::default();
         for key in ["", "nodekey:", "nodekey:XYZ", &KEY_A[8..], &KEY_A.to_uppercase(), "none"] {
-            assert!(enroll(&mut config, "x", key, DeviceKind::Phone, 1).is_err(), "{key}");
+            assert!(enroll(&mut config, "x", key, DeviceKind::Phone, None, 1).is_err(), "{key}");
         }
         assert!(config.devices.is_empty());
     }
@@ -244,9 +294,9 @@ mod tests {
         let mut config = Config::default();
         for index in 0..MAX_DEVICES {
             let key = format!("nodekey:{:064x}", index + 1);
-            enroll(&mut config, "d", &key, DeviceKind::Phone, 1).expect("under the cap");
+            enroll(&mut config, "d", &key, DeviceKind::Phone, None, 1).expect("under the cap");
         }
-        assert!(enroll(&mut config, "d", KEY_A, DeviceKind::Phone, 1).is_err());
+        assert!(enroll(&mut config, "d", KEY_A, DeviceKind::Phone, None, 1).is_err());
         assert_eq!(config.devices.len(), MAX_DEVICES);
     }
 
@@ -261,7 +311,7 @@ mod tests {
     fn a_desktop_pairs_as_a_desktop_and_old_stores_read_as_phones() {
         let mut config = Config::default();
         let (desktop, _) =
-            enroll(&mut config, "", KEY_A, DeviceKind::Desktop, 1).expect("desktop");
+            enroll(&mut config, "", KEY_A, DeviceKind::Desktop, None, 1).expect("desktop");
         assert_eq!(desktop.kind, DeviceKind::Desktop);
         assert_eq!(desktop.name, "Terax");
         let stored = serde_json::to_value(&desktop).unwrap();
@@ -283,6 +333,66 @@ mod tests {
     }
 
     #[test]
+    fn versions_are_kept_only_when_they_look_like_versions() {
+        assert_eq!(sanitize_version("0.9.0-dev.33").as_deref(), Some("0.9.0-dev.33"));
+        assert_eq!(sanitize_version(" v1.2.3+build.4 ").as_deref(), Some("1.2.3+build.4"));
+        for bad in ["", "v", "dev", "1.0 beta", "1.0\u{7}", "<b>1</b>", &"1".repeat(41)] {
+            assert_eq!(sanitize_version(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_client_header_names_a_kind_and_a_version() {
+        assert_eq!(
+            parse_client_header("companion-android/0.9.0-dev.33"),
+            Some(("companion-android".to_string(), "0.9.0-dev.33".to_string()))
+        );
+        assert_eq!(
+            parse_client_header("desktop/0.9.0"),
+            Some(("desktop".to_string(), "0.9.0".to_string()))
+        );
+        for bad in ["", "desktop", "/0.9.0", "Desktop/0.9.0", "desktop/", "desktop/x", "a b/1"] {
+            assert_eq!(parse_client_header(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_reported_version_is_stored_once_and_survives_a_round_trip() {
+        let mut config = Config::default();
+        let (device, _) =
+            enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, Some("0.9.0-dev.32".into()), 1)
+                .expect("enroll");
+        assert_eq!(config.devices[0].app_version.as_deref(), Some("0.9.0-dev.32"));
+        assert!(record_version(&mut config, &device.id, "0.9.0-dev.33"));
+        assert!(!record_version(&mut config, &device.id, "0.9.0-dev.33"));
+        assert!(!record_version(&mut config, "missing", "0.9.0-dev.33"));
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("remote.json");
+        save(&path, &config).expect("save");
+        assert_eq!(load(&path).devices[0].app_version.as_deref(), Some("0.9.0-dev.33"));
+    }
+
+    #[test]
+    fn stores_without_versions_load_with_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("remote.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"enabled":true,"devices":[{{"id":"a","name":"Pixel","tokenHash":"{}","clientKey":"{KEY_B}","createdAtMs":1,"write":true,"kind":"desktop"}}]}}"#,
+                "0".repeat(64)
+            ),
+        )
+        .expect("write");
+        let loaded = load(&path);
+        assert_eq!(loaded.devices.len(), 1);
+        assert_eq!(loaded.devices[0].app_version, None);
+        let stored = serde_json::to_value(&loaded.devices[0]).unwrap();
+        assert!(stored.get("appVersion").is_none());
+    }
+
+    #[test]
     fn constant_time_eq_matches_only_equal_slices() {
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));
@@ -294,7 +404,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("remote.json");
         let mut config = Config { enabled: true, ..Config::default() };
-        let (_, token) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, 7).expect("enroll");
+        let (_, token) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, None, 7).expect("enroll");
         save(&path, &config).expect("save");
         assert_eq!(load(&path), config);
         assert_eq!(find_by_token(&load(&path).devices, &token), Some(0));

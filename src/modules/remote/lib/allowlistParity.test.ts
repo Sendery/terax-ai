@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { COMMAND_IDS } from "@/modules/commands";
 import { describe, expect, it } from "vitest";
 import {
+  REMOTE_CLIENT_HEADER,
   REMOTE_GATED_REGISTRY_COMMANDS,
+  REMOTE_PROTOCOL,
   REMOTE_ONLY_COMMANDS,
   REMOTE_REGISTRY_COMMANDS,
   REMOTE_WRITE_COMMANDS,
@@ -80,5 +82,18 @@ describe("remote command allowlist parity", () => {
           (REMOTE_GATED_REGISTRY_COMMANDS as readonly string[]).includes(id) ||
             id === "terminal.focus",
         ).toBe(true);
+  });
+
+  it("speaks the same protocol and client header as the Rust bridge", () => {
+    const source = readFileSync(
+      new URL("src-tauri/src/modules/remote/server.rs", repoRoot),
+      "utf8",
+    );
+    expect(source).toMatch(
+      new RegExp(`const PROTOCOL: u32 = ${REMOTE_PROTOCOL};`),
+    );
+    expect(source).toContain(
+      `const CLIENT_HEADER: &str = "${REMOTE_CLIENT_HEADER.toLowerCase()}";`,
+    );
   });
 });

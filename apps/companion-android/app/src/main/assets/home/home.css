@@ -236,6 +236,29 @@ svg { display: block; flex: none; }
 }
 
 .card-counts .soft { color: var(--muted); font-weight: 500; }
+
+.card-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
+  margin-top: 0.375rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--card);
+}
+.card-update.soft { color: var(--muted); font-weight: 500; }
+.card-update.required { color: var(--err); }
+.update-btn {
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--card);
+  background: var(--card-soft);
+  border: 1px solid var(--card-line);
+  border-radius: 999px;
+  padding: 0.25rem 0.625rem;
+}
 .card-counts .warn { color: var(--warn); }
 
 .legend {

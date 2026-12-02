@@ -40,6 +40,11 @@ android {
         jvmTarget = "17"
     }
 
+    buildFeatures {
+        // BuildConfig.VERSION_NAME is what the app reports to desktops (X-Terax-Client).
+        buildConfig = true
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true

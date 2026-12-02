@@ -12,6 +12,8 @@ export type RemoteDevice = {
   write: boolean;
   /** The Android companion or another Terax (docs/remote-peers.md). */
   kind: RemoteDeviceKind;
+  /** The app version it last reported; null for clients older than that. */
+  appVersion: string | null;
 };
 
 export type RemoteStatus = {

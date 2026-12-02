@@ -28,6 +28,9 @@ class CompanionBridge(private val host: Host) {
     fun desktop(): String = host.desktopJson().toString()
 
     @JavascriptInterface
+    fun appVersion(): String = ClientInfo.version
+
+    @JavascriptInterface
     fun readerPlay(json: String?) {
         val request = ReaderRequest.parse(json) ?: return
         val raw = json ?: return

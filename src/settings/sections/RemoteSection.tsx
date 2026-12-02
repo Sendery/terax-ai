@@ -7,9 +7,10 @@ import {
   remoteNative,
 } from "@/modules/remote/lib/native";
 import { BUILD_INFO } from "@/lib/buildInfo";
+import { openUpdateTo, useAppVersion } from "@/modules/remote/lib/appVersion";
 import { pairingQrDataUrl, secondsLeft } from "@/modules/remote/lib/pairing";
+import { checkVersions } from "@/modules/remote/lib/versions";
 import { companionReleaseUrl } from "@/modules/updater/lib/releases";
-import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -39,6 +40,7 @@ export function RemoteSection() {
   const [failure, setFailure] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const version = useAppVersion();
 
   const refresh = useCallback(async () => {
     try {
@@ -223,7 +225,7 @@ export function RemoteSection() {
             </div>
           ) : null}
 
-          <CompanionDownload />
+          <CompanionDownload version={version} />
 
           <div className="flex flex-col gap-2">
             <h2 className="text-[13px] font-semibold">Paired devices</h2>
@@ -236,6 +238,7 @@ export function RemoteSection() {
                 <DeviceRow
                   key={device.id}
                   device={device}
+                  localVersion={version}
                   busy={busy}
                   onWrite={(write) =>
                     void run(() => remoteNative.setWrite(device.id, write))
@@ -254,14 +257,7 @@ export function RemoteSection() {
 }
 
 /** A QR code to the companion app released together with this version. */
-function CompanionDownload() {
-  const [version, setVersion] = useState<string | null>(null);
-  useEffect(() => {
-    void getVersion()
-      .then(setVersion)
-      .catch(() => setVersion(null));
-  }, []);
-
+function CompanionDownload({ version }: { version: string | null }) {
   const androidUrl = version
     ? companionReleaseUrl(BUILD_INFO.repository, version, "android")
     : null;
@@ -316,15 +312,22 @@ function CompanionDownload() {
 
 function DeviceRow({
   device,
+  localVersion,
   busy,
   onWrite,
   onRevoke,
 }: {
   device: RemoteDevice;
+  localVersion: string | null;
   busy: boolean;
   onWrite: (write: boolean) => void;
   onRevoke: () => void;
 }) {
+  const check = checkVersions(
+    { version: localVersion },
+    { version: device.appVersion },
+  );
+  const newer = check.kind === "local-older" ? device.appVersion : null;
   return (
     <div className="flex items-center justify-between gap-4 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -335,6 +338,20 @@ function DeviceRow({
           <span className="shrink-0 rounded border border-border/70 px-1 py-px text-[9.5px] font-medium uppercase tracking-wide text-muted-foreground">
             {device.kind === "desktop" ? "Desktop" : "Phone"}
           </span>
+          {device.appVersion ? (
+            <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+              {device.appVersion}
+            </span>
+          ) : null}
+          {check.kind === "remote-older" ? (
+            <span className="shrink-0 rounded bg-amber-500/15 px-1 py-px text-[9.5px] font-medium text-amber-600 dark:text-amber-400">
+              Outdated
+            </span>
+          ) : check.kind === "local-older" ? (
+            <span className="shrink-0 rounded bg-sky-500/15 px-1 py-px text-[9.5px] font-medium text-sky-600 dark:text-sky-400">
+              Newer than this Terax
+            </span>
+          ) : null}
         </span>
         <span className="text-[10.5px] text-muted-foreground">
           Paired {formatDate(device.createdAtMs)}. Last seen{" "}
@@ -342,6 +359,15 @@ function DeviceRow({
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-3">
+        {newer ? (
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => void openUpdateTo(newer)}
+          >
+            Update Pi-Terax
+          </Button>
+        ) : null}
         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <span aria-hidden="true">Can type</span>
           <Switch

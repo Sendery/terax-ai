@@ -7,8 +7,9 @@ import { NativeTerminalSurface } from "@/modules/terminal/NativeTerminalSurface"
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { getNativeLeaf } from "@/modules/terminal/gl/nativeLeafRegistry";
+import { openUpdateTo, useAppVersion } from "@/modules/remote/lib/appVersion";
 import { listen } from "@tauri-apps/api/event";
-import { type ReactNode, useCallback, useEffect, useMemo } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import type { PeerError, RemotePeer } from "../lib/native";
 import { activePeer, useRemotePeers } from "../lib/peerStore";
 import { remoteLeafId } from "../lib/replicaPane";
@@ -19,6 +20,7 @@ import {
   useRemoteView,
   writeRefusal,
 } from "../lib/remoteView";
+import { type VersionNotice, versionNotice } from "../lib/versionNotice";
 import { RemoteTerminalPane } from "./RemoteTerminalPane";
 
 /**
@@ -28,8 +30,11 @@ import { RemoteTerminalPane } from "./RemoteTerminalPane";
  */
 export function RemoteWorkspace() {
   const peer = useRemotePeers(activePeer);
+  const localVersion = useAppVersion();
+  const version = peer && localVersion ? versionNotice(peer, localVersion) : null;
+  const blocked = version?.blocked ?? false;
   const connected = peer?.status === "connected";
-  useRemoteTabsPoll(peer?.id ?? null, connected);
+  useRemoteTabsPoll(peer?.id ?? null, connected && !blocked);
   const tab = useRemoteView(shownTab);
   const result = useRemoteView((s) => s.result);
   const leafId = useRemoteView((s) => s.leafId);
@@ -85,7 +90,10 @@ export function RemoteWorkspace() {
   return (
     <div className="absolute inset-0 flex min-h-0 flex-col bg-background">
       <PeerBanner peer={peer} pollError={connected ? pollError : null} />
-      {readOnly ? (
+      {connected && version ? (
+        <VersionBanner key={`${peer.id}:${peer.hostVersion}`} notice={version} />
+      ) : null}
+      {blocked ? null : readOnly ? (
         <Banner tone="info">
           {peer.name} lets this device read only, so its terminals cannot be
           shown here. Turn on{" "}
@@ -99,14 +107,20 @@ export function RemoteWorkspace() {
         </Banner>
       ) : null}
       <div className="relative min-h-0 flex-1 px-3 pt-2 pb-2">
-        {connected && result && !tab ? (
+        {connected && blocked ? (
+          <EmptyState>
+            {peer.name}'s terminals stay hidden until both run a Pi-Terax that
+            speaks the same remote protocol.
+          </EmptyState>
+        ) : null}
+        {connected && !blocked && result && !tab ? (
           <EmptyState>
             {result.privateTerminals > 0
               ? `${peer.name} has no shared terminals in this space; private terminals stay on the host.`
               : `${peer.name} has no terminals in this space. Open one with the + button.`}
           </EmptyState>
         ) : null}
-        {connected && tab ? (
+        {connected && !blocked && tab ? (
           <NativeTerminalSurface>
             <PaneTree
               key={tab.tabId}
@@ -231,6 +245,25 @@ function PeerBanner({
         </Banner>
       ) : null;
   }
+}
+
+function VersionBanner({ notice }: { notice: VersionNotice }) {
+  const [dismissed, setDismissed] = useState(false);
+  if (dismissed) return null;
+  const update = notice.updateTo;
+  return (
+    <Banner
+      tone={notice.tone}
+      onDismiss={notice.blocked ? undefined : () => setDismissed(true)}
+    >
+      <span className="flex-1">{notice.message}</span>
+      {update ? (
+        <Button size="xs" variant="ghost" onClick={() => void openUpdateTo(update)}>
+          Update Pi-Terax
+        </Button>
+      ) : null}
+    </Banner>
+  );
 }
 
 const TONES = {

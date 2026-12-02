@@ -122,7 +122,12 @@ class MainActivity : Activity(), Pairing.Listener, HomeBridge.Host {
     // ----- HomeBridge.Host -----
 
     override fun stateJson(): String =
-        homeState(store, home, { poller.status(it) }, isSystemDark()).toString()
+        homeState(store, home, { poller.status(it) }, isSystemDark(), ClientInfo.version).toString()
+
+    override fun updateCompanion(id: String) {
+        val version = home.stats(id)?.version?.takeIf { VersionCheck.isVersion(it) } ?: return
+        openCompanionDownload(this, version)
+    }
 
     override fun openDesktop(id: String) {
         if (store.find(id) == null) return

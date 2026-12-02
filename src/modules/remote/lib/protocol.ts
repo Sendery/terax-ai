@@ -308,12 +308,25 @@ export type RemoteReaderProgressPayload = {
 
 export type RemoteDeviceKind = "phone" | "desktop";
 
+/** The bridge protocol; `PROTOCOL` in server.rs (allowlistParity.test.ts). */
+export const REMOTE_PROTOCOL = 1;
+
+/**
+ * Header every client sends with `GET /api/hello`: `<kind>/<version>`, for
+ * example `companion-android/0.9.0-dev.33` or `desktop/0.9.0-dev.33`. The
+ * host keeps the version per device; a hello without it is still answered.
+ */
+export const REMOTE_CLIENT_HEADER = "X-Terax-Client";
+export type RemoteClientKind = "companion-android" | "desktop";
+
 /** POST /api/pair body. `kind` defaults to "phone". */
 export type RemotePairRequest = {
   code: string;
   name: string;
   clientKey: string;
   kind?: RemoteDeviceKind;
+  /** The pairing app's version; absent from clients older than the exchange. */
+  appVersion?: string;
 };
 
 /** remote.terminal.attach */
@@ -424,6 +437,7 @@ export type RemoteAgentsResult = { agents: RemoteAgent[] };
 export type RemoteHello = {
   ok: true;
   desktopName: string;
+  /** The host's app version and bridge protocol: the client compares both. */
   version: string;
   protocol: number;
   device: {

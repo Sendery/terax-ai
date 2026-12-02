@@ -317,6 +317,7 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
             is ApiResult.Ok -> {
                 pool.reportHealth(desktop.id, true)
                 showWeb(gen, port)
+                UpdatePrompt.offer(this, desktop.id, displayName(), result.value)
             }
             is ApiResult.HttpError -> {
                 if (result.status == HTTP_UNAUTHORIZED) {

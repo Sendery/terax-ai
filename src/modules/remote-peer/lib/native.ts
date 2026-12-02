@@ -17,6 +17,11 @@ export type RemotePeer = {
   /** Whether the host gave this Terax "Can type", once it said so. */
   write: boolean | null;
   error: string | null;
+  /** The host's version and bridge protocol from its last hello. */
+  hostVersion: string | null;
+  hostProtocol: number | null;
+  /** This Terax's bridge protocol. */
+  protocol: number;
 };
 
 /** How a peer command fails: a stable code and a sentence for the UI. */

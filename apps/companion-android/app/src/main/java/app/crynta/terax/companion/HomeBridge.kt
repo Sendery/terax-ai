@@ -25,6 +25,7 @@ internal fun homeState(
     home: HomeStore,
     status: (String) -> StatsPoller.Status,
     systemDark: Boolean,
+    appVersion: String = "",
 ): JSONObject {
     val list = JSONArray()
     orderedDesktops(desktops.list(), home).forEachIndexed { position, (desktop, look) ->
@@ -41,9 +42,11 @@ internal fun homeState(
                 .put("status", state.key)
                 .put("lastSeenMs", home.lastSeenMs(desktop.id))
                 .put("stats", stats?.toJson() ?: JSONObject.NULL)
+                .put("update", stats?.let { updateJson(appVersion, it) } ?: JSONObject.NULL)
         )
     }
     return JSONObject()
+        .put("appVersion", appVersion)
         .put("desktops", list)
         .put("appearance", home.appearance().toJson().put("systemDark", systemDark))
         .put("palette", JSONArray(DesktopLook.PALETTE))
@@ -51,6 +54,27 @@ internal fun homeState(
         .put("themes", JSONArray(Appearance.THEMES))
         .put("uiFonts", JSONArray(Appearance.UI_FONTS))
         .put("monoFonts", JSONArray(Appearance.MONO_FONTS))
+}
+
+/**
+ * What a card says about versions, from the desktop's last hello: `companion` when this app
+ * should update (with the APK of the desktop's version), `desktop` when the desktop is the
+ * older side. `required` when the bridge protocols differ. Null when they match or are unknown.
+ */
+internal fun updateJson(appVersion: String, stats: DesktopStats): JSONObject? {
+    val protocol = stats.protocol.takeIf { it > 0 }
+    return when (val check = VersionCheck.check(appVersion, stats.version, protocol)) {
+        is VersionCheck.CompanionOlder -> JSONObject()
+            .put("side", "companion")
+            .put("required", check.required)
+            .put("version", stats.version)
+            .put("url", if (VersionCheck.isVersion(stats.version)) VersionCheck.companionApkUrl(stats.version) else JSONObject.NULL)
+        is VersionCheck.DesktopOlder -> JSONObject()
+            .put("side", "desktop")
+            .put("required", check.required)
+            .put("version", stats.version)
+        else -> null
+    }
 }
 
 /**
@@ -68,6 +92,7 @@ class HomeBridge(private val host: Host) {
         fun saveOrder(ids: List<String>)
         fun removeDesktop(id: String)
         fun saveAppearance(appearance: Appearance)
+        fun updateCompanion(id: String)
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -113,6 +138,12 @@ class HomeBridge(private val host: Host) {
     fun remove(id: String?) {
         if (id.isNullOrEmpty()) return
         main.post { host.removeDesktop(id) }
+    }
+
+    @JavascriptInterface
+    fun updateCompanion(id: String?) {
+        if (id.isNullOrEmpty()) return
+        main.post { host.updateCompanion(id) }
     }
 
     @JavascriptInterface

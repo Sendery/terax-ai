@@ -38,6 +38,8 @@ pub struct HttpRequest<'a> {
     pub json: Option<&'a [u8]>,
     pub read_timeout: Duration,
     pub max_body: usize,
+    /// `X-Terax-Client: <kind>/<version>`, sent with the hello and the pairing.
+    pub client: Option<&'a str>,
 }
 
 pub fn localhost(port: u16) -> SocketAddr {
@@ -88,6 +90,14 @@ pub fn encode_request(port: u16, request: &HttpRequest<'_>) -> io::Result<Vec<u8
         }
         head.push_str("Authorization: Bearer ");
         head.push_str(token);
+        head.push_str("\r\n");
+    }
+    if let Some(client) = request.client {
+        if !header_safe(client) {
+            return Err(invalid("invalid client header"));
+        }
+        head.push_str("X-Terax-Client: ");
+        head.push_str(client);
         head.push_str("\r\n");
     }
     let body = request.json.unwrap_or_default();
@@ -297,12 +307,33 @@ mod tests {
             json: Some(b"{}"),
             read_timeout: Duration::from_secs(1),
             max_body: 10,
+            client: None,
         };
         let text = String::from_utf8(encode_request(4242, &request).expect("valid")).expect("utf8");
         assert!(text.starts_with("POST /api/command HTTP/1.1\r\nHost: 127.0.0.1:4242\r\n"));
         assert!(text.contains("Authorization: Bearer abc123\r\n"));
         assert!(text.contains("Content-Type: application/json\r\n"));
         assert!(text.ends_with("Content-Length: 2\r\n\r\n{}"));
+        assert!(!text.contains("X-Terax-Client"));
+        let hello = HttpRequest {
+            method: "GET",
+            path: "/api/hello",
+            json: None,
+            client: Some("desktop/0.9.0-dev.33"),
+            ..request
+        };
+        let text = String::from_utf8(encode_request(4242, &hello).expect("valid")).expect("utf8");
+        assert!(text.contains("X-Terax-Client: desktop/0.9.0-dev.33\r\n"));
+        assert!(encode_request(1, &HttpRequest { client: Some("desktop/1 2"), ..hello }).is_err());
+        let request = HttpRequest {
+            method: "POST",
+            path: "/api/command",
+            token: Some("abc123"),
+            json: Some(b"{}"),
+            read_timeout: Duration::from_secs(1),
+            max_body: 10,
+            client: None,
+        };
         let bad = HttpRequest {
             token: Some("a b"),
             ..request
@@ -356,6 +387,7 @@ mod tests {
                 json: None,
                 read_timeout: Duration::from_secs(5),
                 max_body: MAX_STREAM_BODY,
+                client: None,
             },
         )
         .expect("response");

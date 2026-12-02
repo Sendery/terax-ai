@@ -28,7 +28,9 @@ use std::{
 use tauri::{AppHandle, Manager};
 
 const EVENT_REMOTE_COMMAND: &str = "terax:remote-command";
-const PROTOCOL: u8 = 1;
+pub(super) const PROTOCOL: u32 = 1;
+/// `<kind>/<version>` a client sends with its hello (`docs/remote-access.md`).
+const CLIENT_HEADER: &str = "x-terax-client";
 const MAX_CONNECTIONS: usize = 48;
 const MAX_REQUESTS_PER_CONNECTION: usize = 1000;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -116,6 +118,8 @@ struct PairBody {
     client_key: String,
     #[serde(default)]
     kind: devices::DeviceKind,
+    #[serde(default)]
+    app_version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -261,7 +265,7 @@ fn route(app: &AppHandle, request: &Request, stop: &AtomicBool) -> Response {
         ("GET", path) if path.starts_with("/assets/") => asset(app, &path["/assets/".len()..]),
         ("POST", "/api/pair") if is_json(request) => pair(app, request),
         ("GET", "/api/hello") => match authenticated(app, request) {
-            Ok(device) => hello(app, &device),
+            Ok(device) => hello(app, &device, request),
             Err(response) => response,
         },
         ("POST", "/api/command") if is_json(request) => match authenticated(app, request) {
@@ -375,7 +379,15 @@ fn pair(app: &AppHandle, request: &Request) -> Response {
     let Ok(body) = serde_json::from_slice::<PairBody>(&request.body) else {
         return Response::error(400, "invalid_json", "Expected code and clientKey");
     };
-    match host::complete_pairing(app, &body.code, &body.name, &body.client_key, body.kind) {
+    let app_version = body.app_version.as_deref().and_then(devices::sanitize_version);
+    match host::complete_pairing(
+        app,
+        &body.code,
+        &body.name,
+        &body.client_key,
+        body.kind,
+        app_version,
+    ) {
         Ok(paired) => Response::json(
             200,
             &json!({
@@ -393,7 +405,20 @@ fn pair(app: &AppHandle, request: &Request) -> Response {
     }
 }
 
-fn hello(app: &AppHandle, device: &devices::Device) -> Response {
+/// The version a client reports in its hello, when it sends one.
+fn client_version(request: &Request) -> Option<String> {
+    request
+        .header(CLIENT_HEADER)
+        .and_then(devices::parse_client_header)
+        .map(|(_, version)| version)
+}
+
+fn hello(app: &AppHandle, device: &devices::Device, request: &Request) -> Response {
+    if let Some(version) = client_version(request) {
+        if device.app_version.as_deref() != Some(version.as_str()) {
+            host::record_app_version(app, &device.id, &version);
+        }
+    }
     Response::json(
         200,
         &json!({
@@ -1061,6 +1086,39 @@ mod tests {
         assert_eq!(bearer(&request("Bearer abc")), Some("abc"));
         assert_eq!(bearer(&request("Basic abc")), None);
         assert_eq!(bearer(&request("bearer abc")), None);
+    }
+
+    #[test]
+    fn the_hello_reads_the_client_version_and_tolerates_its_absence() {
+        let request = |headers: Vec<(&str, &str)>| Request {
+            method: "GET".to_string(),
+            path: "/api/hello".to_string(),
+            query: String::new(),
+            headers: headers
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            body: Vec::new(),
+            keep_alive: false,
+        };
+        assert_eq!(
+            client_version(&request(vec![("x-terax-client", "companion-android/0.9.0-dev.33")]))
+                .as_deref(),
+            Some("0.9.0-dev.33")
+        );
+        assert_eq!(client_version(&request(vec![])), None);
+        assert_eq!(client_version(&request(vec![("x-terax-client", "garbage")])), None);
+    }
+
+    #[test]
+    fn a_pair_body_may_carry_the_app_version() {
+        let body: PairBody = serde_json::from_str(
+            r#"{"code":"c","clientKey":"k","kind":"desktop","appVersion":"0.9.0-dev.33"}"#,
+        )
+        .expect("parse");
+        assert_eq!(body.app_version.as_deref(), Some("0.9.0-dev.33"));
+        let old: PairBody = serde_json::from_str(r#"{"code":"c","clientKey":"k"}"#).expect("parse");
+        assert_eq!(old.app_version, None);
     }
 
     #[test]

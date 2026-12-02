@@ -246,6 +246,7 @@ pub fn status(app: &AppHandle) -> RemoteStatus {
                 last_seen_at_ms: device.last_seen_at_ms,
                 write: device.write,
                 kind: device.kind,
+                app_version: device.app_version.clone(),
             })
             .collect(),
     }
@@ -516,6 +517,7 @@ pub(super) fn complete_pairing(
     name: &str,
     client_key: &str,
     kind: devices::DeviceKind,
+    app_version: Option<String>,
 ) -> Result<Paired, PairError> {
     let paths = resolve_paths(app).map_err(PairError::Storage)?;
     let state = app.state::<RemoteState>();
@@ -551,7 +553,7 @@ pub(super) fn complete_pairing(
     let mut next = config.clone();
     next.desktop_name = desktop_name.clone();
     let (device, token) =
-        devices::enroll(&mut next, name, client_key, kind, now_ms())
+        devices::enroll(&mut next, name, client_key, kind, app_version, now_ms())
             .map_err(PairError::Rejected)?;
     devices::save(&paths.config, &next).map_err(PairError::Storage)?;
     for replaced in config
@@ -605,6 +607,26 @@ pub(super) fn authenticate(app: &AppHandle, token: &str) -> Option<devices::Devi
         let _ = devices::save(&paths.config, config);
     }
     Some(config.devices[index].clone())
+}
+
+/// Keeps the version a device reported in its hello, so Settings can say
+/// which side is out of date. Only a change touches the store.
+pub(super) fn record_app_version(app: &AppHandle, device_id: &str, version: &str) {
+    let Ok(paths) = resolve_paths(app) else {
+        return;
+    };
+    let state = app.state::<RemoteState>();
+    let changed = {
+        let mut guard = lock(&state);
+        let config = guard
+            .config
+            .get_or_insert_with(|| devices::load(&paths.config));
+        devices::record_version(config, device_id, version)
+            && devices::save(&paths.config, config).is_ok()
+    };
+    if changed {
+        let _ = app.emit(EVENT_CHANGED, ());
+    }
 }
 
 /// The bridge's private directory, which holds uploads and rendered media.

@@ -76,6 +76,9 @@ pub struct DeviceView {
     pub last_seen_at_ms: u64,
     pub write: bool,
     pub kind: DeviceKind,
+    /// The app version the device last reported; `None` for clients older
+    /// than the version exchange.
+    pub app_version: Option<String>,
 }
 
 /// What paired: the Android companion or another Terax desktop
@@ -113,6 +116,11 @@ pub struct PeerView {
     /// Whether the host gave this device **Can type**, once it said so.
     pub write: Option<bool>,
     pub error: Option<String>,
+    /// The host's app version and bridge protocol from its last hello.
+    pub host_version: Option<String>,
+    pub host_protocol: Option<u32>,
+    /// This Terax's bridge protocol, so the webview compares without a call.
+    pub protocol: u32,
 }
 
 /// The rejection of a peer command: a stable code and a sentence for the UI.

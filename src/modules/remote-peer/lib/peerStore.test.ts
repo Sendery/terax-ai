@@ -29,6 +29,9 @@ function peer(id: string, over: Partial<RemotePeer> = {}): RemotePeer {
     status: "offline",
     write: null,
     error: null,
+    hostVersion: null,
+    hostProtocol: null,
+    protocol: 1,
     ...over,
   };
 }

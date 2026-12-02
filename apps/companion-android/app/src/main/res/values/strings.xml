@@ -47,4 +47,13 @@
     <string name="reader_next">Next sentence</string>
     <string name="reader_play">Play</string>
     <string name="reader_pause">Pause</string>
+
+    <string name="update_companion_title">Update Pi-Terax Companion</string>
+    <string name="update_companion_available">%1$s runs Pi-Terax %2$s and this app is %3$s. Download Pi-Terax Companion %2$s to stay in step with it.</string>
+    <string name="update_companion_required">%1$s runs Pi-Terax %2$s, which this app (%3$s) cannot talk to. Download Pi-Terax Companion %2$s to use it.</string>
+    <string name="update_companion_download">Download</string>
+    <string name="update_later">Later</string>
+    <string name="update_desktop_available">Update Pi-Terax on %1$s: it runs %2$s and this app is %3$s.</string>
+    <string name="update_desktop_required">Update Pi-Terax on %1$s: it runs %2$s, which this app (%3$s) cannot talk to.</string>
+    <string name="update_no_browser">No browser is available to download the update.</string>
 </resources>

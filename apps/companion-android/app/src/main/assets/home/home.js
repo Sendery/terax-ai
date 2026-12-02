@@ -214,6 +214,22 @@
     return html;
   }
 
+  /* An older companion gets a download of the desktop's version; an older desktop a note. */
+  function updateHtml(d) {
+    var u = d.update;
+    if (!u || d.status === "revoked") return "";
+    var v = esc(u.version || "?");
+    if (u.side === "companion") {
+      var text = u.required ? "Needs Pi-Terax Companion " + v : "Pi-Terax Companion " + v + " is available";
+      return '<span class="card-update' + (u.required ? " required" : "") + '"><span>' + text + "</span>" +
+        (u.url ? '<button type="button" class="update-btn" data-update="' + esc(d.id) + '">Update Pi-Terax Companion</button>' : "") +
+        "</span>";
+    }
+    var name = esc(d.name || "this desktop");
+    return '<span class="card-update soft' + (u.required ? " required" : "") + '"><span>Update Pi-Terax on ' + name +
+      " (" + v + (u.required ? ", cannot connect" : "") + ")</span></span>";
+  }
+
   function cardVars(color) {
     return "--card:" + color + ";--card-soft:" + color + "24;--card-line:" + color + "80";
   }
@@ -228,6 +244,7 @@
       '<span class="card-meta">' + esc(metaText(d)) + "</span>" +
       '<span class="card-counts">' + countsHtml(d) + "</span>" +
       '<span class="legend">' + legendHtml(d) + "</span>" +
+      updateHtml(d) +
       "</span></article>";
   }
 
@@ -263,6 +280,7 @@
     }
 
     cards.addEventListener("pointerdown", function (e) {
+      if (e.target.closest("[data-update]")) return;
       var card = e.target.closest(".card");
       if (!card) return;
       pressed = card;
@@ -284,11 +302,18 @@
     cards.addEventListener("pointercancel", cancel);
     cards.addEventListener("contextmenu", function (e) { e.preventDefault(); });
     cards.addEventListener("click", function (e) {
+      var update = e.target.closest("[data-update]");
+      if (update) {
+        e.stopPropagation();
+        if (bridge) call("updateCompanion", update.getAttribute("data-update"));
+        return;
+      }
       var card = e.target.closest(".card");
       if (!card || longFired) return;
       openDesktop(card.getAttribute("data-id"));
     });
     cards.addEventListener("keydown", function (e) {
+      if (e.target.closest("[data-update]")) return;
       var card = e.target.closest(".card");
       if (!card) return;
       if (e.key === "Enter") openDesktop(card.getAttribute("data-id"));
@@ -597,7 +622,7 @@
     return {
       desktops: [
         { id: "a", name: "Mac Studio", pairedName: "Mac Studio", color: "#3b82f6", status: "online", lastSeenMs: now, look: { icon: "monitor" }, stats: stats(3, 1, 1, 1, 11, 6, "0.9.0-dev.32", 18) },
-        { id: "b", name: "MacBook M2", pairedName: "MacBook M2", color: "#f97316", status: "online", lastSeenMs: now, look: { icon: "laptop" }, stats: stats(2, 2, 0, 0, 7, 4, "0.9.0-dev.32", 64) },
+        { id: "b", name: "MacBook M2", pairedName: "MacBook M2", color: "#f97316", status: "online", lastSeenMs: now, look: { icon: "laptop" }, stats: stats(2, 2, 0, 0, 7, 4, "0.9.0-dev.32", 64), update: { side: "desktop", required: false, version: "0.9.0-dev.32" } },
         { id: "c", name: "Homelab", pairedName: "Homelab", color: "#14b8a6", status: "offline", lastSeenMs: now - 3600e3, look: { icon: "initials", initials: "HL" }, stats: stats(2, 0, 0, 1, 5, 3, "0.9.0-dev.31", 40) },
         { id: "d", name: "Tablet Android", pairedName: "Tablet Android", color: "#ec4899", status: "connecting", lastSeenMs: now - 86400e3, look: { icon: "android" }, stats: null }
       ],

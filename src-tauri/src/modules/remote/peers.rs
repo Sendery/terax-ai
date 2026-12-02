@@ -8,7 +8,7 @@
 use super::{
     devices,
     peer_http::{self, HttpRequest, HttpResponse},
-    sidecar, PeerError, PeerStatus, PeerView,
+    server, sidecar, PeerError, PeerStatus, PeerView,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -257,6 +257,8 @@ struct Conn {
     status: PeerStatus,
     write: Option<bool>,
     error: Option<String>,
+    host_version: Option<String>,
+    host_protocol: Option<u32>,
     started_at: Instant,
     exits: u32,
     restart_at: Option<Instant>,
@@ -446,7 +448,28 @@ fn view(peer: &StoredPeer, conn: Option<&Conn>) -> PeerView {
         status,
         write: conn.and_then(|c| c.write),
         error: conn.and_then(|c| c.error.clone()),
+        host_version: conn.and_then(|c| c.host_version.clone()),
+        host_protocol: conn.and_then(|c| c.host_protocol),
+        protocol: server::PROTOCOL,
     }
+}
+
+/// `X-Terax-Client` for this Terax: `desktop/<version>`.
+fn client_id(app: &AppHandle) -> String {
+    format!("desktop/{}", app.package_info().version)
+}
+
+/// The host's version and protocol from its hello, when it sent them.
+fn hello_version(hello: &Value) -> (Option<String>, Option<u32>) {
+    let version = hello
+        .get("version")
+        .and_then(Value::as_str)
+        .and_then(devices::sanitize_version);
+    let protocol = hello
+        .get("protocol")
+        .and_then(Value::as_u64)
+        .and_then(|p| u32::try_from(p).ok());
+    (version, protocol)
 }
 
 /* ----------------------------- forwards --------------------------------- */
@@ -642,6 +665,8 @@ pub fn connect(app: &AppHandle, id: &str) -> Result<PeerView, PeerError> {
                 status: PeerStatus::Connecting,
                 write: None,
                 error: None,
+                host_version: None,
+                host_protocol: None,
                 started_at: Instant::now(),
                 exits: 0,
                 restart_at: None,
@@ -728,6 +753,13 @@ fn report_ok(app: &AppHandle, id: &str, hello: Option<&Value>) {
         {
             if conn.write != Some(write) {
                 conn.write = Some(write);
+                notify = true;
+            }
+        }
+        if let Some((version, protocol)) = hello.map(hello_version) {
+            if conn.host_version != version || conn.host_protocol != protocol {
+                conn.host_version = version;
+                conn.host_protocol = protocol;
                 notify = true;
             }
         }
@@ -897,6 +929,7 @@ fn spawn_supervisor(app: AppHandle, id: String, stop: Arc<AtomicBool>) {
                 Tick::Stop => break,
                 Tick::Idle => {}
                 Tick::Probe { port, token } => {
+                    let client = client_id(&app);
                     let result = peer_http::send(
                         port,
                         &HttpRequest {
@@ -906,6 +939,7 @@ fn spawn_supervisor(app: AppHandle, id: String, stop: Arc<AtomicBool>) {
                             json: None,
                             read_timeout: HELLO_READ_TIMEOUT,
                             max_body: peer_http::MAX_JSON_BODY,
+                            client: Some(&client),
                         },
                     );
                     if let Some(conn) = lock(&app.state::<PeerState>()).conns.get_mut(&id) {
@@ -990,6 +1024,7 @@ fn call(
                     json,
                     read_timeout,
                     max_body: peer_http::MAX_JSON_BODY,
+                    client: None,
                 };
                 match peer_http::send(port, &request) {
                     Ok(response) if response.status == 401 => {
@@ -1146,6 +1181,7 @@ fn poll_stream(sub: &Subscription, port: u16, token: &str, session: u64, after: 
             json: None,
             read_timeout: STREAM_READ_TIMEOUT,
             max_body: peer_http::MAX_STREAM_BODY,
+            client: None,
         },
     );
     if let Ok(mut slot) = sub.stream.lock() {
@@ -1503,8 +1539,10 @@ pub fn pair(app: &AppHandle, text: &str, name: &str) -> Result<PeerView, PeerErr
         "name": device_name(),
         "clientKey": client_key,
         "kind": "desktop",
+        "appVersion": app.package_info().version.to_string(),
     }))
     .map_err(|e| PeerError::new("internal", e.to_string()))?;
+    let client = client_id(app);
     let deadline = Instant::now() + PAIR_WINDOW;
     let response = loop {
         if !forward.alive() {
@@ -1525,6 +1563,7 @@ pub fn pair(app: &AppHandle, text: &str, name: &str) -> Result<PeerView, PeerErr
             json: Some(&body),
             read_timeout: PAIR_READ_TIMEOUT,
             max_body: peer_http::MAX_JSON_BODY,
+            client: Some(&client),
         };
         match peer_http::send(port, &request) {
             Ok(response) => break response,
@@ -1690,6 +1729,20 @@ mod tests {
         assert!(!dir.path().read_dir().expect("dir").any(|e| {
             e.expect("entry").file_name().to_string_lossy().contains(".tmp.")
         }));
+    }
+
+    #[test]
+    fn the_hello_carries_the_host_version_and_protocol() {
+        let hello = json!({"ok": true, "version": "0.9.0-dev.33", "protocol": 1});
+        assert_eq!(
+            hello_version(&hello),
+            (Some("0.9.0-dev.33".to_string()), Some(1))
+        );
+        assert_eq!(hello_version(&json!({"ok": true})), (None, None));
+        assert_eq!(
+            hello_version(&json!({"version": "<script>", "protocol": -1})),
+            (None, None)
+        );
     }
 
     #[test]

@@ -117,6 +117,7 @@ class StatsPoller(context: Context, private val onChange: () -> Unit) {
                 pool.reportHealth(desktop.id, true)
                 val stats = collect(api, desktop.token).copy(
                     version = hello.value.version,
+                    protocol = hello.value.protocol,
                     theme = hello.value.theme,
                     latencyMs = latency,
                     updatedAtMs = System.currentTimeMillis(),

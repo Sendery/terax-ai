@@ -33,6 +33,9 @@ function peer(over: Partial<RemotePeer> = {}): RemotePeer {
     status: "connected",
     write: true,
     error: null,
+    hostVersion: null,
+    hostProtocol: null,
+    protocol: 1,
     ...over,
   };
 }
