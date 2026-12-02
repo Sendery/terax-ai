@@ -11,6 +11,8 @@ pub const MAX_BODY_BYTES: usize = 64 * 1024;
 pub struct Request {
     pub method: String,
     pub path: String,
+    /// The target after `?`, without any fragment; empty when there is none.
+    pub query: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub keep_alive: bool,
@@ -19,6 +21,16 @@ pub struct Request {
 impl Request {
     pub fn header(&self, name: &str) -> Option<&str> {
         find_header(&self.headers, name)
+    }
+
+    /// The first `name=value` pair of the query. Values are taken as sent;
+    /// the bridge only reads plain numbers from it.
+    pub fn query_param(&self, name: &str) -> Option<&str> {
+        self.query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value)
     }
 }
 
@@ -113,11 +125,11 @@ where
     if !target.starts_with('/') || target.bytes().any(|b| b <= b' ' || b >= 0x7f) {
         return Err(ParseError::Malformed);
     }
-    let path = target
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(target)
-        .to_string();
+    let without_fragment = target.split('#').next().unwrap_or(target);
+    let (path, query) = without_fragment
+        .split_once('?')
+        .unwrap_or((without_fragment, ""));
+    let (path, query) = (path.to_string(), query.to_string());
 
     let mut headers = Vec::new();
     loop {
@@ -149,6 +161,7 @@ where
     Ok(Request {
         method: method.to_string(),
         path,
+        query,
         headers,
         body,
         keep_alive,
@@ -216,6 +229,7 @@ impl Response {
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        204 => "No Content",
         206 => "Partial Content",
         400 => "Bad Request",
         401 => "Unauthorized",
@@ -340,6 +354,23 @@ mod tests {
         assert_eq!(request.header("authorization"), Some("Bearer abc"));
         assert_eq!(request.body, b"{}");
         assert!(request.keep_alive);
+    }
+
+    #[test]
+    fn keeps_the_query_apart_from_the_path() {
+        let request = parse(
+            b"GET /api/terminal/7/frames?after=12&wait=25000#frag HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .expect("valid request");
+        assert_eq!(request.path, "/api/terminal/7/frames");
+        assert_eq!(request.query, "after=12&wait=25000");
+        assert_eq!(request.query_param("after"), Some("12"));
+        assert_eq!(request.query_param("wait"), Some("25000"));
+        assert_eq!(request.query_param("missing"), None);
+
+        let bare = parse(b"GET /api/hello HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        assert_eq!(bare.query, "");
+        assert_eq!(bare.query_param("after"), None);
     }
 
     #[test]

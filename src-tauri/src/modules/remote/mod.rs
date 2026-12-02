@@ -2,13 +2,15 @@
 //! tunnel that ends at a Unix socket served here. Off by default, and while it
 //! is off nothing is bound and no process runs. See `docs/remote-access.md`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, WebviewWindow};
 
 #[cfg(unix)]
 mod devices;
 #[cfg(unix)]
 mod files;
+#[cfg(unix)]
+mod grants;
 #[cfg(unix)]
 mod host;
 #[cfg(unix)]
@@ -57,6 +59,17 @@ pub struct DeviceView {
     pub created_at_ms: u64,
     pub last_seen_at_ms: u64,
     pub write: bool,
+    pub kind: DeviceKind,
+}
+
+/// What paired: the Android companion or another Terax desktop
+/// (`docs/remote-peers.md`).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceKind {
+    #[default]
+    Phone,
+    Desktop,
 }
 
 /// Remote access is configured from the app's own surfaces only.

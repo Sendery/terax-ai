@@ -1,8 +1,10 @@
 import { useAgentStore } from "@/modules/agents";
+import { callAppCommand } from "@/modules/commands";
 import type { Tab } from "@/modules/tabs";
 import { readTerminalContext } from "@/modules/ai/lib/terminalContext";
 import {
   hasLeaf,
+  leafEngine,
   leafScreen,
   type TerminalPaneHandle,
   whenSessionReady,
@@ -18,6 +20,7 @@ import {
 } from "./flow/flowFeed";
 import { runRemoteHandler } from "./lib/commandKit";
 import { createCompanionHandlers } from "./lib/companionHandlers";
+import { createPeerHandlers } from "./lib/peerCommands";
 import { REMOTE_COMMAND_EVENT } from "./lib/protocol";
 import { createRemoteCommands } from "./lib/remoteCommands";
 
@@ -73,11 +76,18 @@ export function useRemoteCommandBridge({
       activeTabId: () => activeIdRef.current,
       isMounted: (leafId) => terminalRefs.current.has(leafId),
     });
+    const peer = createPeerHandlers({
+      getTabs: () => tabsRef.current,
+      isMounted: (leafId) => terminalRefs.current.has(leafId),
+      engineOf: leafEngine,
+      callRegistry: callAppCommand,
+    });
     let disposed = false;
     const unsub = listen<RemoteCommandEvent>(REMOTE_COMMAND_EVENT, (event) => {
       if (disposed) return;
       const { requestId, command, payload } = event.payload;
       void runRemoteHandler(companion, command, payload)
+        .then((result) => result ?? runRemoteHandler(peer, command, payload))
         .then((result) => result ?? commands.call(command, payload))
         .then((result) =>
           invoke("external_command_respond", { requestId, result }),

@@ -80,6 +80,8 @@ After every queue message (at most one 16 KiB chunk of output, so a flood cannot
 
 A session starts with one credit and a pending full frame, so the first frame can leave before `gterm_open` has returned the id; the webview holds its credit until it knows the id. A credit counts only when it acknowledges the frame in flight; stale and duplicate credits are ignored. The frame sent at shutdown ignores the credit and the 4 ms rule, since nothing can follow it.
 
+A remote viewer (`docs/remote-peers.md`) reads the same frames through the mirror in `engine/mirror.rs`, which never touches the credit: the engine copies each sent frame to it only while a viewer subscribes, and builds a full frame for the mirror alone (`Snapshotter::build_mirror`, which clears no dirty state and records nothing as sent) when a viewer has no baseline or the local pane has held its credit for 50 ms with changes unsent.
+
 ### Session integration
 
 Engine sessions are ordinary `Session`s in `PtyState`, so `pty_write`, `pty_close`, `pty_has_foreground_job` and the rest work unchanged. `Session` gains an optional engine handle; `pty_resize` forwards the new size to it after resizing the PTY. `session::spawn` takes an output sink (`Raw` with today's flusher, or `Engine`) instead of growing a second copy of itself.

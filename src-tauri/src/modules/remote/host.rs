@@ -2,7 +2,7 @@
 //! and the pairing in progress. The lock is never held across a tailcat spawn
 //! or a wait on the webview.
 
-use super::{devices, files, server, sidecar, DeviceView, PairingView, RemoteStatus};
+use super::{devices, files, grants, server, sidecar, DeviceView, PairingView, RemoteStatus};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -47,6 +47,8 @@ struct Inner {
     /// Bumped by every stop, so a start that was in flight can tell it lost.
     epoch: u64,
     error: Option<String>,
+    /// Sessions each device attached; cleared whenever the bridge stops.
+    grants: grants::Grants,
 }
 
 struct Running {
@@ -243,6 +245,7 @@ pub fn status(app: &AppHandle) -> RemoteStatus {
                 created_at_ms: device.created_at_ms,
                 last_seen_at_ms: device.last_seen_at_ms,
                 write: device.write,
+                kind: device.kind,
             })
             .collect(),
     }
@@ -342,6 +345,7 @@ fn stop(app: &AppHandle) {
     let (running, pairing) = {
         let mut guard = lock(&state);
         guard.epoch = guard.epoch.wrapping_add(1);
+        guard.grants.clear();
         (guard.running.take(), guard.pairing.take())
     };
     drop(pairing);
@@ -511,6 +515,7 @@ pub(super) fn complete_pairing(
     code: &str,
     name: &str,
     client_key: &str,
+    kind: devices::DeviceKind,
 ) -> Result<Paired, PairError> {
     let paths = resolve_paths(app).map_err(PairError::Storage)?;
     let state = app.state::<RemoteState>();
@@ -546,8 +551,16 @@ pub(super) fn complete_pairing(
     let mut next = config.clone();
     next.desktop_name = desktop_name.clone();
     let (device, token) =
-        devices::enroll(&mut next, name, client_key, now_ms()).map_err(PairError::Rejected)?;
+        devices::enroll(&mut next, name, client_key, kind, now_ms())
+            .map_err(PairError::Rejected)?;
     devices::save(&paths.config, &next).map_err(PairError::Storage)?;
+    for replaced in config
+        .devices
+        .iter()
+        .filter(|old| !next.devices.iter().any(|kept| kept.id == old.id))
+    {
+        inner.grants.revoke_device(&replaced.id);
+    }
     *config = next;
 
     let finished = inner.pairing.take();
@@ -611,6 +624,37 @@ pub fn media_put(app: &AppHandle, bytes: &[u8]) -> Result<String, String> {
     files::store_media(&dir, bytes)
 }
 
+/// `device` attached `session` through the pane `leaf_id`.
+pub(super) fn grant(app: &AppHandle, device: &str, session: u32, leaf_id: u64) {
+    let state = app.state::<RemoteState>();
+    let mut guard = lock(&state);
+    if guard.running.is_some() {
+        guard.grants.grant(device, session, leaf_id, Instant::now());
+    }
+}
+
+pub(super) fn grant_check(app: &AppHandle, device: &str, session: u32) -> grants::Check {
+    lock(&app.state::<RemoteState>())
+        .grants
+        .check(device, session, Instant::now())
+}
+
+pub(super) fn grant_confirm(app: &AppHandle, device: &str, session: u32) {
+    lock(&app.state::<RemoteState>())
+        .grants
+        .confirm(device, session, Instant::now());
+}
+
+pub(super) fn grant_revoke(app: &AppHandle, device: &str, session: u32) {
+    lock(&app.state::<RemoteState>())
+        .grants
+        .revoke(device, session);
+}
+
+pub(super) fn grants_end_session(app: &AppHandle, session: u32) {
+    lock(&app.state::<RemoteState>()).grants.end_session(session);
+}
+
 pub(super) fn desktop_name(app: &AppHandle) -> String {
     let Ok(paths) = resolve_paths(app) else {
         return DEFAULT_DESKTOP_NAME.to_string();
@@ -650,6 +694,7 @@ pub fn revoke(app: &AppHandle, id: &str) -> Result<(), String> {
         }
         Ok(())
     })?;
+    lock(&app.state::<RemoteState>()).grants.revoke_device(id);
     restart_tunnel(app, &paths, false);
     Ok(())
 }

@@ -3,10 +3,11 @@
 //! `/api` route but pairing needs a device token, and pairing needs the code.
 
 use super::{
-    devices, files, host,
+    devices, files, grants, host,
     http::{self, ByteRange, ParseError, Request, Response},
 };
 use crate::modules::pi;
+use crate::modules::pty::{peer, PtyState};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -24,7 +25,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 const EVENT_REMOTE_COMMAND: &str = "terax:remote-command";
 const PROTOCOL: u8 = 1;
@@ -38,6 +39,10 @@ const MAX_ASSET_NAME_BYTES: usize = 160;
 /// Tauri answers an unknown asset with the main window's `index.html`; the
 /// remote page carries this marker so that fallback is never served for it.
 const PAGE_MARKER: &[u8] = b"name=\"terax-remote\"";
+/// Long polls a bridge holds at once; past this a frame poll answers at once,
+/// so slow polls never take every connection from ordinary requests.
+const MAX_LONG_POLLS: usize = 32;
+const ATTACH_COMMAND: &str = "remote.terminal.attach";
 const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 struct Slot(Arc<AtomicUsize>);
@@ -68,6 +73,13 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
             (EVENT_REMOTE_COMMAND, false)
         }
         "remote.tabs" | "remote.chat.state" => (EVENT_REMOTE_COMMAND, false),
+        // A desktop peer mirrors a pane; the grant it records is read-only.
+        "remote.terminal.attach" => (EVENT_REMOTE_COMMAND, false),
+        // Registry commands a desktop peer drives the host with. They go
+        // through the webview's remote handlers first, which refuse private
+        // and non-terminal tabs before calling the registry.
+        "terminal.open" | "terminal.split" | "terminal.close" => (EVENT_REMOTE_COMMAND, true),
+        "tab.close" | "tab.focus" | "tab.rename" | "tab.setColor" => (EVENT_REMOTE_COMMAND, true),
         // Speaking renders audio for the phone; nothing plays on the desktop.
         "remote.voice.speak" => (EVENT_REMOTE_COMMAND, false),
         "remote.reader.list" | "remote.reader.document" => (EVENT_REMOTE_COMMAND, false),
@@ -99,6 +111,8 @@ struct PairBody {
     #[serde(default)]
     name: String,
     client_key: String,
+    #[serde(default)]
+    kind: devices::DeviceKind,
 }
 
 #[derive(Deserialize)]
@@ -185,7 +199,7 @@ fn serve_connection(app: &AppHandle, stream: UnixStream, stop: &AtomicBool) {
             }
         };
         let keep_alive = request.keep_alive;
-        let response = route(app, &request);
+        let response = route(app, &request, stop);
         if response.write_to(&mut writer, keep_alive).is_err() || !keep_alive {
             break;
         }
@@ -235,7 +249,7 @@ fn bearer(request: &Request) -> Option<&str> {
     request.header("authorization")?.strip_prefix("Bearer ")
 }
 
-fn route(app: &AppHandle, request: &Request) -> Response {
+fn route(app: &AppHandle, request: &Request, stop: &AtomicBool) -> Response {
     if !request.header("host").is_some_and(http::is_loopback_host) {
         return Response::error(421, "bad_host", "Unexpected Host header");
     }
@@ -263,6 +277,27 @@ fn route(app: &AppHandle, request: &Request) -> Response {
             Ok(_) => reader_audio(app, &path["/api/reader/".len()..], request),
             Err(response) => response,
         },
+        (method, path) if path.starts_with("/api/terminal/") => {
+            let Some((session, part)) = terminal_route(path) else {
+                return not_found();
+            };
+            match (method, part) {
+                ("GET", TerminalPart::Frames) => match authenticated(app, request) {
+                    Ok(device) => terminal_frames(app, &device, session, request, stop),
+                    Err(response) => response,
+                },
+                ("POST", TerminalPart::Input) if is_json(request) => {
+                    match authenticated(app, request) {
+                        Ok(device) => terminal_input(app, &device, session, request),
+                        Err(response) => response,
+                    }
+                }
+                ("POST", TerminalPart::Input) => {
+                    Response::error(400, "bad_request", "Expected an application/json body")
+                }
+                _ => Response::error(405, "method_not_allowed", "Method not allowed"),
+            }
+        }
         ("POST", "/api/pair" | "/api/command") => {
             Response::error(400, "bad_request", "Expected an application/json body")
         }
@@ -337,7 +372,7 @@ fn pair(app: &AppHandle, request: &Request) -> Response {
     let Ok(body) = serde_json::from_slice::<PairBody>(&request.body) else {
         return Response::error(400, "invalid_json", "Expected code and clientKey");
     };
-    match host::complete_pairing(app, &body.code, &body.name, &body.client_key) {
+    match host::complete_pairing(app, &body.code, &body.name, &body.client_key, body.kind) {
         Ok(paired) => Response::json(
             200,
             &json!({
@@ -363,7 +398,12 @@ fn hello(app: &AppHandle, device: &devices::Device) -> Response {
             "desktopName": host::desktop_name(app),
             "version": app.package_info().version.to_string(),
             "protocol": PROTOCOL,
-            "device": { "id": device.id, "name": device.name, "write": device.write },
+            "device": {
+                "id": device.id,
+                "name": device.name,
+                "write": device.write,
+                "kind": device.kind,
+            },
         }),
     )
 }
@@ -382,6 +422,7 @@ fn command(app: &AppHandle, device: &devices::Device, request: &Request) -> Resp
     if route.write && !device.write {
         return Response::error(403, "read_only", "This device is paired as read-only");
     }
+    let attach = body.command == ATTACH_COMMAND;
     let dispatched = match ui_timeout(&body.command) {
         Some(timeout) => {
             pi::dispatch_to_ui_within(app, route.event, body.command, body.payload, timeout)
@@ -389,17 +430,227 @@ fn command(app: &AppHandle, device: &devices::Device, request: &Request) -> Resp
         None => pi::dispatch_to_ui(app, route.event, body.command, body.payload),
     };
     match dispatched {
-        Ok(result) => Response::json(
-            200,
-            &serde_json::to_value(result).unwrap_or_else(|_| json!({ "ok": false })),
-        ),
-        Err(err) => {
-            let status = match err {
-                pi::ProtocolError::Timeout => 504,
-                pi::ProtocolError::UiUnavailable => 503,
-                _ => 500,
-            };
-            Response::error(status, err.code(), &err.message())
+        Ok(result) => {
+            if attach {
+                if let Some((session, leaf_id)) = attached(&result) {
+                    host::grant(app, &device.id, session, leaf_id);
+                }
+            }
+            Response::json(
+                200,
+                &serde_json::to_value(result).unwrap_or_else(|_| json!({ "ok": false })),
+            )
+        }
+        Err(err) => ui_failure(&err),
+    }
+}
+
+/// The session and pane of a successful `remote.terminal.attach` answer.
+fn attached(result: &pi::UiCommandResult) -> Option<(u32, u64)> {
+    if !result.ok {
+        return None;
+    }
+    let value = result.value.as_ref()?;
+    let session = u32::try_from(value.get("session")?.as_u64()?).ok()?;
+    let leaf_id = value.get("leafId")?.as_u64()?;
+    Some((session, leaf_id))
+}
+
+fn ui_failure(err: &pi::ProtocolError) -> Response {
+    let status = match err {
+        pi::ProtocolError::Timeout => 504,
+        pi::ProtocolError::UiUnavailable => 503,
+        _ => 500,
+    };
+    Response::error(status, err.code(), &err.message())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TerminalPart {
+    Frames,
+    Input,
+}
+
+/// `/api/terminal/<session>/frames|input`, the session a plain decimal id.
+fn terminal_route(path: &str) -> Option<(u32, TerminalPart)> {
+    let rest = path.strip_prefix("/api/terminal/")?;
+    let (id, part) = rest.split_once('/')?;
+    let part = match part {
+        "frames" => TerminalPart::Frames,
+        "input" => TerminalPart::Input,
+        _ => return None,
+    };
+    Some((parse_decimal(id)?, part))
+}
+
+fn parse_decimal(text: &str) -> Option<u32> {
+    if text.is_empty()
+        || text.len() > 10
+        || (text.len() > 1 && text.starts_with('0'))
+        || !text.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// `after` and `wait` of a frame poll: wait in milliseconds, at most 25 s.
+fn frame_query(request: &Request) -> Result<(Option<u32>, Duration), Response> {
+    let bad = |what: &str| Response::error(400, "bad_request", &format!("{what} must be a number"));
+    let after = match request.query_param("after") {
+        None => None,
+        Some(value) => Some(parse_decimal(value).ok_or_else(|| bad("after"))?),
+    };
+    let wait = match request.query_param("wait") {
+        None => Duration::ZERO,
+        Some(value) => Duration::from_millis(u64::from(parse_decimal(value).ok_or_else(|| bad("wait"))?)),
+    };
+    Ok((after, wait.min(peer::MAX_WAIT)))
+}
+
+/// Whether `device` may use `session` now. A grant older than a few seconds
+/// is confirmed with the webview, which alone knows whether the pane is still
+/// public; a pane that turned private or closed loses its grant here. Frame
+/// polls skip the open check so the last frames still reach the viewer; the
+/// mirror answers `Gone` after them.
+fn authorize_session(
+    app: &AppHandle,
+    device: &devices::Device,
+    session: u32,
+    must_be_open: bool,
+) -> Result<(), Response> {
+    let refused = || Response::error(403, "not_attached", "Attach this terminal first");
+    if must_be_open && !peer::session_open(&app.state::<PtyState>(), session) {
+        host::grants_end_session(app, session);
+        return Err(Response::error(410, "session_ended", "The terminal session ended"));
+    }
+    match host::grant_check(app, &device.id, session) {
+        grants::Check::Valid => Ok(()),
+        grants::Check::Missing => Err(refused()),
+        grants::Check::Recheck { leaf_id } => {
+            let answer = pi::dispatch_to_ui(
+                app,
+                EVENT_REMOTE_COMMAND,
+                ATTACH_COMMAND.to_string(),
+                json!({ "leafId": leaf_id }),
+            )
+            .map_err(|err| ui_failure(&err))?;
+            if attached(&answer) == Some((session, leaf_id)) {
+                host::grant_confirm(app, &device.id, session);
+                Ok(())
+            } else {
+                host::grant_revoke(app, &device.id, session);
+                Err(refused())
+            }
+        }
+    }
+}
+
+struct LongPoll;
+
+static LONG_POLLS: AtomicUsize = AtomicUsize::new(0);
+
+impl LongPoll {
+    fn try_start() -> Option<Self> {
+        let previous = LONG_POLLS.fetch_add(1, Ordering::AcqRel);
+        if previous >= MAX_LONG_POLLS {
+            LONG_POLLS.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self)
+    }
+}
+
+impl Drop for LongPoll {
+    fn drop(&mut self) {
+        LONG_POLLS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Length-prefixed frames: a u32 little-endian length, then the frame.
+fn frame_body(frames: &[Vec<u8>]) -> Vec<u8> {
+    let total = frames.iter().map(|frame| frame.len() + 4).sum();
+    let mut body = Vec::with_capacity(total);
+    for frame in frames {
+        body.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+        body.extend_from_slice(frame);
+    }
+    body
+}
+
+fn binary(status: u16, body: Vec<u8>) -> Response {
+    Response {
+        status,
+        content_type: "application/octet-stream".to_string(),
+        cache_control: "no-store",
+        csp: None,
+        extra_headers: Vec::new(),
+        body,
+    }
+}
+
+fn terminal_frames(
+    app: &AppHandle,
+    device: &devices::Device,
+    session: u32,
+    request: &Request,
+    stop: &AtomicBool,
+) -> Response {
+    let (after, wait) = match frame_query(request) {
+        Ok(query) => query,
+        Err(response) => return response,
+    };
+    if let Err(response) = authorize_session(app, device, session, false) {
+        return response;
+    }
+    // Each poll holds its connection's thread; the cap keeps connections free
+    // for everything else.
+    let slot = (wait > Duration::ZERO).then(LongPoll::try_start).flatten();
+    let wait = if slot.is_some() { wait } else { Duration::ZERO };
+    let cancel = || {
+        stop.load(Ordering::SeqCst)
+            || host::grant_check(app, &device.id, session) == grants::Check::Missing
+    };
+    let polled = peer::poll_frames(&app.state::<PtyState>(), session, &device.id, after, wait, cancel);
+    drop(slot);
+    match polled {
+        peer::FramePoll::Frames { seq, frames } => {
+            let mut response = binary(200, frame_body(&frames));
+            response.extra_headers.push(("X-Terax-Seq", seq.to_string()));
+            response
+        }
+        peer::FramePoll::Unchanged => binary(204, Vec::new()),
+        peer::FramePoll::Gone => {
+            host::grants_end_session(app, session);
+            Response::error(410, "session_ended", "The terminal session ended")
+        }
+    }
+}
+
+fn terminal_input(app: &AppHandle, device: &devices::Device, session: u32, request: &Request) -> Response {
+    if !device.write {
+        return Response::error(403, "read_only", "This device is paired as read-only");
+    }
+    let events = match peer::parse_input(&request.body) {
+        Ok(events) => events,
+        Err(peer::InputError::Invalid(message)) => {
+            return Response::error(400, "invalid_payload", &message)
+        }
+        Err(_) => return Response::error(400, "invalid_payload", "Invalid input"),
+    };
+    if let Err(response) = authorize_session(app, device, session, true) {
+        return response;
+    }
+    match peer::apply_input(&app.state::<PtyState>(), session, events) {
+        Ok(()) => Response::json(200, &json!({ "ok": true })),
+        Err(peer::InputError::Invalid(message)) => Response::error(400, "invalid_payload", &message),
+        Err(peer::InputError::Gone) => {
+            host::grants_end_session(app, session);
+            Response::error(410, "session_ended", "The terminal session ended")
+        }
+        Err(peer::InputError::Failed(message)) => {
+            log::debug!("remote: terminal input failed: {message}");
+            Response::error(500, "input_failed", "The terminal did not take the input")
         }
     }
 }
@@ -574,10 +825,9 @@ mod tests {
     fn everything_else_the_registry_offers_is_refused() {
         for command in [
             "terminal.send",
-            "terminal.open",
-            "terminal.split",
-            "terminal.close",
-            "tab.close",
+            "tab.openFile",
+            "tab.move",
+            "space.remove",
             "app.snapshot",
             "app.capture",
             "tasks.run",
@@ -588,6 +838,120 @@ mod tests {
         ] {
             assert_eq!(classify_command(command), None, "{command}");
         }
+    }
+
+    #[test]
+    fn desktop_peer_commands_need_write_permission_and_pass_the_remote_gate() {
+        for command in [
+            "terminal.open",
+            "terminal.split",
+            "terminal.close",
+            "tab.close",
+            "tab.focus",
+            "tab.rename",
+            "tab.setColor",
+        ] {
+            let route = classify_command(command).unwrap_or_else(|| panic!("{command} must be allowed"));
+            assert!(route.write, "{command}");
+            assert_eq!(route.event, EVENT_REMOTE_COMMAND, "{command} skips the remote gate");
+        }
+        let attach = classify_command(ATTACH_COMMAND).expect("attach is allowed");
+        assert!(!attach.write);
+        assert_eq!(attach.event, EVENT_REMOTE_COMMAND);
+    }
+
+    #[test]
+    fn terminal_routes_take_a_plain_session_id() {
+        assert_eq!(
+            terminal_route("/api/terminal/42/frames"),
+            Some((42, TerminalPart::Frames))
+        );
+        assert_eq!(
+            terminal_route("/api/terminal/4294967295/input"),
+            Some((u32::MAX, TerminalPart::Input))
+        );
+        for path in [
+            "/api/terminal/",
+            "/api/terminal/42",
+            "/api/terminal/42/",
+            "/api/terminal/42/frames/x",
+            "/api/terminal/042/frames",
+            "/api/terminal/-1/frames",
+            "/api/terminal/+1/frames",
+            "/api/terminal/4294967296/frames",
+            "/api/terminal/abc/frames",
+            "/api/terminal/1/other",
+            "/api/terminal/1%2F/frames",
+        ] {
+            assert_eq!(terminal_route(path), None, "{path}");
+        }
+    }
+
+    fn poll_request(query: &str) -> Request {
+        Request {
+            method: "GET".to_string(),
+            path: "/api/terminal/1/frames".to_string(),
+            query: query.to_string(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            keep_alive: true,
+        }
+    }
+
+    #[test]
+    fn a_frame_poll_waits_at_most_twenty_five_seconds() {
+        let parsed = |query: &str| frame_query(&poll_request(query)).ok();
+        assert_eq!(parsed(""), Some((None, Duration::ZERO)));
+        assert_eq!(parsed("after=7&wait=1500"), Some((Some(7), Duration::from_millis(1500))));
+        assert_eq!(parsed("wait=600000"), Some((None, peer::MAX_WAIT)));
+        for query in ["after=-1", "after=x", "wait=1.5", "wait=", "after=99999999999"] {
+            let response = frame_query(&poll_request(query)).expect_err(query);
+            assert_eq!(response.status, 400, "{query}");
+        }
+    }
+
+    #[test]
+    fn frames_are_length_prefixed_in_order() {
+        let body = frame_body(&[vec![1, 2, 3], Vec::new(), vec![9; 5]]);
+        assert_eq!(
+            body,
+            [
+                &[3, 0, 0, 0, 1, 2, 3][..],
+                &[0, 0, 0, 0][..],
+                &[5, 0, 0, 0, 9, 9, 9, 9, 9][..],
+            ]
+            .concat()
+        );
+    }
+
+    #[test]
+    fn only_a_successful_attach_answer_records_a_grant() {
+        let answer = |ok: bool, value: Value| pi::UiCommandResult {
+            ok,
+            value: Some(value),
+            error: None,
+        };
+        let good = json!({ "leafId": 3, "tabId": 1, "session": 17, "cols": 80, "rows": 24 });
+        assert_eq!(attached(&answer(true, good.clone())), Some((17, 3)));
+        assert_eq!(attached(&answer(false, good)), None);
+        assert_eq!(attached(&answer(true, json!({ "leafId": 3 }))), None);
+        assert_eq!(
+            attached(&answer(true, json!({ "leafId": 3, "session": 4_294_967_296_u64 }))),
+            None
+        );
+        assert_eq!(
+            attached(&answer(true, json!({ "leafId": "3", "session": 1 }))),
+            None
+        );
+    }
+
+    #[test]
+    fn long_polls_are_capped() {
+        let held: Vec<_> = std::iter::from_fn(LongPoll::try_start).take(MAX_LONG_POLLS + 4).collect();
+        assert!(held.len() <= MAX_LONG_POLLS);
+        assert!(LongPoll::try_start().is_none());
+        drop(held);
+        assert!(LongPoll::try_start().is_some());
     }
 
     #[test]
@@ -617,6 +981,7 @@ mod tests {
         let request = |content_type: &str| Request {
             method: "POST".to_string(),
             path: "/api/pair".to_string(),
+            query: String::new(),
             headers: vec![("content-type".to_string(), content_type.to_string())],
             body: Vec::new(),
             keep_alive: false,
@@ -632,6 +997,7 @@ mod tests {
         let request = |value: &str| Request {
             method: "GET".to_string(),
             path: "/api/hello".to_string(),
+            query: String::new(),
             headers: vec![("authorization".to_string(), value.to_string())],
             body: Vec::new(),
             keep_alive: false,

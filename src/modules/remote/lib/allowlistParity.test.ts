@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { COMMAND_IDS } from "@/modules/commands";
 import { describe, expect, it } from "vitest";
 import {
+  REMOTE_GATED_REGISTRY_COMMANDS,
   REMOTE_ONLY_COMMANDS,
   REMOTE_REGISTRY_COMMANDS,
   REMOTE_WRITE_COMMANDS,
@@ -59,8 +60,25 @@ describe("remote command allowlist parity", () => {
     }
   });
 
-  it("never offers the shell-running registry commands", () => {
-    for (const id of ["terminal.send", "terminal.open", "terminal.split"])
-      expect(REMOTE_REGISTRY_COMMANDS as readonly string[]).not.toContain(id);
+  it("never offers typing a shell command through the registry", () => {
+    expect(REMOTE_REGISTRY_COMMANDS as readonly string[]).not.toContain(
+      "terminal.send",
+    );
+  });
+
+  // Opening and splitting can carry a shell command; the gate strips that
+  // option, and only a device that may type reaches them at all.
+  it("sends every registry write through the remote gate", () => {
+    for (const id of REMOTE_GATED_REGISTRY_COMMANDS) {
+      expect(REMOTE_WRITE_COMMANDS).toContain(id);
+      const arm = block.split("\n").find((line) => line.includes(`"${id}"`));
+      expect(arm, id).toContain("EVENT_REMOTE_COMMAND");
+    }
+    for (const id of REMOTE_REGISTRY_COMMANDS)
+      if (REMOTE_WRITE_COMMANDS.includes(id))
+        expect(
+          (REMOTE_GATED_REGISTRY_COMMANDS as readonly string[]).includes(id) ||
+            id === "terminal.focus",
+        ).toBe(true);
   });
 });

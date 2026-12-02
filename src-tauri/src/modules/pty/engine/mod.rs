@@ -29,6 +29,8 @@ pub mod erase_wrap;
 mod graphics;
 #[cfg(feature = "ghostty-engine")]
 mod graphics_placeholders;
+#[cfg(any(test, feature = "ghostty-engine"))]
+pub mod mirror;
 #[cfg(all(test, feature = "ghostty-engine"))]
 mod fidelity_tests;
 #[cfg(feature = "ghostty-engine")]
@@ -64,6 +66,11 @@ use std::time::{Duration, Instant};
 /// blocks, the kernel buffer fills and the child blocks.
 pub const QUEUE_DEPTH: usize = 8;
 pub const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(4);
+/// While a remote viewer waits and the local pane holds its credit (its
+/// window hidden, say), the mirror gets its own full frame after this long.
+pub const MIRROR_STALL: Duration = Duration::from_millis(50);
+/// At most one mirror-only full frame per this interval.
+pub const MIRROR_MIN_INTERVAL: Duration = Duration::from_millis(33);
 pub const MAX_COLS: u16 = 1000;
 pub const MAX_ROWS: u16 = 500;
 // Pinned Ghostty interprets max_scrollback as bytes, despite its C/Rust docs.
@@ -109,6 +116,9 @@ pub struct Pump {
     waiting_since: Option<Instant>,
     credit_wait: Duration,
     credits: u64,
+    /// Bumped by every change a frame would show, so the mirror can tell
+    /// whether the screen moved since it last looked.
+    changes: u64,
 }
 
 impl Default for Pump {
@@ -129,15 +139,35 @@ impl Pump {
             waiting_since: None,
             credit_wait: Duration::ZERO,
             credits: 0,
+            changes: 0,
         }
     }
 
     pub fn output(&mut self) {
         self.output_pending = true;
+        self.changes = self.changes.wrapping_add(1);
     }
 
     pub fn request_full(&mut self) {
         self.full_pending = true;
+        self.changes = self.changes.wrapping_add(1);
+    }
+
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Seq of the frame last sent, 0 before the first.
+    pub fn last_seq(&self) -> u32 {
+        self.last_seq
+    }
+
+    pub fn holds_credit(&self) -> bool {
+        self.has_credit
+    }
+
+    pub fn last_frame_at(&self) -> Option<Instant> {
+        self.last_frame_at
     }
 
     pub fn full_pending(&self) -> bool {
@@ -204,6 +234,45 @@ impl Pump {
     }
 }
 
+/// What the engine owes the remote mirror, beyond the local frames it already
+/// hands over.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MirrorClock {
+    /// A subscriber has no baseline and asked for a full frame.
+    pub full_wanted: bool,
+    /// A subscriber is in step and waiting.
+    pub waiting: bool,
+    /// The local pane owes a frame it cannot send: no credit.
+    pub local_stalled: bool,
+    /// The screen changed since the mirror last saw it.
+    pub changed: bool,
+    pub last_frame_at: Option<Instant>,
+    pub last_mirror_at: Option<Instant>,
+}
+
+pub fn mirror_due(clock: MirrorClock, now: Instant) -> Decision {
+    let stale = clock.waiting && clock.local_stalled && clock.changed;
+    if !clock.full_wanted && !stale {
+        return Decision::Idle;
+    }
+    let after = |at: Instant, gap: Duration| (now < at + gap).then(|| at + gap - now);
+    if !clock.full_wanted {
+        // Give the local credit a moment to come back before building a
+        // frame the local pane is about to send anyway.
+        let since = clock.last_frame_at.max(clock.last_mirror_at);
+        if let Some(wait) = since.and_then(|at| after(at, MIRROR_STALL)) {
+            return Decision::Wait(wait);
+        }
+    }
+    match clock
+        .last_mirror_at
+        .and_then(|at| after(at, MIRROR_MIN_INTERVAL))
+    {
+        Some(wait) => Decision::Wait(wait),
+        None => Decision::Now,
+    }
+}
+
 #[cfg(feature = "ghostty-engine")]
 mod runtime {
     use std::cell::RefCell;
@@ -223,9 +292,12 @@ mod runtime {
 
     use super::super::colors::Colors;
     use super::health::EngineHealth;
+    use super::mirror::{MirrorHub, Need, Poll};
     use super::snapshot::Snapshotter;
     use super::EngineFailure;
-    use super::{validate_size, Decision, Pump, QUEUE_DEPTH, SCROLLBACK_BYTES};
+    use super::{
+        mirror_due, validate_size, Decision, MirrorClock, Pump, QUEUE_DEPTH, SCROLLBACK_BYTES,
+    };
 
     // The same answers the xterm.js path gives today (`da_filter.rs`), so a
     // program sees one terminal identity whichever engine runs the pane.
@@ -360,6 +432,7 @@ mod runtime {
         scrollback_rows: Option<u32>,
         scroll: i64,
         full: bool,
+        mirror_full: bool,
         stop: bool,
         text_requests: Vec<TextRequest>,
         interaction_requests: Vec<InteractionRequest>,
@@ -438,6 +511,7 @@ mod runtime {
         control: Arc<Mutex<Control>>,
         stats: Arc<Stats>,
         health: Arc<EngineHealth>,
+        mirror: Arc<MirrorHub>,
     }
 
     impl EngineHandle {
@@ -719,6 +793,34 @@ mod runtime {
             self.update(|c| c.full = true);
         }
 
+        /// Frames for a remote viewer after the wire seq `after`, waiting up
+        /// to `wait`. Blocks the caller only; see `mirror.rs`.
+        pub fn mirror_poll(
+            &self,
+            key: &str,
+            after: Option<u32>,
+            wait: std::time::Duration,
+            cancel: impl Fn() -> bool,
+        ) -> Poll {
+            self.mirror.poll(
+                key,
+                after,
+                wait,
+                |need| {
+                    self.update(|c| {
+                        if need == Need::Full {
+                            c.mirror_full = true;
+                        }
+                    })
+                },
+                cancel,
+            )
+        }
+
+        pub fn mirror_ended(&self) -> bool {
+            self.mirror.ended()
+        }
+
         pub fn stats(&self) -> EngineStats {
             let s = &self.stats;
             let scrollback_rows = s.scrollback_rows.load(Ordering::Acquire);
@@ -963,10 +1065,12 @@ mod runtime {
         let control = Arc::new(Mutex::new(Control::default()));
         let stats = Arc::new(Stats::default());
         let health = Arc::new(EngineHealth::default());
+        let mirror = Arc::new(MirrorHub::default());
         let thread = {
             let control = control.clone();
             let stats = stats.clone();
             let health = health.clone();
+            let mirror = mirror.clone();
             thread::Builder::new()
                 .name("terax-pty-engine".into())
                 .spawn(move || {
@@ -984,8 +1088,10 @@ mod runtime {
                             replies,
                             ready_tx,
                             health.clone(),
+                            mirror.clone(),
                         );
                     }));
+                    mirror.end();
                     stats.clipboard.close();
                     if result.is_err() {
                         health.fail(EngineFailure::Panicked);
@@ -1011,6 +1117,7 @@ mod runtime {
                 control,
                 stats,
                 health: health.clone(),
+                mirror,
             },
             input: EngineInput {
                 tx,
@@ -1070,6 +1177,11 @@ mod runtime {
         block_actions: Option<super::block_actions::BlockActions>,
         control: Arc<Mutex<Control>>,
         stats: Arc<Stats>,
+        mirror: Arc<MirrorHub>,
+        mirror_full_wanted: bool,
+        /// `Pump::changes` when the mirror last received a frame.
+        mirror_seen: u64,
+        mirror_at: Option<Instant>,
     }
 
     impl Session<'_> {
@@ -1321,6 +1433,9 @@ mod runtime {
             if c.full {
                 self.pump.request_full();
             }
+            if c.mirror_full {
+                self.mirror_full_wanted = true;
+            }
             for request in c.text_requests {
                 let result = if self.health.failure().is_some() {
                     Err("terminal engine is unavailable".into())
@@ -1554,6 +1669,8 @@ mod runtime {
             };
             let encode = started.elapsed();
             let len = built.len() as u64;
+            let previous = self.pump.last_seq();
+            let mirrored = self.mirror.is_active().then(|| built.clone());
             let sending = Instant::now();
             let sent = (self.frames)(built);
             self.stats
@@ -1569,6 +1686,10 @@ mod runtime {
                 frames.commit(seq, snapshot);
             }
             self.pump.sent(Instant::now());
+            if let Some(frame) = mirrored {
+                self.mirror.publish(previous, seq, frame, Instant::now());
+                self.mirror_seen = self.pump.changes();
+            }
             self.stats.frames.fetch_add(1, Ordering::Relaxed);
             self.stats.frame_bytes.fetch_add(len, Ordering::Relaxed);
             self.stats
@@ -1583,11 +1704,50 @@ mod runtime {
             if self.stop_requested || !self.sink_open {
                 return None;
             }
-            match self.pump.decide(Instant::now()) {
+            let local = match self.pump.decide(Instant::now()) {
                 Decision::Idle => None,
                 Decision::Wait(d) => Some(d),
                 Decision::Now => {
                     self.emit();
+                    None
+                }
+            };
+            match (local, self.mirror_tick(Instant::now())) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            }
+        }
+
+        /// The mirror's own full frames, built only on request or while the
+        /// local pane holds its credit; the local pump is left untouched.
+        fn mirror_tick(&mut self, now: Instant) -> Option<std::time::Duration> {
+            if !self.mirror.is_active() {
+                self.mirror_full_wanted = false;
+                return None;
+            }
+            let clock = MirrorClock {
+                full_wanted: self.mirror_full_wanted,
+                waiting: self.mirror.has_waiters(),
+                local_stalled: self.pump.has_pending() && !self.pump.holds_credit(),
+                changed: self.pump.changes() != self.mirror_seen,
+                last_frame_at: self.pump.last_frame_at(),
+                last_mirror_at: self.mirror_at,
+            };
+            match mirror_due(clock, now) {
+                Decision::Idle => None,
+                Decision::Wait(wait) => Some(wait),
+                Decision::Now => {
+                    let seq = self.pump.last_seq();
+                    match self.snapshot.build_mirror(&self.term, seq) {
+                        Ok(frame) if !frame.is_empty() => {
+                            self.mirror.publish_full(seq, frame, now)
+                        }
+                        Ok(_) => {}
+                        Err(error) => log::warn!("terminal mirror frame failed: {error}"),
+                    }
+                    self.mirror_full_wanted = false;
+                    self.mirror_seen = self.pump.changes();
+                    self.mirror_at = Some(now);
                     None
                 }
             }
@@ -1617,6 +1777,7 @@ mod runtime {
                 self.update_input_state();
                 self.finish();
                 self.input_finished = true;
+                self.mirror.end();
                 self.reply_sink.take();
                 *self.replies.borrow_mut() = Vec::new();
             }
@@ -1647,6 +1808,7 @@ mod runtime {
         reply_sink: ReplySink,
         ready: SyncSender<Result<(), String>>,
         health: Arc<EngineHealth>,
+        mirror: Arc<MirrorHub>,
     ) {
         let replies = RefCell::new(Vec::new());
         let setup = || -> Result<(Terminal<'static, '_>, Snapshotter), libghostty_vt::Error> {
@@ -1707,6 +1869,10 @@ mod runtime {
             block_actions: blocks_enabled.then(super::block_actions::BlockActions::default),
             control,
             stats,
+            mirror,
+            mirror_full_wanted: false,
+            mirror_seen: 0,
+            mirror_at: None,
         };
         session.update_scrollback_rows();
         session.update_input_state();
@@ -1890,6 +2056,97 @@ mod pump_tests {
     }
 
     #[test]
+    fn every_change_a_frame_would_show_is_counted() {
+        let t0 = Instant::now();
+        let mut pump = Pump::new();
+        let start = pump.changes();
+        pump.output();
+        pump.request_full();
+        assert_eq!(pump.changes(), start + 2);
+        assert_eq!(pump.last_seq(), 0);
+        pump.sent(t0);
+        assert_eq!(pump.last_seq(), 1);
+        assert!(!pump.holds_credit());
+        assert_eq!(pump.last_frame_at(), Some(t0));
+        assert_eq!(pump.changes(), start + 2, "sending is not a change");
+    }
+
+    fn clock(t0: Instant) -> MirrorClock {
+        MirrorClock {
+            last_frame_at: Some(t0),
+            ..MirrorClock::default()
+        }
+    }
+
+    #[test]
+    fn the_mirror_costs_nothing_unless_someone_asks_or_waits() {
+        let t0 = Instant::now();
+        assert_eq!(mirror_due(clock(t0), t0 + Duration::from_secs(1)), Decision::Idle);
+        let waiting_but_local_flows = MirrorClock {
+            waiting: true,
+            changed: true,
+            ..clock(t0)
+        };
+        assert_eq!(
+            mirror_due(waiting_but_local_flows, t0 + Duration::from_secs(1)),
+            Decision::Idle,
+            "frames the local pane sends reach the mirror on their own"
+        );
+        let stalled_but_unchanged = MirrorClock {
+            waiting: true,
+            local_stalled: true,
+            ..clock(t0)
+        };
+        assert_eq!(
+            mirror_due(stalled_but_unchanged, t0 + Duration::from_secs(1)),
+            Decision::Idle
+        );
+    }
+
+    #[test]
+    fn a_requested_full_frame_is_built_at_once_but_rate_limited() {
+        let t0 = Instant::now();
+        let wanted = MirrorClock {
+            full_wanted: true,
+            ..clock(t0)
+        };
+        assert_eq!(mirror_due(wanted, t0), Decision::Now);
+        let recent = MirrorClock {
+            last_mirror_at: Some(t0),
+            ..wanted
+        };
+        assert_eq!(
+            mirror_due(recent, t0 + Duration::from_millis(3)),
+            Decision::Wait(MIRROR_MIN_INTERVAL - Duration::from_millis(3))
+        );
+        assert_eq!(mirror_due(recent, t0 + MIRROR_MIN_INTERVAL), Decision::Now);
+    }
+
+    #[test]
+    fn a_held_local_credit_hands_the_mirror_its_own_frame_after_a_grace() {
+        let t0 = Instant::now();
+        let stalled = MirrorClock {
+            waiting: true,
+            local_stalled: true,
+            changed: true,
+            ..clock(t0)
+        };
+        assert_eq!(
+            mirror_due(stalled, t0 + Duration::from_millis(10)),
+            Decision::Wait(MIRROR_STALL - Duration::from_millis(10))
+        );
+        assert_eq!(mirror_due(stalled, t0 + MIRROR_STALL), Decision::Now);
+        let after_a_mirror_frame = MirrorClock {
+            last_mirror_at: Some(t0 + MIRROR_STALL),
+            ..stalled
+        };
+        assert_eq!(
+            mirror_due(after_a_mirror_frame, t0 + MIRROR_STALL + Duration::from_millis(1)),
+            Decision::Wait(MIRROR_STALL - Duration::from_millis(1))
+        );
+    }
+
+    #[test]
     fn sizes_are_bounded() {
         assert!(validate_size(80, 24).is_ok());
         assert!(validate_size(1, 1).is_ok());
@@ -2018,6 +2275,92 @@ mod engine_tests {
         let stats = engine.handle.stats();
         assert!(stats.frames > 0);
         assert!(stats.send_micros >= stats.frames * 3000);
+    }
+
+    fn mirror(h: &Harness, after: Option<u32>) -> (u32, Vec<Vec<u8>>) {
+        match h.handle.mirror_poll("device", after, WAIT, || false) {
+            mirror::Poll::Frames { seq, frames } => (seq, frames),
+            other => panic!("expected mirror frames, got {other:?}"),
+        }
+    }
+
+    fn without_seq(frame: &[u8]) -> Vec<u8> {
+        let mut bytes = frame.to_vec();
+        bytes[4..8].fill(0);
+        bytes
+    }
+
+    #[test]
+    fn a_mirror_full_frame_leaves_the_local_frames_byte_identical() {
+        let watched = harness(20, 4);
+        let alone = harness(20, 4);
+        for h in [&watched, &alone] {
+            h.frame();
+            h.feed(b"hello");
+        }
+        // The local pane holds its credit; the viewer gets its own full frame.
+        let (_, got) = mirror(&watched, None);
+        let peek = decode(&got[0]);
+        assert!(peek.full());
+        assert_eq!(peek.row(0).unwrap().text(), "hello");
+
+        for h in [&watched, &alone] {
+            h.handle.credit(1);
+        }
+        let watched_bytes = watched.frames.recv_timeout(WAIT).unwrap();
+        let alone_bytes = alone.frames.recv_timeout(WAIT).unwrap();
+        assert_eq!(watched_bytes, alone_bytes);
+        let local = decode(&watched_bytes);
+        assert!(!local.full(), "the peek did not consume the dirty rows");
+        assert_eq!(local.row(0).unwrap().text(), "hello");
+    }
+
+    #[test]
+    fn a_caught_up_viewer_receives_the_local_deltas_as_sent() {
+        let h = harness(20, 4);
+        h.frame();
+        let (first, _) = mirror(&h, None);
+        h.feed(b"abc");
+        h.handle.credit(1);
+        let local = h.frames.recv_timeout(WAIT).unwrap();
+        assert!(!decode(&local).full());
+        let (seq, got) = mirror(&h, Some(first));
+        assert_eq!(got.len(), 1);
+        assert_eq!(without_seq(&got[0]), without_seq(&local));
+        assert_eq!(decode(&got[0]).seq, seq);
+        assert!(seq > first);
+    }
+
+    #[test]
+    fn a_viewer_still_sees_output_while_the_local_pane_holds_its_credit() {
+        let h = harness(20, 4);
+        h.frame();
+        let (first, _) = mirror(&h, None);
+        h.feed(b"one");
+        h.handle.credit(1);
+        h.frame();
+        let (seq, _) = mirror(&h, Some(first));
+        // No credit for frame 2: the local pane is hidden.
+        h.feed(b" two");
+        let (_, got) = mirror(&h, Some(seq));
+        let frame = decode(got.last().unwrap());
+        assert!(frame.full());
+        assert_eq!(frame.row(0).unwrap().text(), "one two");
+        h.assert_no_frame();
+    }
+
+    #[test]
+    fn a_viewer_learns_the_session_ended() {
+        let h = harness(10, 2);
+        h.frame();
+        let (seq, _) = mirror(&h, None);
+        let handle = h.handle.clone();
+        h.shutdown();
+        assert!(handle.mirror_ended());
+        assert_eq!(
+            handle.mirror_poll("device", Some(seq), WAIT, || false),
+            mirror::Poll::Ended
+        );
     }
 
     #[test]

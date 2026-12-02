@@ -328,8 +328,13 @@ function DeviceRow({
   return (
     <div className="flex items-center justify-between gap-4 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate text-[12.5px] font-medium">
-          {device.name}
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[12.5px] font-medium">
+            {device.name}
+          </span>
+          <span className="shrink-0 rounded border border-border/70 px-1 py-px text-[9.5px] font-medium uppercase tracking-wide text-muted-foreground">
+            {device.kind === "desktop" ? "Desktop" : "Phone"}
+          </span>
         </span>
         <span className="text-[10.5px] text-muted-foreground">
           Paired {formatDate(device.createdAtMs)}. Last seen{" "}
