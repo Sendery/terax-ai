@@ -3,6 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val companionVersion = (findProperty("companionVersion") as String?)?.removePrefix("v") ?: "0.1.0"
+
+/** major.minor.patch[-dev.N] as an increasing integer: 0.9.0-dev.33 is 90033. */
+fun companionVersionCode(version: String): Int {
+    val numbers = Regex("""\d+""").findAll(version).map { it.value.toInt() }.toList()
+    val (major, minor, patch) = (numbers + listOf(0, 0, 0)).take(3)
+    val pre = numbers.getOrNull(3)?.coerceAtMost(99) ?: 99
+    return major * 1_000_000 + minor * 10_000 + patch * 100 + pre
+}
+
 android {
     namespace = "app.crynta.terax.companion"
     compileSdk = 35
@@ -11,8 +21,10 @@ android {
         applicationId = "app.crynta.terax.companion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // A release passes the desktop version (-PcompanionVersion=0.9.0-dev.33) so the APK on a
+        // GitHub release carries the same version as the desktop build it pairs with.
+        versionName = companionVersion
+        versionCode = companionVersionCode(companionVersion)
 
         ndk {
             abiFilters.add("arm64-v8a")

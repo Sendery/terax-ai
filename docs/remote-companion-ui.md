@@ -42,3 +42,14 @@ is set when the user marked the spot from the headset or the lock screen.
 Microphone (`getUserMedia`) and the file chooser (`<input type=file
 accept="image/*" capture>`) work through the WebView: the shell grants
 `RECORD_AUDIO` and opens the camera or gallery.
+
+## Releases
+
+Every dev release carries the desktop DMG and the Android APK on the same tag,
+named `Pi-Terax-Companion_<version>.apk` and built with
+`./gradlew assembleDebug -PcompanionVersion=<version>` on the M2 (versionCode is
+derived from the version). Dev releases are signed with the M2's debug key, so
+each one installs over the previous one. Settings > Remote access shows a QR code to that asset,
+built from the running desktop version (`companionReleaseUrl` in
+`src/modules/updater/lib/releases.ts`). iPhone has no build yet; its button
+opens the release page.

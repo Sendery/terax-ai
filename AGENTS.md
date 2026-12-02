@@ -28,3 +28,18 @@ When reviewing a user-facing action, identify its entry point in the command
 registry and exercise it through the extension and the MCP action. Document an
 intentional exclusion alongside the feature. An allowlist test cannot detect
 an action that has no command.
+
+## Companion parity
+
+The phone companion (`apps/companion-android`, the page under
+`src/modules/remote/web/` and the bridge in `src/modules/remote/` and
+`src-tauri/src/modules/remote/`) mirrors the desktop app. Every desktop change
+that adds, changes or removes something a user sees or does (a view, a tab or
+pane behaviour, agent states, the Agent Flow, Terax AI chat, voice, the Reader,
+appearance) updates its companion equivalent in the same change: the
+`remote.*` command and `protocol.ts` contract, the phone page, and the Android
+shell when it is native. If the phone cannot offer it, say so in
+`docs/remote-companion-ui.md`. The design reference is the canvas linked from
+that file. Releases ship the desktop build and the Android APK
+(`Pi-Terax-Companion_<version>.apk`) on the same tag, because Settings >
+Remote access shows a QR code to that APK.

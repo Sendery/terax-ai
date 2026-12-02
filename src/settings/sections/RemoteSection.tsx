@@ -6,8 +6,12 @@ import {
   type RemoteStatus,
   remoteNative,
 } from "@/modules/remote/lib/native";
+import { BUILD_INFO } from "@/lib/buildInfo";
 import { pairingQrDataUrl, secondsLeft } from "@/modules/remote/lib/pairing";
+import { companionReleaseUrl } from "@/modules/updater/lib/releases";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 import { SettingRow } from "../components/SettingRow";
@@ -219,6 +223,8 @@ export function RemoteSection() {
             </div>
           ) : null}
 
+          <CompanionDownload />
+
           <div className="flex flex-col gap-2">
             <h2 className="text-[13px] font-semibold">Paired devices</h2>
             {status.devices.length === 0 ? (
@@ -243,6 +249,67 @@ export function RemoteSection() {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** A QR code to the companion app released together with this version. */
+function CompanionDownload() {
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    void getVersion()
+      .then(setVersion)
+      .catch(() => setVersion(null));
+  }, []);
+
+  const androidUrl = version
+    ? companionReleaseUrl(BUILD_INFO.repository, version, "android")
+    : null;
+  const iosUrl = version
+    ? companionReleaseUrl(BUILD_INFO.repository, version, "ios")
+    : null;
+  const qr = useMemo(
+    () => (androidUrl ? pairingQrDataUrl(androidUrl) : null),
+    [androidUrl],
+  );
+  if (!androidUrl || !iosUrl || !qr) return null;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <h2 className="text-[13px] font-semibold">Get the companion app</h2>
+      <div className="flex flex-wrap gap-4 rounded-lg border border-border/60 bg-card/60 p-3">
+        <img
+          src={qr}
+          alt={`Download link for Pi-Terax Companion ${version} for Android`}
+          className="size-40 shrink-0 rounded-md bg-white [image-rendering:pixelated]"
+        />
+        <div className="flex min-w-0 flex-col gap-2 text-[11.5px]">
+          <p>
+            Android: scan this code with the phone camera to download Pi-Terax
+            Companion {version}, the build released with this desktop version.
+          </p>
+          <p className="text-muted-foreground">
+            Allow installing from the browser when Android asks. iPhone has no
+            build yet; its download will appear on the same release.
+          </p>
+          <div className="mt-auto flex flex-wrap gap-2">
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => void openUrl(androidUrl)}
+            >
+              Android APK
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => void openUrl(iosUrl)}
+            >
+              Release page
+            </Button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
