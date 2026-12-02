@@ -1940,7 +1940,8 @@ fieldset.r-fieldset {
   border-top: 1px solid var(--r-line);
 }
 
-.r-md strong {
+.r-md strong,
+.r-md [data-streamdown="strong"] {
   font-weight: 700;
 }
 
