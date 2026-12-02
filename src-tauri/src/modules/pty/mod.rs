@@ -6,6 +6,7 @@ mod da_filter;
 #[cfg(any(test, feature = "ghostty-engine"))]
 pub mod engine;
 pub mod gterm;
+pub mod peer;
 mod session;
 #[cfg(feature = "ghostty-engine")]
 mod retained;

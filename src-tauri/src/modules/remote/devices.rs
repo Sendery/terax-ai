@@ -11,6 +11,15 @@ const MAX_NAME_CHARS: usize = 48;
 const TOKEN_HEX_CHARS: usize = 64;
 const CLIENT_KEY_PREFIX: &str = "nodekey:";
 
+pub use super::DeviceKind;
+
+fn fallback_name(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Phone => "Phone",
+        DeviceKind::Desktop => "Terax",
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -25,6 +34,10 @@ pub struct Device {
     /// entry without the field is read-only rather than trusted.
     #[serde(default)]
     pub write: bool,
+    /// Stores written before desktops could pair hold phones only, so a
+    /// missing field reads as one.
+    #[serde(default)]
+    pub kind: DeviceKind,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -148,6 +161,7 @@ pub fn enroll(
     config: &mut Config,
     name: &str,
     client_key: &str,
+    kind: DeviceKind,
     now_ms: u64,
 ) -> Result<(Device, String), String> {
     if !valid_client_key(client_key) {
@@ -160,12 +174,13 @@ pub fn enroll(
     let token = random_hex(TOKEN_HEX_CHARS / 2)?;
     let device = Device {
         id: random_hex(8)?,
-        name: sanitize_name(name, "Phone"),
+        name: sanitize_name(name, fallback_name(kind)),
         token_hash: hash_token(&token),
         client_key: client_key.to_string(),
         created_at_ms: now_ms,
         last_seen_at_ms: now_ms,
         write: true,
+        kind,
     };
     config.devices.push(device.clone());
     Ok((device, token))
@@ -186,8 +201,8 @@ mod tests {
     #[test]
     fn enrolled_devices_are_listed_for_the_tunnel() {
         let mut config = Config::default();
-        enroll(&mut config, "Pixel", KEY_A, 1).expect("first");
-        enroll(&mut config, "Tablet", KEY_B, 2).expect("second");
+        enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, 1).expect("first");
+        enroll(&mut config, "Tablet", KEY_B, DeviceKind::Phone, 2).expect("second");
 
         assert_eq!(allow_arg(&config.devices), format!("{KEY_A},{KEY_B}"));
     }
@@ -195,7 +210,7 @@ mod tests {
     #[test]
     fn the_token_is_found_by_its_hash_only() {
         let mut config = Config::default();
-        let (device, token) = enroll(&mut config, "Pixel", KEY_A, 1).expect("enroll");
+        let (device, token) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, 1).expect("enroll");
 
         assert_ne!(device.token_hash, token);
         assert_eq!(find_by_token(&config.devices, &token), Some(0));
@@ -207,8 +222,8 @@ mod tests {
     #[test]
     fn pairing_again_replaces_the_same_phone() {
         let mut config = Config::default();
-        let (_, old) = enroll(&mut config, "Pixel", KEY_A, 1).expect("first");
-        let (_, new) = enroll(&mut config, "Pixel", KEY_A, 2).expect("again");
+        let (_, old) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, 1).expect("first");
+        let (_, new) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, 2).expect("again");
 
         assert_eq!(config.devices.len(), 1);
         assert_eq!(find_by_token(&config.devices, &old), None);
@@ -219,7 +234,7 @@ mod tests {
     fn refuses_a_key_that_is_not_a_client_key() {
         let mut config = Config::default();
         for key in ["", "nodekey:", "nodekey:XYZ", &KEY_A[8..], &KEY_A.to_uppercase(), "none"] {
-            assert!(enroll(&mut config, "x", key, 1).is_err(), "{key}");
+            assert!(enroll(&mut config, "x", key, DeviceKind::Phone, 1).is_err(), "{key}");
         }
         assert!(config.devices.is_empty());
     }
@@ -229,9 +244,9 @@ mod tests {
         let mut config = Config::default();
         for index in 0..MAX_DEVICES {
             let key = format!("nodekey:{:064x}", index + 1);
-            enroll(&mut config, "d", &key, 1).expect("under the cap");
+            enroll(&mut config, "d", &key, DeviceKind::Phone, 1).expect("under the cap");
         }
-        assert!(enroll(&mut config, "d", KEY_A, 1).is_err());
+        assert!(enroll(&mut config, "d", KEY_A, DeviceKind::Phone, 1).is_err());
         assert_eq!(config.devices.len(), MAX_DEVICES);
     }
 
@@ -240,6 +255,31 @@ mod tests {
         assert_eq!(sanitize_name("  Pixel\n8\u{7}  Pro ", "Phone"), "Pixel 8 Pro");
         assert_eq!(sanitize_name("\u{1b}\n", "Phone"), "Phone");
         assert_eq!(sanitize_name(&"a".repeat(200), "Phone").chars().count(), 48);
+    }
+
+    #[test]
+    fn a_desktop_pairs_as_a_desktop_and_old_stores_read_as_phones() {
+        let mut config = Config::default();
+        let (desktop, _) =
+            enroll(&mut config, "", KEY_A, DeviceKind::Desktop, 1).expect("desktop");
+        assert_eq!(desktop.kind, DeviceKind::Desktop);
+        assert_eq!(desktop.name, "Terax");
+        let stored = serde_json::to_value(&desktop).unwrap();
+        assert_eq!(stored["kind"], "desktop");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("remote.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"enabled":true,"devices":[{{"id":"a","name":"Pixel","tokenHash":"{}","clientKey":"{KEY_B}","createdAtMs":1,"write":true}}]}}"#,
+                "0".repeat(64)
+            ),
+        )
+        .expect("write");
+        let loaded = load(&path);
+        assert_eq!(loaded.devices.len(), 1);
+        assert_eq!(loaded.devices[0].kind, DeviceKind::Phone);
     }
 
     #[test]
@@ -254,7 +294,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("remote.json");
         let mut config = Config { enabled: true, ..Config::default() };
-        let (_, token) = enroll(&mut config, "Pixel", KEY_A, 7).expect("enroll");
+        let (_, token) = enroll(&mut config, "Pixel", KEY_A, DeviceKind::Phone, 7).expect("enroll");
         save(&path, &config).expect("save");
         assert_eq!(load(&path), config);
         assert_eq!(find_by_token(&load(&path).devices, &token), Some(0));

@@ -5,13 +5,35 @@
 
 export const REMOTE_COMMAND_EVENT = "terax:remote-command";
 
-/** Commands of the app's own registry a paired device may send. */
+/**
+ * Commands of the app's own registry a paired device may send. The tab and
+ * terminal writes (docs/remote-peers.md) pass the webview's remote gate
+ * first, which refuses private and non-terminal tabs and shell commands.
+ */
 export const REMOTE_REGISTRY_COMMANDS = [
   "terminal.list",
   "terminal.read",
   "space.list",
   "terminal.focus",
+  "terminal.open",
+  "terminal.split",
+  "terminal.close",
+  "tab.close",
+  "tab.focus",
+  "tab.rename",
+  "tab.setColor",
 ] as const;
+
+/** Registry commands that reach the registry only through the remote gate. */
+export const REMOTE_GATED_REGISTRY_COMMANDS = [
+  "terminal.open",
+  "terminal.split",
+  "terminal.close",
+  "tab.close",
+  "tab.focus",
+  "tab.rename",
+  "tab.setColor",
+] as const satisfies readonly (typeof REMOTE_REGISTRY_COMMANDS)[number][];
 
 /** Commands that exist only for the remote bridge. */
 export const REMOTE_ONLY_COMMANDS = [
@@ -34,6 +56,7 @@ export const REMOTE_ONLY_COMMANDS = [
   "remote.reader.document",
   "remote.reader.prepare",
   "remote.reader.progress",
+  "remote.terminal.attach",
 ] as const;
 
 export const REMOTE_READ_DEFAULT_LINES = 200;
@@ -67,6 +90,13 @@ export type RemoteCommand =
 /** Commands a read-only device is refused. */
 export const REMOTE_WRITE_COMMANDS: readonly RemoteCommand[] = [
   "terminal.focus",
+  "terminal.open",
+  "terminal.split",
+  "terminal.close",
+  "tab.close",
+  "tab.focus",
+  "tab.rename",
+  "tab.setColor",
   "remote.terminal.input",
   "remote.chat.send",
   "remote.chat.configure",
@@ -259,13 +289,25 @@ export type RemoteReaderProgressPayload = {
 /*        the first frame is a full frame. Header X-Terax-Seq: last seq.   */
 /*        204 when nothing changed within wait; 410 when the session ended.*/
 /*   POST /api/terminal/<session>/input   JSON RemoteTerminalInput[];      */
-/*        needs Can type. Applied as if typed on the host.                 */
+/*        needs Can type. Applied as if typed on the host. At most 256     */
+/*        events and 64 KiB per request. Answers {ok: true}.               */
 /*                                                                          */
 /* Both routes accept only a session this device attached, while its pane  */
-/* is still public and open.                                                */
+/* is still public and open: 403 not_attached means attach again, 410 that  */
+/* the session ended. One frame subscriber per device and session; `after`  */
+/* omitted or 0 asks for a full frame, and a wrong `after` (a lost answer)  */
+/* restarts from one. The seq in each frame header is the mirror's own.     */
 /* ------------------------------------------------------------------------ */
 
 export type RemoteDeviceKind = "phone" | "desktop";
+
+/** POST /api/pair body. `kind` defaults to "phone". */
+export type RemotePairRequest = {
+  code: string;
+  name: string;
+  clientKey: string;
+  kind?: RemoteDeviceKind;
+};
 
 /** remote.terminal.attach */
 export type RemoteTerminalAttachPayload = { leafId: number };
@@ -367,7 +409,13 @@ export type RemoteHello = {
   desktopName: string;
   version: string;
   protocol: number;
-  device: { id: string; name: string; write: boolean };
+  device: {
+    id: string;
+    name: string;
+    write: boolean;
+    /** Absent from desktops older than desktop peers. */
+    kind?: RemoteDeviceKind;
+  };
 };
 
 const KEY_NAMES: ReadonlySet<string> = new Set(Object.keys(REMOTE_KEYS));

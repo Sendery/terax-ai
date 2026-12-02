@@ -160,6 +160,20 @@ export function leafScreen(
   return getNativeLeaf(leafId)?.screen ?? null;
 }
 
+/** The engine session behind a started pane and its grid, for a remote mirror. */
+export function leafEngine(
+  leafId: number,
+): { session: number; cols: number; rows: number } | null {
+  const native = getNativeLeaf(leafId);
+  if (!native || native.id === null || native.exited || !native.screen)
+    return null;
+  return {
+    session: native.id,
+    cols: native.screen.cols,
+    rows: native.screen.rows,
+  };
+}
+
 export function leafCwd(leafId: number): string | null {
   return getNativeLeaf(leafId)?.cwd ?? null;
 }

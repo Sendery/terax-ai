@@ -10,6 +10,7 @@ export {
   disposeSession,
   isLeafTuiReady,
   leafHasForegroundProcess,
+  leafEngine,
   leafIdForPty,
   leafScreen,
   navigateFocusedBlocks,

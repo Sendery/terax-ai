@@ -103,6 +103,29 @@ impl Snapshotter {
         force_full: bool,
         highlights: &[u8],
     ) -> Result<Option<&[u8]>, libghostty_vt::Error> {
+        self.encode(term, seq, force_full, highlights, true)
+    }
+
+    /// A full frame for the remote mirror that leaves everything the local
+    /// pane's next delta depends on as it was: row and frame dirtiness, the
+    /// last header, link records and the images already uploaded.
+    pub fn build_mirror(
+        &mut self,
+        term: &Terminal<'static, '_>,
+        seq: u32,
+    ) -> Result<Vec<u8>, libghostty_vt::Error> {
+        self.encode(term, seq, true, &[], false)
+            .map(|frame| frame.map(<[u8]>::to_vec).unwrap_or_default())
+    }
+
+    fn encode(
+        &mut self,
+        term: &Terminal<'static, '_>,
+        seq: u32,
+        force_full: bool,
+        highlights: &[u8],
+        commit: bool,
+    ) -> Result<Option<&[u8]>, libghostty_vt::Error> {
         let scrollbar = term.scrollbar()?;
         let viewport_scrolled = scrollbar.offset.saturating_add(scrollbar.len) < scrollbar.total;
 
@@ -167,7 +190,9 @@ impl Snapshotter {
             return Ok(None);
         }
 
-        self.links.prepare(cols, rows);
+        if commit {
+            self.links.prepare(cols, rows);
+        }
         self.graphics.prepare_rows(rows);
         let encoder = &mut self.encoder;
         encoder.begin();
@@ -215,7 +240,7 @@ impl Snapshotter {
                         CellWide::Wide => (raw_cell.codepoint()?, CellWidth::WideHead),
                         _ => (raw_cell.codepoint()?, CellWidth::Narrow),
                     };
-                    if link_row.valid() {
+                    if commit && link_row.valid() {
                         let data = self.link_scratch.rendered(
                             term,
                             libghostty_vt::terminal::PointCoordinate {
@@ -293,10 +318,16 @@ impl Snapshotter {
                     x += 1;
                 }
                 encoder.end_row();
-                self.links.update_row(y, link_row.finish());
-                row.set_dirty(false)?;
+                if commit {
+                    self.links.update_row(y, link_row.finish());
+                    row.set_dirty(false)?;
+                }
             }
             y += 1;
+        }
+        if !commit {
+            let graphics = self.graphics.peek(term)?;
+            return Ok(Some(self.encoder.finish_graphics(&header, graphics)));
         }
         snapshot.set_dirty(Dirty::Clean)?;
         self.links.commit(term, seq)?;

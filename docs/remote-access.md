@@ -28,7 +28,7 @@ Phone                                         Desktop
 2. Open **Settings > Remote** and turn on **Allow remote access**. The first time, Terax asks tailcat for a key and a relay region; this needs the network.
 3. Choose **Show a pairing code** and scan it from the phone.
 
-Each paired device is listed with when it was paired and last seen. **Can type** decides whether the device may type into terminals or only read them. **Remove** revokes it at once.
+Each paired device is listed as a phone or a desktop, with when it was paired and last seen. **Can type** decides whether the device may type into terminals or only read them. **Remove** revokes it at once.
 
 ### Phone
 
@@ -49,7 +49,7 @@ A paired device can:
 - with **Can type**: type text, press Enter, and send the keys a phone keyboard lacks (Esc, Tab, arrows, Ctrl-C and others), and start a pane that has not been started yet by focusing it on the desktop;
 - with **Can type**: write to the Terax AI chat (with photos), start a new chat, change its agent or model, stop it and answer its approvals; dictate with the desktop's local dictation; open text in the Reader, render its next segments and save the reading position and bookmarks.
 
-A paired device cannot open, split or close terminals, cannot reach private terminals at all, and cannot call any other Terax command.
+A paired device with **Can type** may also open, split and close terminals and focus, rename, colour and close tabs, and attach a pane to mirror its engine frames; that is what a second Terax paired as a desktop uses (see [Desktop peers](remote-peers.md)). It cannot reach private terminals or non-terminal tabs at all, cannot run a shell command through those commands, and cannot call any other Terax command.
 
 ## Protocol
 
@@ -58,14 +58,16 @@ The bridge speaks a small subset of HTTP/1.1. Requests carry a sized body or non
 | Route | Auth | Purpose |
 | --- | --- | --- |
 | `GET /`, `GET /assets/<file>` | none | The remote page and its hashed assets. They are the app's own bundle. |
-| `POST /api/pair` | pairing code | Body `{code, name, clientKey}`. Answers `{deviceId, token, address, desktopName, protocol}` once. |
-| `GET /api/hello` | device token | Desktop name, version, and what this device may do. `401` means the device was removed. |
+| `POST /api/pair` | pairing code | Body `{code, name, clientKey, kind?}`, `kind` `"phone"` (default) or `"desktop"`. Answers `{deviceId, token, address, desktopName, protocol}` once. |
+| `GET /api/hello` | device token | Desktop name, version, and what this device may do (`device.write`, `device.kind`). `401` means the device was removed. |
 | `POST /api/command` | device token | Body `{command, payload}`. Answers the command registry's `{ok, value}` or `{ok, error}`. |
 | `POST /api/upload` | device token, **Can type** | Raw body with `Content-Type` `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `audio/wav`, at most 16 MiB. The bytes must match the type. Answers `{uploadId, mime, bytes}`. |
 | `GET /api/media/<id>` | device token | `audio/wav` the desktop rendered for this phone (`remote.voice.speak`). |
 | `GET /api/reader/<docId>/<voiceKey>/<segmentKey>.wav` | device token | One rendered Reader segment, straight from the Reader store. `404` until it is rendered. |
+| `GET /api/terminal/<session>/frames?after=<seq>&wait=<ms>` | device token, attach grant | Long poll (`wait` at most 25000) for the engine frames of a pane this device attached. `200` with `X-Terax-Seq` and zero or more frames, each a u32 little-endian length and one frame in the engine's format; `204` when nothing changed; `403 not_attached`; `410` when the session ended. |
+| `POST /api/terminal/<session>/input` | device token, attach grant, **Can type** | JSON array of at most 256 `RemoteTerminalInput` events (key, paste, scroll, focus), applied as the local pane applies them. Answers `{ok: true}`. |
 
-Every `/api` request body is capped at 64 KiB except `/api/upload`. The parser reads the head first and allows the larger body only when the token in that head belongs to a device with **Can type**, so an unpaired client cannot make the bridge buffer 16 MiB. Chunked bodies stay refused on every route.
+Every `/api` request body is capped at 64 KiB except `/api/upload`. Each connection is served by its own thread, so a frame long poll holds only its own connection; at most 32 polls wait at once and any further poll answers at once, which keeps connections free for every other request. The parser reads the head first and allows the larger body only when the token in that head belongs to a device with **Can type**, so an unpaired client cannot make the bridge buffer 16 MiB. Chunked bodies stay refused on every route.
 
 Both audio routes honour a single `Range: bytes=` range (`206` with `Content-Range`, `416` past the end), which Android's media player relies on. Upload and media ids are 32 lowercase hex characters; Reader path parts must match `[A-Za-z0-9_-]{1,96}` before any path is built, and the Reader store checks them again against its own, stricter shapes.
 
@@ -79,6 +81,8 @@ Commands a device may send:
 | --- | --- | --- |
 | `terminal.list`, `terminal.read`, `space.list` | no | the app's command registry |
 | `terminal.focus` | yes | the app's command registry |
+| `terminal.open`, `terminal.split`, `terminal.close`, `tab.close`, `tab.focus`, `tab.rename`, `tab.setColor` | yes | `lib/peerCommands.ts`, then the app's command registry |
+| `remote.terminal.attach` | no | `lib/peerCommands.ts` |
 | `remote.agents` | no | the remote bridge |
 | `remote.flow.snapshot`, `remote.flow.trace` | no | the remote bridge |
 | `remote.terminal.input` | yes | the remote bridge |
@@ -93,6 +97,10 @@ Commands a device may send:
 `remote.voice.speak`, `remote.voice.transcribe` and `remote.reader.prepare` may take up to 120 seconds to answer; every other command keeps the 15 second window.
 
 `remote.flow.snapshot` wakes an on-demand Agent Flow source in the main window (`RemoteFlowSource`), which runs only while a phone has asked in the last 20 seconds and returns the detached window's snapshot without any run of a private shell. `remote.flow.trace` reads one transcript, and only for a session that snapshot already shows. On the phone the Agent Flow module runs unchanged; a small stand-in for Tauri's internals carries its one `invoke` (`agent_flow_trace`) to `remote.flow.trace`.
+
+The tab and terminal writes pass `lib/peerCommands.ts` before the registry: the pane or tab must exist and be a public terminal tab, `tab.close` needs an explicit `tabId` (the registry's default is the active tab), and `terminal.open` and `terminal.split` refuse a `command`, so none of them runs shell input. A device types through `remote.terminal.input` or `/api/terminal/<session>/input` instead. They are open to any device with **Can type**, phone or desktop, as the phone's own commands are.
+
+`remote.terminal.attach {leafId}` answers `{leafId, tabId, session, cols, rows}` for a public, started pane. As that answer passes, Rust records a grant for the device and the engine `session`; the two terminal routes accept only a granted session. A grant older than 10 seconds is confirmed again with the webview (the same attach) before it is used, so a pane that turned private or closed stops serving within seconds. Grants end when the device is removed or pairs again, when remote access is turned off, and when the session ends.
 
 `remote.terminal.input` takes `{leafId, text, submit?}` or `{leafId, key}`. Text is one line without control characters; `key` is one of a closed set of names (`enter`, `escape`, `tab`, `up`, `ctrl-c`, and so on) that map to fixed byte sequences. It exists because the registry's `terminal.send` refuses control characters by design, and a person at a terminal needs Esc and the arrows.
 
@@ -144,7 +152,9 @@ A remote terminal is a shell on the machine. Pair only devices you control, and 
 | --- | --- |
 | `src-tauri/src/modules/remote/` | Bridge: `http.rs` (parser), `server.rs` (socket and routes), `host.rs` (state, pairing, lifecycle), `devices.rs` (store and tokens), `sidecar.rs` (tailcat processes) |
 | `src-tauri/src/modules/remote/files.rs` | Uploads and rendered media: validation, storage, pruning, ranged reads |
-| `src/modules/remote/lib/` | Shared protocol table, the remote-only command handlers (`remoteCommands.ts` for terminals, `tabsCommands.ts`, `chatCommands.ts`, `voiceCommands.ts`, `readerCommands.ts`, wired by `companionHandlers.ts`), settings bindings |
+| `src-tauri/src/modules/remote/grants.rs` | Attach grants: which device may read and type into which engine session |
+| `src-tauri/src/modules/pty/peer.rs`, `src-tauri/src/modules/pty/engine/mirror.rs` | Frame mirror and remote input for desktop peers (`docs/remote-peers.md`) |
+| `src/modules/remote/lib/` | Shared protocol table, the remote-only command handlers (`remoteCommands.ts` for terminals, `tabsCommands.ts`, `chatCommands.ts`, `voiceCommands.ts`, `readerCommands.ts`, wired by `companionHandlers.ts`, and `peerCommands.ts` for desktop peers), settings bindings |
 | `src/modules/remote/web/`, `remote.html` | The page the phone loads |
 | `src/settings/sections/RemoteSection.tsx` | Settings > Remote |
 | `apps/companion-android/` | The Android shell app |

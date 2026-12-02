@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { RemoteDeviceKind } from "./protocol";
 
 export const REMOTE_CHANGED_EVENT = "terax:remote-changed";
 
@@ -9,6 +10,8 @@ export type RemoteDevice = {
   lastSeenAtMs: number;
   /** May type into terminals and move focus, not only read. */
   write: boolean;
+  /** The Android companion or another Terax (docs/remote-peers.md). */
+  kind: RemoteDeviceKind;
 };
 
 export type RemoteStatus = {
