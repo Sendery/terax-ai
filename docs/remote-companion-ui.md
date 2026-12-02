@@ -39,6 +39,7 @@ method is optional for the page, which must keep working in a plain browser.
 | `readerPlay(json)` | Hands a reading to the native player: `{docId, title, voiceKey, speed, start, segments: [{index, key, text}]}`. URLs are built by the shell from its forward port and token. |
 | `readerControl(op)` | `"pause"`, `"resume"`, `"next"`, `"previous"`, `"stop"`, or `"speed:<percent>"` |
 | `openHome()` | Back to the connections screen |
+| `appVersion(): string` | The companion's own version (`BuildConfig.VERSION_NAME`), for example `0.9.0-dev.33` |
 
 The shell calls back into the page with
 `window.teraxReaderEvent({segmentIndex, playing, positionMs, mark?})`; `mark`
@@ -53,8 +54,17 @@ accept="image/*" capture>`) work through the WebView: the shell grants
 Every dev release carries the desktop DMG and the Android APK on the same tag,
 named `Pi-Terax-Companion_<version>.apk` and built with
 `./gradlew assembleDebug -PcompanionVersion=<version>` on the M2 (versionCode is
-derived from the version). Dev releases are signed with the M2's debug key, so
+derived from the version, and `BuildConfig.VERSION_NAME` is the version the app
+reports in `X-Terax-Client`). Dev releases are signed with the M2's debug key, so
 each one installs over the previous one. Settings > Remote access shows a QR code to that asset,
 built from the running desktop version (`companionReleaseUrl` in
 `src/modules/updater/lib/releases.ts`). iPhone has no build yet; its button
 opens the release page.
+
+The app and the desktop compare versions after every hello
+(`docs/remote-access.md#versions`). A companion older than the desktop shows
+**Update Pi-Terax Companion** on the desktop's card in Conexiones and a dialog
+when the desktop opens, both linking to the APK of the desktop's version on its
+release, opened in the browser (no in-app installer, so no
+`REQUEST_INSTALL_PACKAGES`). A desktop older than the companion shows
+**Update Pi-Terax on <desktop>** on the card and as a short note.

@@ -27,6 +27,27 @@ The pairing text carries the tailcat address, which embeds a pre-shared key,
 so it is pasted rather than typed: there is no rendezvous server to turn it
 into a short code.
 
+## Versions
+
+The client sends `appVersion` when it pairs and `X-Terax-Client: desktop/<version>`
+with every hello; the host lists it with that version under Paired devices
+(`docs/remote-access.md#versions`). The client reads the host's `version` and
+`protocol` from each hello into `PeerView` (`hostVersion`, `hostProtocol`, next
+to its own `protocol`), and the remote space compares them
+(`src/modules/remote-peer/lib/versionNotice.ts`):
+
+- The host is newer, same protocol: "<host> runs a newer Pi-Terax (x). Update
+  this one", with **Update Pi-Terax** (Settings > About on an official build
+  for a stable version, otherwise the release page of that version).
+- The host is older, same protocol: "<host> runs an older Pi-Terax (x); some
+  features may be missing."
+- The protocols differ: the space keeps the host's terminals off screen and
+  stops polling its tabs, and says which side has to update, with the same
+  **Update Pi-Terax** when it is this one.
+
+The two notices for the same protocol can be dismissed until the host reports
+another version.
+
 ## Pieces
 
 | Side | Piece | Owner files |

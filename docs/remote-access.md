@@ -28,7 +28,7 @@ Phone                                         Desktop
 2. Open **Settings > Remote** and turn on **Allow remote access**. The first time, Terax asks tailcat for a key and a relay region; this needs the network.
 3. Choose **Show a pairing code** and scan it from the phone.
 
-Each paired device is listed as a phone or a desktop, with when it was paired and last seen. **Can type** decides whether the device may type into terminals or only read them. **Remove** revokes it at once.
+Each paired device is listed as a phone or a desktop, with the app version it last reported, when it was paired and last seen. A device on an older version is marked **Outdated**; one on a newer version is marked **Newer than this Terax** and offers **Update Pi-Terax** (see [Versions](#versions)). **Can type** decides whether the device may type into terminals or only read them. **Remove** revokes it at once.
 
 ### Phone
 
@@ -58,8 +58,8 @@ The bridge speaks a small subset of HTTP/1.1. Requests carry a sized body or non
 | Route | Auth | Purpose |
 | --- | --- | --- |
 | `GET /`, `GET /assets/<file>` | none | The remote page and its hashed assets. They are the app's own bundle. |
-| `POST /api/pair` | pairing code | Body `{code, name, clientKey, kind?}`, `kind` `"phone"` (default) or `"desktop"`. Answers `{deviceId, token, address, desktopName, protocol}` once. |
-| `GET /api/hello` | device token | Desktop name, version, and what this device may do (`device.write`, `device.kind`). `401` means the device was removed. |
+| `POST /api/pair` | pairing code | Body `{code, name, clientKey, kind?, appVersion?}`, `kind` `"phone"` (default) or `"desktop"`, `appVersion` the pairing app's version. Answers `{deviceId, token, address, desktopName, protocol}` once. |
+| `GET /api/hello` | device token | Desktop name, `version`, `protocol`, and what this device may do (`device.write`, `device.kind`). The client sends `X-Terax-Client: <kind>/<version>`; see [Versions](#versions). `401` means the device was removed. |
 | `POST /api/command` | device token | Body `{command, payload}`. Answers the command registry's `{ok, value}` or `{ok, error}`. |
 | `POST /api/upload` | device token, **Can type** | Raw body with `Content-Type` `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `audio/wav`, at most 16 MiB. The bytes must match the type. Answers `{uploadId, mime, bytes}`. |
 | `GET /api/media/<id>` | device token | `audio/wav` the desktop rendered for this phone (`remote.voice.speak`). |
@@ -114,6 +114,17 @@ The payloads and answers are typed in `src/modules/remote/lib/protocol.ts`. Each
 - **`remote.reader.*`** reads and changes the Reader library through the Reader's own player code. `document` lists the segments that have something to say, with their cache key and whether they are rendered for the document's voice; `prepare` renders up to six of them; `progress` moves the reading position to the first word of a segment and can add a bookmark there.
 
 The allowlist is written twice, in `src-tauri/src/modules/remote/server.rs` and in `src/modules/remote/lib/protocol.ts`; `allowlistParity.test.ts` fails if they differ.
+
+### Versions
+
+Both ends tell each other their app version, so the side that is behind is offered an update.
+
+- **Client to host.** The pair body carries `appVersion`, and every hello carries the header `X-Terax-Client: <kind>/<version>`: `companion-android/0.9.0-dev.33` from the Android app, `desktop/0.9.0-dev.33` from a desktop peer. The host keeps the version per device in `remote.json` (`appVersion`, absent in older stores and for older clients) and updates it when a hello reports a different one. A hello without the header, or with one that is not `<kind>/<version>`, is answered as before and leaves the stored version alone. Versions are at most 40 characters of digits, letters, `.`, `-` and `+`, starting with a digit.
+- **Host to client.** The hello answers the desktop's `version` and the bridge `protocol` (1).
+- **Comparison.** Versions compare as `major.minor.patch`, then a stable release after its pre-releases, which compare by their trailing number (`0.9.0-dev.33` < `0.9.0-dev.40` < `0.9.0`): `compareSemver` in `src/modules/updater/lib/releases.ts`, wrapped by `checkVersions` in `src/modules/remote/lib/versions.ts`, and `VersionCheck` in the Android app. A different `protocol` means **update required**: the side with the lower protocol must update before the two work together. A different version with the same protocol means **update available**.
+- **Desktop host.** Settings > Remote access shows each device's version, **Outdated** or **Newer than this Terax**, and for a newer device **Update Pi-Terax**: an official build opens Settings > About, whose updater installs stable releases; any other build opens the release page of that version (`https://github.com/<repo>/releases/tag/v<version>`, repository from `BUILD_INFO`).
+- **Android.** When a desktop answers with a newer version, the desktop's card on the connections screen shows **Update Pi-Terax Companion**, and opening the desktop shows the same offer once per version; both open `https://github.com/Sendery/terax-ai/releases/download/v<version>/Pi-Terax-Companion_<version>.apk` in the browser, which downloads it and hands it to the system installer. When the desktop is the older side, the card says **Update Pi-Terax on <desktop>**. The app reports `BuildConfig.VERSION_NAME`, which a release build sets from `-PcompanionVersion`.
+- **Desktop peers.** See [Desktop peers](remote-peers.md#versions).
 
 ## Pairing
 
