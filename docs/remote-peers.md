@@ -71,13 +71,17 @@ The client types instead.
    | 2 | output | bytes the host's terminal parsed, in order |
    | 3 | resize | JSON `{cols, rows}`: the host's grid changed here |
    | 4 | exit | JSON `{code}`: the session ended (`code` null when unknown) |
+   | 5 | deflate | raw deflate of a run of the records above, only for a client that sent `enc=deflate` |
 
    `X-Terax-Offset` is the offset to send as the next `after`. Offsets count
    bytes of the record stream and only grow, and 0 is never handed out. A
    poll whose `after` is omitted, 0, not a record boundary, or older than the
    host's log starts with a snapshot. `204` means nothing changed within
    `wait`; `403 not_attached` means attach again; `410` means the session
-   ended. Unknown record types are skipped.
+   ended. Unknown record types are skipped. A client that sends `enc=deflate`
+   may get an answer of 1 KiB or more as one deflate record holding the
+   others, when that is smaller; offsets always count the records inside, so
+   a client that does not ask never sees one.
 3. Input goes to `POST /api/terminal/<session>/input` as a JSON array of
    `{kind: "bytes", data: <base64>}` (at most 256 chunks, 48 KiB decoded, the
    usual 64 KiB body cap; **Can type**). The host writes the bytes to the PTY
@@ -153,6 +157,42 @@ of step with the host.
 The host's HTTP server serves each connection on its own thread, so a long
 poll blocks only its connection. At most 32 polls wait at once; past that a
 poll answers immediately, which keeps connections free for commands.
+
+## What the stream costs
+
+- **Deflate.** The client asks with `enc=deflate`; the host deflates each
+  answer of 1 KiB or more (level 1, `flate2` with its pure Rust backend,
+  already in the tree through `png` and the updater) and sends it as one
+  deflate record when that is smaller. Terminal output is repetitive, so it
+  shrinks by 85 to 96%.
+- **Coalescing.** A poll that waited for output lingers 3 ms after the first
+  new byte, 3 ms more after each later one, at most 16 ms or 64 KiB, so a
+  repaint goes as one answer. A poll that finds output already waiting
+  answers at once, so batches grow on their own while an answer is in flight.
+  A keystroke's echo is delayed by at most 3 ms.
+- **Input** is not delayed: bytes go as soon as the previous request is done.
+
+Measured on the M2 (`engine/stream_measure.rs`, a host engine, its hub and a
+replica in one process, release build; the tunnel not included): before is
+no deflate and no coalescing.
+
+| Workload | Before | After |
+| --- | --- | --- |
+| Snapshot of a 162x38 pane with 2963 rows of coloured history | 214.1 KiB | 11.4 KiB (5.3%); taken in 4.7 ms, deflated in 0.4 ms, replayed in 2.9 ms |
+| `ls -laR /usr/share \| head -n 30000` (1497 KiB) | 94 answers, 1497 KiB, 423 ms | 41 answers, 203 KiB (13.5%), 240 ms, 6.9 ms deflating |
+| 60 full-screen frames, 16 ms apart (323 KiB) | 62 answers, 323 KiB | 62 answers (one per frame), 14.0 KiB (4.3%) |
+| The same 60 frames unpaced | 62 answers, 323 KiB, 214 ms | 12 answers, 12.7 KiB (3.9%), 221 ms |
+
+Through the real tunnel, with the self-peer hook on the M2 (debug build), the
+unpaced repaint went from 124 answers and 338 KiB to 33 answers and 18 KiB.
+
+Debug builds take switches for testing this end to end with nobody at the
+screen, next to `TERAX_REMOTE_TEST_PAIR`: `TERAX_REMOTE_TEST_SELF_PEER=1`
+pairs the app with itself and opens the peer, `TERAX_REMOTE_TEST_SELECT_DELAY=<s>`
+waits before opening it (time to fill a host pane), `TERAX_REMOTE_TEST_TYPE=<text>`
+types a line into the shown remote pane through its replica,
+`TERAX_REMOTE_TEST_STREAM_STATS=1` logs every stream answer on both sides,
+and `TERAX_REMOTE_TEST_STREAM_BASELINE=1` turns off deflate and coalescing.
 
 ## Limits of the first version
 

@@ -769,6 +769,14 @@ pub fn autostart(app: &AppHandle) {
                     if let Some(payload) = payload {
                         match super::peers::pair(&app, &payload, "Self test") {
                             Ok(peer) => {
+                                // TERAX_REMOTE_TEST_SELECT_DELAY=<seconds> leaves
+                                // time to fill a host pane before it is replicated.
+                                if let Some(delay) = std::env::var("TERAX_REMOTE_TEST_SELECT_DELAY")
+                                    .ok()
+                                    .and_then(|value| value.parse::<u64>().ok())
+                                {
+                                    thread::sleep(Duration::from_secs(delay.min(600)));
+                                }
                                 let _ = app.emit("terax:remote-peer-test-select", peer.id);
                                 // TERAX_REMOTE_TEST_TYPE=<text> then types that
                                 // line into the shown remote pane, through its

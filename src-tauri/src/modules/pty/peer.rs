@@ -96,6 +96,7 @@ pub fn poll_stream(
     id: u32,
     after: u64,
     wait: Duration,
+    coalesce: bool,
     cancel: impl Fn() -> bool,
 ) -> StreamPoll {
     #[cfg(feature = "ghostty-engine")]
@@ -108,7 +109,7 @@ pub fn poll_stream(
         let Some(handle) = state.core(id).and_then(|slot| slot.handle().ok()) else {
             return StreamPoll::Gone;
         };
-        match handle.stream_poll(after, wait.min(MAX_WAIT), cancel) {
+        match handle.stream_poll(after, wait.min(MAX_WAIT), coalesce, cancel) {
             Engine::Records { body, offset } => StreamPoll::Records { body, offset },
             Engine::Unchanged => StreamPoll::Unchanged,
             Engine::Ended => StreamPoll::Gone,
@@ -116,7 +117,7 @@ pub fn poll_stream(
     }
     #[cfg(not(feature = "ghostty-engine"))]
     {
-        let _ = (state, id, after, wait, cancel);
+        let _ = (state, id, after, wait, coalesce, cancel);
         StreamPoll::Gone
     }
 }
@@ -184,7 +185,7 @@ mod tests {
         let state = PtyState::default();
         assert!(!session_open(&state, 42));
         assert_eq!(
-            poll_stream(&state, 42, 0, Duration::from_secs(5), || false),
+            poll_stream(&state, 42, 0, Duration::from_secs(5), true, || false),
             StreamPoll::Gone
         );
         assert_eq!(write_input(&state, 42, b"x"), Err(InputError::Gone));

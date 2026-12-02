@@ -284,12 +284,15 @@ export type RemoteReaderProgressPayload = {
 /*                                                                          */
 /*   remote.terminal.attach   JSON command (frontend), grants the session  */
 /*   GET  /api/terminal/<session>/stream?after=<offset>&wait=<ms>          */
+/*        [&enc=deflate]                                                   */
 /*        binary, long-poll (wait <= 25000): zero or more records, each a  */
 /*        u8 type, a u32 little-endian length and that many bytes (see     */
 /*        RemoteStreamRecordType). `after` omitted, 0, or no longer in the */
 /*        host's log (about 2 MiB) gets a snapshot first. Header           */
 /*        X-Terax-Offset: the next `after`. 204 when nothing changed       */
-/*        within wait; 410 when the session ended.                         */
+/*        within wait; 410 when the session ended. With enc=deflate an     */
+/*        answer of 1 KiB or more may come as one deflate record holding   */
+/*        the others; offsets always count the records inside.             */
 /*   POST /api/terminal/<session>/input   JSON RemoteTerminalInput[];      */
 /*        needs Can type. The bytes are written to the PTY as typed. At    */
 /*        most 256 chunks, 48 KiB decoded and a 64 KiB body per request.   */
@@ -336,6 +339,8 @@ export const RemoteStreamRecordType = {
   resize: 3,
   /** JSON `{code}`: the session ended; `code` is null when unknown. */
   exit: 4,
+  /** Raw deflate of a run of the records above; only with `enc=deflate`. */
+  deflate: 5,
 } as const;
 
 export type RemoteStreamSnapshotHeader = {

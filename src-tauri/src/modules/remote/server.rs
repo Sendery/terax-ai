@@ -494,9 +494,24 @@ fn parse_decimal(text: &str) -> Option<u32> {
     text.parse().ok()
 }
 
-/// `after` (a stream offset, 0 or absent for none yet) and `wait` (in
-/// milliseconds, at most 25 s) of a stream poll.
-fn stream_query(request: &Request) -> Result<(u64, Duration), Response> {
+/// Debug builds only: `TERAX_REMOTE_TEST_STREAM_BASELINE` serves and asks for
+/// the stream without deflate or coalescing, and `TERAX_REMOTE_TEST_STREAM_STATS`
+/// logs every answer, so the two can be measured against each other.
+pub(super) fn stream_test_flag(name: &str) -> bool {
+    cfg!(debug_assertions) && std::env::var_os(name).is_some()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct StreamQuery {
+    after: u64,
+    wait: Duration,
+    /// The client takes deflate records (`enc=deflate`).
+    deflate: bool,
+}
+
+/// `after` (a stream offset, 0 or absent for none yet), `wait` (in
+/// milliseconds, at most 25 s) and `enc` of a stream poll.
+fn stream_query(request: &Request) -> Result<StreamQuery, Response> {
     let bad = |what: &str| Response::error(400, "bad_request", &format!("{what} must be a number"));
     let after = match request.query_param("after") {
         None => 0,
@@ -506,7 +521,15 @@ fn stream_query(request: &Request) -> Result<(u64, Duration), Response> {
         None => Duration::ZERO,
         Some(value) => Duration::from_millis(u64::from(parse_decimal(value).ok_or_else(|| bad("wait"))?)),
     };
-    Ok((after, wait.min(peer::MAX_WAIT)))
+    // Unknown encodings are ignored: the client then gets plain records.
+    let deflate = request
+        .query_param("enc")
+        .is_some_and(|value| value.split(',').any(|enc| enc == "deflate"));
+    Ok(StreamQuery {
+        after,
+        wait: wait.min(peer::MAX_WAIT),
+        deflate,
+    })
 }
 
 fn parse_offset(text: &str) -> Option<u64> {
@@ -597,10 +620,11 @@ fn terminal_stream(
     request: &Request,
     stop: &AtomicBool,
 ) -> Response {
-    let (after, wait) = match stream_query(request) {
+    let StreamQuery { after, wait, deflate } = match stream_query(request) {
         Ok(query) => query,
         Err(response) => return response,
     };
+    let baseline = stream_test_flag("TERAX_REMOTE_TEST_STREAM_BASELINE");
     if let Err(response) = authorize_session(app, device, session, false) {
         return response;
     }
@@ -612,10 +636,25 @@ fn terminal_stream(
         stop.load(Ordering::SeqCst)
             || host::grant_check(app, &device.id, session) == grants::Check::Missing
     };
-    let polled = peer::poll_stream(&app.state::<PtyState>(), session, after, wait, cancel);
+    let polled =
+        peer::poll_stream(&app.state::<PtyState>(), session, after, wait, !baseline, cancel);
     drop(slot);
     match polled {
         peer::StreamPoll::Records { body, offset } => {
+            let started = std::time::Instant::now();
+            let raw = body.len();
+            let body = if deflate && !baseline {
+                crate::modules::pty::wire::deflate(&body).unwrap_or(body)
+            } else {
+                body
+            };
+            if stream_test_flag("TERAX_REMOTE_TEST_STREAM_STATS") {
+                log::info!(
+                    "remote stream host: session={session} raw={raw} wire={} deflate_us={}",
+                    body.len(),
+                    started.elapsed().as_micros()
+                );
+            }
             let mut response = binary(200, body);
             response.extra_headers.push(("X-Terax-Offset", offset.to_string()));
             response
@@ -902,7 +941,11 @@ mod tests {
 
     #[test]
     fn a_stream_poll_takes_a_wide_offset_and_waits_at_most_twenty_five_seconds() {
-        let parsed = |query: &str| stream_query(&poll_request(query)).ok();
+        let parsed = |query: &str| {
+            stream_query(&poll_request(query))
+                .ok()
+                .map(|q| (q.after, q.wait))
+        };
         assert_eq!(parsed(""), Some((0, Duration::ZERO)));
         assert_eq!(parsed("after=7&wait=1500"), Some((7, Duration::from_millis(1500))));
         assert_eq!(
@@ -911,6 +954,11 @@ mod tests {
             "offsets outgrow u32"
         );
         assert_eq!(parsed("wait=600000"), Some((0, peer::MAX_WAIT)));
+        let deflate = |query: &str| stream_query(&poll_request(query)).unwrap().deflate;
+        assert!(deflate("after=1&enc=deflate"));
+        assert!(deflate("enc=br,deflate"));
+        assert!(!deflate("after=1"), "an older client gets plain records");
+        assert!(!deflate("enc=zstd"));
         for query in [
             "after=-1",
             "after=x",

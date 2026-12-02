@@ -9,6 +9,13 @@ pub const SNAPSHOT: u8 = 1;
 pub const OUTPUT: u8 = 2;
 pub const RESIZE: u8 = 3;
 pub const EXIT: u8 = 4;
+/// Raw deflate of a run of the other records, sent only to a client that
+/// asked for it (`?enc=deflate`). Offsets count the records inside.
+pub const DEFLATE: u8 = 5;
+/// Bodies smaller than this go as they are: deflate would barely pay.
+pub const MIN_DEFLATE_BYTES: usize = 1024;
+/// Largest body a deflate record may expand to.
+pub const MAX_INFLATED_BYTES: usize = 128 * 1024 * 1024;
 /// Type byte and length.
 pub const HEADER_BYTES: usize = 5;
 /// Longest record a decoder accepts; a snapshot with a long history is the
@@ -72,7 +79,77 @@ pub fn encode_exit(code: Option<i32>) -> Vec<u8> {
     encode(EXIT, &serde_json::to_vec(&Exit { code }).unwrap_or_default())
 }
 
-/// Every record of `body` in order. Unknown record types are skipped, so a
+/// `body` as one deflate record, when that is smaller.
+pub fn deflate(body: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write;
+    if body.len() < MIN_DEFLATE_BYTES {
+        return None;
+    }
+    let mut encoder =
+        flate2::write::DeflateEncoder::new(Vec::with_capacity(body.len() / 4), flate2::Compression::fast());
+    encoder.write_all(body).ok()?;
+    let packed = encoder.finish().ok()?;
+    (packed.len() + HEADER_BYTES < body.len()).then(|| encode(DEFLATE, &packed))
+}
+
+/// `body` with every deflate record replaced by the records it holds.
+pub fn inflate(body: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    use std::io::Read;
+    let mut out: Option<Vec<u8>> = None;
+    let mut rest = body;
+    while !rest.is_empty() {
+        if rest.len() < HEADER_BYTES {
+            return Err("a record header is truncated".into());
+        }
+        let kind = rest[0];
+        let length = u32::from_le_bytes([rest[1], rest[2], rest[3], rest[4]]) as usize;
+        if length > MAX_RECORD_BYTES || length > rest.len() - HEADER_BYTES {
+            return Err("a record is truncated or too large".into());
+        }
+        let record = &rest[..HEADER_BYTES + length];
+        rest = &rest[HEADER_BYTES + length..];
+        if kind != DEFLATE {
+            if let Some(out) = out.as_mut() {
+                out.extend_from_slice(record);
+            }
+            continue;
+        }
+        let done = body.len() - rest.len() - record.len();
+        let out = out.get_or_insert_with(|| body[..done].to_vec());
+        let limit = (MAX_INFLATED_BYTES.saturating_sub(out.len()) + 1) as u64;
+        let before = out.len();
+        flate2::read::DeflateDecoder::new(&record[HEADER_BYTES..])
+            .take(limit)
+            .read_to_end(out)
+            .map_err(|_| "a deflate record is invalid")?;
+        if out.len() > MAX_INFLATED_BYTES {
+            return Err("a deflate record expands too far".into());
+        }
+        if decode_kinds(&out[before..])?.contains(&DEFLATE) {
+            return Err("a deflate record nests another".into());
+        }
+    }
+    Ok(out.map_or(std::borrow::Cow::Borrowed(body), std::borrow::Cow::Owned))
+}
+
+fn decode_kinds(body: &[u8]) -> Result<Vec<u8>, String> {
+    let mut kinds = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        if rest.len() < HEADER_BYTES {
+            return Err("a record header is truncated".into());
+        }
+        let length = u32::from_le_bytes([rest[1], rest[2], rest[3], rest[4]]) as usize;
+        if length > rest.len() - HEADER_BYTES {
+            return Err("a record is truncated".into());
+        }
+        kinds.push(rest[0]);
+        rest = &rest[HEADER_BYTES + length..];
+    }
+    Ok(kinds)
+}
+
+/// Every record of `body` in order, after `inflate`. Unknown record types are skipped, so a
 /// newer host can add one without breaking an older client.
 pub fn decode(body: &[u8]) -> Result<Vec<Record<'_>>, String> {
     let mut records = Vec::new();
@@ -166,6 +243,61 @@ mod tests {
         let mut body = encode(9, b"future");
         body.extend(encode(OUTPUT, b"x"));
         assert_eq!(decode(&body).unwrap(), vec![Record::Output(b"x")]);
+    }
+
+    #[test]
+    fn a_deflated_body_inflates_to_the_same_records() {
+        let mut body = encode_snapshot(
+            &SnapshotHeader {
+                cols: 80,
+                rows: 24,
+                offset: 3,
+                alt: false,
+            },
+            "line of history\r\n".repeat(500).as_bytes(),
+        );
+        body.extend(encode(OUTPUT, b"tail"));
+        let packed = deflate(&body).expect("text deflates");
+        assert!(packed.len() * 10 < body.len());
+        assert_eq!(packed[0], DEFLATE);
+        assert_eq!(inflate(&packed).unwrap().as_ref(), body.as_slice());
+        // A deflate record between plain ones keeps the order.
+        let mut mixed = encode(OUTPUT, b"head");
+        mixed.extend(&packed);
+        mixed.extend(encode(OUTPUT, b"after"));
+        let expanded = inflate(&mixed).unwrap();
+        let records = decode(&expanded).unwrap();
+        assert_eq!(records.first(), Some(&Record::Output(b"head")));
+        assert_eq!(records.last(), Some(&Record::Output(b"after")));
+        assert_eq!(records.len(), 4);
+    }
+
+    #[test]
+    fn deflate_skips_what_does_not_pay_and_plain_bodies_pass_through() {
+        assert_eq!(deflate(&encode(OUTPUT, b"short")), None);
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let random: Vec<u8> = (0..4096)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed >> 24) as u8
+            })
+            .collect();
+        assert_eq!(deflate(&encode(OUTPUT, &random)), None);
+        let plain = encode(OUTPUT, b"x");
+        assert!(matches!(inflate(&plain).unwrap(), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn broken_or_nested_deflate_records_are_refused() {
+        assert!(inflate(&encode(DEFLATE, b"not deflate at all")).is_err());
+        let inner = deflate(&encode(OUTPUT, &vec![b'a'; 4096])).unwrap();
+        let mut outer =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut outer, &inner).unwrap();
+        let nested = encode(DEFLATE, &outer.finish().unwrap());
+        assert!(inflate(&nested).is_err());
     }
 
     #[test]

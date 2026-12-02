@@ -49,7 +49,7 @@ fn text(handle: &EngineHandle) -> String {
 }
 
 fn poll(handle: &EngineHandle, after: u64) -> (Vec<u8>, u64) {
-    match handle.stream_poll(after, Duration::ZERO, || false) {
+    match handle.stream_poll(after, Duration::ZERO, true, || false) {
         StreamPoll::Records { body, offset } => (body, offset),
         other => panic!("expected records, got {other:?}"),
     }
@@ -281,7 +281,7 @@ fn the_end_of_the_session_reaches_peers_as_an_exit_record() {
     let records = wire::decode(&body).unwrap();
     assert_eq!(records.last(), Some(&Record::Exit(Exit { code: Some(3) })));
     assert_eq!(
-        pair.host.handle.stream_poll(next, Duration::ZERO, || false),
+        pair.host.handle.stream_poll(next, Duration::ZERO, true, || false),
         StreamPoll::Ended
     );
 }

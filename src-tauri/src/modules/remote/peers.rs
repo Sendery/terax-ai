@@ -1120,7 +1120,12 @@ enum Poll {
 }
 
 fn poll_stream(sub: &Subscription, port: u16, token: &str, session: u64, after: u64) -> Poll {
-    let path = format!("/api/terminal/{session}/stream?after={after}&wait={STREAM_WAIT_MS}");
+    let enc = if super::server::stream_test_flag("TERAX_REMOTE_TEST_STREAM_BASELINE") {
+        ""
+    } else {
+        "&enc=deflate"
+    };
+    let path = format!("/api/terminal/{session}/stream?after={after}&wait={STREAM_WAIT_MS}{enc}");
     let stream = match peer_http::connect(port, STREAM_READ_TIMEOUT) {
         Ok(stream) => stream,
         Err(err) => return Poll::Retry(format!("The remote Terax did not answer ({err})")),
@@ -1185,10 +1190,11 @@ enum Applied {
     Closed,
 }
 
-/// Applies one answer's records in order.
+/// Applies one answer's records in order, deflate records expanded.
 fn apply_records(sink: &impl ReplicaSink, body: &[u8]) -> Result<Applied, String> {
-    use crate::modules::pty::wire::Record;
-    for record in crate::modules::pty::wire::decode(body)? {
+    use crate::modules::pty::wire::{self, Record};
+    let body = wire::inflate(body)?;
+    for record in wire::decode(&body)? {
         let alive = match record {
             Record::Snapshot { header, vt } => sink.snapshot(header.cols, header.rows, vt),
             Record::Output(bytes) => sink.output(bytes),
@@ -1229,10 +1235,13 @@ fn run_replica(
     let mut after: u64 = 0;
     let mut failures: u32 = 0;
     let mut live = false;
+    let stats = super::server::stream_test_flag("TERAX_REMOTE_TEST_STREAM_STATS");
+    let epoch = Instant::now();
     loop {
         if sub.stop.load(Ordering::SeqCst) {
             break;
         }
+        let asked = Instant::now();
         let endpoint = match endpoint(&app, &id) {
             Ok(endpoint) => endpoint,
             Err(err) => {
@@ -1256,7 +1265,21 @@ fn run_replica(
                     live = true;
                     let _ = status.send(status_event("live", None, None));
                 }
-                match apply_records(&feed, &body) {
+                let applying = Instant::now();
+                let applied = apply_records(&feed, &body);
+                if stats {
+                    log::info!(
+                        "remote stream client: replica={} received_ms={} wire={} raw={} snapshot={} http_ms={} apply_us={}",
+                        feed.id(),
+                        applying.duration_since(epoch).as_millis(),
+                        body.len(),
+                        crate::modules::pty::wire::inflate(&body).map_or(0, |raw| raw.len()),
+                        after == 0,
+                        applying.duration_since(asked).as_millis(),
+                        applying.elapsed().as_micros()
+                    );
+                }
+                match applied {
                     Ok(Applied::Continue) => after = offset,
                     Ok(Applied::Ended(code)) => {
                         feed.exit(code.unwrap_or(-1));
@@ -1767,6 +1790,14 @@ mod tests {
             replica.calls.borrow().as_slice(),
             ["snapshot 80x24 state", "output ls", "resize 100x30", "output \r\n"]
         );
+
+        let mut long = body.clone();
+        long.extend(wire::encode(wire::OUTPUT, "x".repeat(4096).as_bytes()));
+        let packed = wire::deflate(&long).expect("deflates");
+        let (plain, deflated) = (Recorder::default(), Recorder::default());
+        assert_eq!(apply_records(&plain, &long), Ok(Applied::Continue));
+        assert_eq!(apply_records(&deflated, &packed), Ok(Applied::Continue));
+        assert_eq!(*deflated.calls.borrow(), *plain.calls.borrow());
 
         let mut ended = wire::encode(wire::OUTPUT, b"bye");
         ended.extend(wire::encode_exit(Some(2)));

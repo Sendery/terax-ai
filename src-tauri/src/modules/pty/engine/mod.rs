@@ -59,6 +59,8 @@ pub mod stream;
 mod vt_snapshot;
 #[cfg(all(test, feature = "ghostty-engine"))]
 mod replica_tests;
+#[cfg(all(test, feature = "ghostty-engine"))]
+mod stream_measure;
 
 #[cfg(feature = "ghostty-engine")]
 pub use runtime::*;
@@ -739,10 +741,16 @@ mod runtime {
             &self,
             after: u64,
             wait: std::time::Duration,
+            coalesce: bool,
             cancel: impl Fn() -> bool,
         ) -> StreamPoll {
-            self.stream
-                .poll(after, wait, || self.update(|c| c.stream_snapshot = true), cancel)
+            self.stream.poll(
+                after,
+                wait,
+                coalesce,
+                || self.update(|c| c.stream_snapshot = true),
+                cancel,
+            )
         }
 
         #[cfg(test)]

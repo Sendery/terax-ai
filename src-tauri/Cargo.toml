@@ -52,6 +52,8 @@ reqwest = { version = "0.12", default-features = false, features = [
 	"stream",
 ] }
 base64 = "0.22"
+# Already in the tree through png and the updater; deflates peer streams.
+flate2 = "1"
 bytes = "1"
 futures-util = "0.3"
 tokio = { version = "1", default-features = false, features = ["rt"] }

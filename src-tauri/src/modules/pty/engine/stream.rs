@@ -25,6 +25,13 @@ pub const SNAPSHOT_WAIT: Duration = Duration::from_secs(10);
 /// A cached snapshot is handed out again while the output after it stays
 /// under this; past it a fresh one is cheaper to replay.
 pub const SNAPSHOT_REUSE_BYTES: u64 = 256 * 1024;
+/// A poll that waited for output answers this long after the first new
+/// byte, and again after each later one, so a repaint goes as one answer.
+pub const LINGER_STEP: Duration = Duration::from_millis(3);
+/// A poll never lingers longer than this after the first new byte.
+pub const LINGER_MAX: Duration = Duration::from_millis(16);
+/// Nor once this much output is waiting.
+pub const LINGER_BYTES: u64 = 64 * 1024;
 /// How often a waiting poll looks at its cancel flag.
 const CANCEL_SLICE: Duration = Duration::from_millis(500);
 
@@ -286,11 +293,15 @@ impl StreamHub {
     /// Records after `after` (0: none yet), waiting up to `wait` for new
     /// ones. A peer without a usable offset gets a snapshot first:
     /// `request_snapshot` asks the engine for one, and the poll waits for it
-    /// up to `SNAPSHOT_WAIT`. Blocks the caller only.
+    /// up to `SNAPSHOT_WAIT`. With `coalesce`, a poll that had to wait for
+    /// output lingers a few milliseconds after it arrives (`LINGER_STEP`), so
+    /// a burst goes as one answer; one that finds output waiting answers at
+    /// once, which grows the batches under load. Blocks the caller only.
     pub fn poll(
         &self,
         after: u64,
         wait: Duration,
+        coalesce: bool,
         request_snapshot: impl Fn(),
         cancel: impl Fn() -> bool,
     ) -> StreamPoll {
@@ -298,11 +309,31 @@ impl StreamHub {
         let deadline = started + wait;
         let snapshot_deadline = started + SNAPSHOT_WAIT.max(wait);
         let mut asked = false;
+        let mut waited = false;
+        // Hard limit, current deadline and the end it was set for.
+        let mut linger: Option<(Instant, Instant, u64)> = None;
         let mut waiting: Option<Waiting<'_>> = None;
         let mut state = self.lock();
         state.last_poll = Some(started);
         loop {
             let until = if state.continues(after) {
+                if after < state.end && coalesce && waited && !state.ended {
+                    let now = Instant::now();
+                    let (limit, mut until, seen) =
+                        linger.unwrap_or((now + LINGER_MAX, now + LINGER_STEP, state.end));
+                    if state.end != seen {
+                        until = (now + LINGER_STEP).min(limit);
+                    }
+                    linger = Some((limit, until, state.end));
+                    if now < until && state.end - after < LINGER_BYTES && !cancel() {
+                        state = self
+                            .changed
+                            .wait_timeout(state, until - now)
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .0;
+                        continue;
+                    }
+                }
                 if after < state.end {
                     let body = state.records_from(after, None);
                     return StreamPoll::Records {
@@ -349,6 +380,7 @@ impl StreamHub {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
             state.last_poll = Some(Instant::now());
+            waited = true;
         }
     }
 }
@@ -375,6 +407,7 @@ mod tests {
         let poll = hub.poll(
             after,
             Duration::ZERO,
+            true,
             || {
                 asked.set(asked.get() + 1);
                 hub.publish(snapshot(vt));
@@ -576,17 +609,71 @@ mod tests {
             })
         };
         let started = Instant::now();
-        let poll = hub.poll(offset, Duration::from_secs(5), || {}, || false);
+        let poll = hub.poll(offset, Duration::from_secs(5), true, || {}, || false);
         writer.join().unwrap();
         assert!(started.elapsed() < Duration::from_secs(4));
         assert_eq!(records(&poll).0, vec![Record::Output(b"late")]);
         let (_, offset) = records(&poll);
         let started = Instant::now();
         assert_eq!(
-            hub.poll(offset, Duration::from_secs(5), || {}, || true),
+            hub.poll(offset, Duration::from_secs(5), true, || {}, || true),
             StreamPoll::Unchanged
         );
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_burst_after_a_wait_goes_as_one_answer() {
+        let hub = Arc::new(StreamHub::default());
+        hub.publish(snapshot(b"s"));
+        let (_, offset) = records(&now(&hub, 0, b"unused").0);
+        let writer = {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(30));
+                for line in [&b"one"[..], b"two", b"three"] {
+                    hub.output(line);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        };
+        let started = Instant::now();
+        let poll = hub.poll(offset, Duration::from_secs(5), true, || {}, || false);
+        writer.join().unwrap();
+        assert_eq!(
+            records(&poll).0,
+            vec![Record::Output(b"one"), Record::Output(b"two"), Record::Output(b"three")]
+        );
+        assert!(started.elapsed() < Duration::from_millis(30) + LINGER_MAX + Duration::from_millis(200));
+    }
+
+    #[test]
+    fn without_coalescing_the_first_output_answers_alone() {
+        let hub = Arc::new(StreamHub::default());
+        hub.publish(snapshot(b"s"));
+        let (_, offset) = records(&now(&hub, 0, b"unused").0);
+        let writer = {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(30));
+                hub.output(b"one");
+                std::thread::sleep(Duration::from_millis(100));
+                hub.output(b"two");
+            })
+        };
+        let poll = hub.poll(offset, Duration::from_secs(5), false, || {}, || false);
+        assert_eq!(records(&poll).0, vec![Record::Output(b"one")]);
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn output_already_waiting_is_answered_without_lingering() {
+        let hub = StreamHub::default();
+        hub.publish(snapshot(b"s"));
+        let (_, offset) = records(&now(&hub, 0, b"unused").0);
+        hub.output(b"ready");
+        let poll = hub.poll(offset, Duration::from_secs(5), true, || {}, || false);
+        assert_eq!(records(&poll).0, vec![Record::Output(b"ready")]);
     }
 
     #[test]
@@ -596,6 +683,7 @@ mod tests {
         let poll = hub.poll(
             0,
             Duration::ZERO,
+            true,
             move || {
                 let engine = engine.clone();
                 std::thread::spawn(move || {
