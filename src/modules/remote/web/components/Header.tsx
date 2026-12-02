@@ -14,10 +14,34 @@ type Props = {
   tile?: ReactNode;
   back?: { label: string; run: () => void } | null;
   actions?: ReactNode;
+  /** Makes the title a button, with a chevron, that opens this. */
+  onTitle?: { label: string; run: () => void };
 };
 
 /** The header every view draws: back, a tile, title and status, actions. */
-export function ViewHeader({ title, subtitle, tile, back, actions }: Props) {
+export function ViewHeader({
+  title,
+  subtitle,
+  tile,
+  back,
+  actions,
+  onTitle,
+}: Props) {
+  const text = (
+    <>
+      <span className="r-header-title">
+        {onTitle ? (
+          <>
+            <span className="r-ellipsis">{title}</span>
+            <Icon name="chev" size={15} />
+          </>
+        ) : (
+          title
+        )}
+      </span>
+      {subtitle ? <span className="r-header-sub">{subtitle}</span> : null}
+    </>
+  );
   return (
     <header className="r-header">
       {back ? (
@@ -31,10 +55,19 @@ export function ViewHeader({ title, subtitle, tile, back, actions }: Props) {
         </button>
       ) : null}
       {tile ?? <DesktopTile />}
-      <div className="r-header-text">
-        <div className="r-header-title">{title}</div>
-        {subtitle ? <div className="r-header-sub">{subtitle}</div> : null}
-      </div>
+      {onTitle ? (
+        <button
+          type="button"
+          className="r-header-text r-header-button"
+          aria-label={onTitle.label}
+          aria-haspopup="dialog"
+          onClick={onTitle.run}
+        >
+          {text}
+        </button>
+      ) : (
+        <div className="r-header-text">{text}</div>
+      )}
       {actions}
     </header>
   );

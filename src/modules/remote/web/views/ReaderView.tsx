@@ -1,11 +1,13 @@
 import type {
+  RemoteReaderDeletePayload,
   RemoteReaderDocument,
   RemoteReaderListResult,
   RemoteReaderPreparePayload,
   RemoteReaderPrepareResult,
   RemoteReaderProgressPayload,
 } from "@/modules/remote/lib/protocol";
-import { RemoteApiError } from "@/modules/remote/web/api";
+import { type RemoteApi, RemoteApiError } from "@/modules/remote/web/api";
+import { BubbleMenu } from "@/modules/remote/web/components/ChatMenus";
 import { IconButton, ViewHeader } from "@/modules/remote/web/components/Header";
 import { Icon } from "@/modules/remote/web/components/Icon";
 import {
@@ -58,11 +60,25 @@ export default function ReaderView({ docId: initial, onClose }: Props) {
       key={docId}
       docId={docId}
       onLibrary={() => setDocId(null)}
+      onDeleted={() => {
+        if (initial === null) setDocId(null);
+        else onClose();
+      }}
       onClose={onClose}
     />
   ) : (
     <ReaderLibrary onOpen={setDocId} onClose={onClose} />
   );
+}
+
+/**
+ * Deletes a reading on the desktop. The phone's own player lets go of it
+ * first, so nothing keeps fetching audio that is about to disappear.
+ */
+async function deleteReading(api: RemoteApi, docId: string): Promise<void> {
+  if (companion.hasNativeReader()) companion.readerControl(`forget:${docId}`);
+  const payload: RemoteReaderDeletePayload = { docId };
+  await api.call("remote.reader.delete", payload);
 }
 
 function ReaderLibrary({
@@ -72,11 +88,13 @@ function ReaderLibrary({
   onOpen: (docId: string) => void;
   onClose: () => void;
 }) {
-  const { api } = useShell();
+  const { api, canWrite } = useShell();
   const [docs, setDocs] = useState<RemoteReaderListResult["documents"] | null>(
     null,
   );
   const [problem, setProblem] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   useEffect(() => {
     let stale = false;
     api
@@ -91,6 +109,19 @@ function ReaderLibrary({
       stale = true;
     };
   }, [api]);
+  const remove = async (docId: string) => {
+    setDeleting(true);
+    try {
+      await deleteReading(api, docId);
+      setDocs((current) => current?.filter((d) => d.docId !== docId) ?? null);
+      setConfirming(null);
+      setProblem(null);
+    } catch (error) {
+      setProblem(messageOf(error, "The reading was not deleted"));
+    } finally {
+      setDeleting(false);
+    }
+  };
   const now = Date.now();
   return (
     <div className="r-view r-reader">
@@ -113,35 +144,75 @@ function ReaderLibrary({
             Reader.
           </p>
         ) : null}
-        {docs?.map((doc) => (
-          <button
-            key={doc.docId}
-            type="button"
-            className="r-doc-row"
-            onClick={() => onOpen(doc.docId)}
-          >
-            <span className="r-menu-icon">
-              <Icon name="book" size={18} />
-            </span>
-            <span className="r-menu-text">
-              <strong>{doc.title}</strong>
-              <span>
-                {relativeAge(doc.updatedAt, now)} ·{" "}
-                {Math.round(
-                  documentProgress(doc.segmentIndex, doc.segments) * 100,
-                )}
-                % read
-              </span>
-            </span>
-            <span className="r-progress r-progress-small" aria-hidden="true">
-              <span
-                style={{
-                  width: `${documentProgress(doc.segmentIndex, doc.segments) * 100}%`,
-                }}
-              />
-            </span>
-          </button>
-        ))}
+        {docs?.map((doc) =>
+          confirming === doc.docId ? (
+            <div key={doc.docId} className="r-doc-item">
+              <div className="r-doc-confirm">
+                <span className="r-menu-text">
+                  <strong>Delete “{doc.title}”?</strong>
+                  <span>The reading and its audio leave the desktop.</span>
+                </span>
+                <button
+                  type="button"
+                  className="r-pill"
+                  onClick={() => setConfirming(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="r-pill r-pill-danger"
+                  disabled={deleting}
+                  onClick={() => void remove(doc.docId)}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div key={doc.docId} className="r-doc-item">
+              <button
+                type="button"
+                className="r-doc-row"
+                onClick={() => onOpen(doc.docId)}
+              >
+                <span className="r-menu-icon">
+                  <Icon name="book" size={18} />
+                </span>
+                <span className="r-menu-text">
+                  <strong>{doc.title}</strong>
+                  <span>
+                    {relativeAge(doc.updatedAt, now)} ·{" "}
+                    {Math.round(
+                      documentProgress(doc.segmentIndex, doc.segments) * 100,
+                    )}
+                    % read
+                  </span>
+                </span>
+                <span
+                  className="r-progress r-progress-small"
+                  aria-hidden="true"
+                >
+                  <span
+                    style={{
+                      width: `${documentProgress(doc.segmentIndex, doc.segments) * 100}%`,
+                    }}
+                  />
+                </span>
+              </button>
+              {canWrite ? (
+                <button
+                  type="button"
+                  className="r-icon-btn r-plain"
+                  aria-label={`Delete “${doc.title}”`}
+                  onClick={() => setConfirming(doc.docId)}
+                >
+                  <Icon name="trash" size={17} />
+                </button>
+              ) : null}
+            </div>
+          ),
+        )}
       </div>
     </div>
   );
@@ -150,15 +221,18 @@ function ReaderLibrary({
 function ReaderDocument({
   docId,
   onLibrary,
+  onDeleted,
   onClose,
 }: {
   docId: string;
   onLibrary: () => void;
+  onDeleted: () => void;
   onClose: () => void;
 }) {
   const { api, desktop, canWrite } = useShell();
   const [doc, setDoc] = useState<RemoteReaderDocument | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [current, setCurrent] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [native, setNative] = useState<{
@@ -396,7 +470,40 @@ function ReaderDocument({
           <IconButton icon="book" label="Reader library" onClick={onLibrary} />
         }
         back={{ label: "Back to Pi-Terax", run: onClose }}
+        actions={
+          canWrite ? (
+            <IconButton
+              icon="trash"
+              label="Delete this reading"
+              disabled={!doc}
+              onClick={() => setConfirmDelete(true)}
+            />
+          ) : null
+        }
       />
+      {confirmDelete && doc ? (
+        <BubbleMenu
+          author="Delete this reading?"
+          excerpt={doc.title}
+          onClose={() => setConfirmDelete(false)}
+          actions={[
+            {
+              icon: "trash",
+              label: "Delete",
+              detail: `Removes it and its audio from ${desktop.name}`,
+              run: () => {
+                audio.stop();
+                started.current = false;
+                void deleteReading(api, docId)
+                  .then(onDeleted)
+                  .catch((error) =>
+                    setProblem(messageOf(error, "The reading was not deleted")),
+                  );
+              },
+            },
+          ]}
+        />
+      ) : null}
       <div className="r-progress r-progress-top" aria-hidden="true">
         <span style={{ width: `${progress * 100}%` }} />
       </div>

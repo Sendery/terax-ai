@@ -8,6 +8,9 @@ import {
   messageText,
   modelBadge,
   newFinishedReplies,
+  sourceHost,
+  speechText,
+  toolStatus,
 } from "@/modules/remote/web/lib/chat";
 import { describe, expect, it } from "vitest";
 
@@ -67,16 +70,77 @@ describe("chat projection", () => {
     };
     expect(messageBlocks(message)).toEqual([
       { kind: "images", count: 2, key: "m:0" },
-      { kind: "text", text: "Look here", key: "m:2" },
+      { kind: "text", text: "Look \n\nhere", key: "m:2" },
       {
         kind: "tool",
         name: "bash",
         state: "waiting",
         summary: "rm -rf build",
         approvalId: "a1",
+        error: null,
         key: "m:5",
       },
     ]);
+  });
+
+  it("keeps reasoning, files and failed tools, and cites sources once at the end", () => {
+    const message: RemoteChatMessage = {
+      id: "m",
+      role: "assistant",
+      parts: [
+        { type: "reasoning", text: "Check the docs." },
+        { type: "source", url: "https://docs.rs/a", title: "a" },
+        { type: "text", text: "Done." },
+        { type: "source", url: "https://docs.rs/a", title: "a" },
+        { type: "file", mediaType: "application/pdf", name: "x.pdf" },
+        {
+          type: "tool",
+          name: "bash",
+          state: "output-error",
+          approvalId: null,
+          summary: "false",
+          error: "exit 1",
+        },
+      ],
+    };
+    expect(messageBlocks(message).map((b) => b.kind)).toEqual([
+      "reasoning",
+      "text",
+      "file",
+      "tool",
+      "sources",
+    ]);
+    const blocks = messageBlocks(message);
+    const sources = blocks[blocks.length - 1];
+    expect(sources).toMatchObject({ sources: [{ url: "https://docs.rs/a" }] });
+    expect(toolStatus("output-error")).toEqual({
+      label: "Failed",
+      tone: "err",
+    });
+    expect(sourceHost("https://www.example.com/x")).toBe("example.com");
+  });
+
+  it("reads Markdown aloud without its marks or code", () => {
+    const spoken = speechText(
+      [
+        "## Plan",
+        "",
+        "1. Run **the build** with `pnpm build`.",
+        "2. See [the docs](https://example.com).",
+        "",
+        "```bash",
+        "rm -rf node_modules",
+        "```",
+        "",
+        "| Name | Value |",
+        "| --- | --- |",
+        "| a | 1 |",
+      ].join("\n"),
+    );
+    expect(spoken).toContain("Plan");
+    expect(spoken).toContain("the build");
+    expect(spoken).toContain("the docs");
+    expect(spoken).not.toMatch(/\*\*|##|\]\(|```|rm -rf|---/);
   });
 
   it("finds replies that finished since the last look", () => {

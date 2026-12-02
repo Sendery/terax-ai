@@ -186,6 +186,8 @@ export type ReaderDeps = {
     label?: string,
   ) => Promise<void>;
   save: (docId: string) => Promise<void>;
+  /** Deletes the document and its audio; stops it first if it plays. */
+  remove: (docId: string) => Promise<void>;
 };
 
 export function createReaderCommands(deps: ReaderDeps): RemoteHandlers {
@@ -231,5 +233,10 @@ export function createReaderCommands(deps: ReaderDeps): RemoteHandlers {
     "remote.reader.document": document,
     "remote.reader.prepare": prepare,
     "remote.reader.progress": progress,
+    "remote.reader.delete": async (payload) => {
+      const { docId } = parseDocPayload(payload);
+      await deps.remove(docId);
+      return {};
+    },
   };
 }

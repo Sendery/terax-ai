@@ -35,6 +35,7 @@
     <string name="desktop_tunnel_failed">The tunnel could not be started.</string>
     <string name="desktop_page_error">The page could not be loaded: %1$s</string>
     <string name="desktop_renderer_gone">The web view stopped unexpectedly.</string>
+    <string name="no_app_for_link">No app on this phone can open that link.</string>
     <string name="log_empty">(no tailcat output)</string>
 
     <string name="reader_channel">Reader</string>

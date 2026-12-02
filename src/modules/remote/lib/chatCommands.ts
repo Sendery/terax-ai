@@ -19,6 +19,10 @@ import type {
 export const CHAT_MAX_MESSAGES = 60;
 export const CHAT_MAX_MODELS = 40;
 export const CHAT_TEXT_MAX_CHARS = 12_000;
+export const CHAT_REASONING_MAX_CHARS = 4_000;
+export const CHAT_TITLE_MAX_CHARS = 120;
+const TOOL_ERROR_MAX_CHARS = 400;
+const SOURCE_URL_MAX_CHARS = 2_000;
 export const CHAT_SEND_MAX_CHARS = 20_000;
 export const CHAT_MAX_IMAGES = 8;
 const SESSION_ID_MAX_CHARS = 128;
@@ -42,16 +46,26 @@ function toolPart(part: AnyPart): RemoteChatPart | null {
     state === "approval-requested" && typeof approval?.id === "string"
       ? approval.id
       : null;
+  const error =
+    state === "output-error" && typeof part.errorText === "string"
+      ? clip(part.errorText, TOOL_ERROR_MAX_CHARS)
+      : null;
   return {
     type: "tool",
     name,
     state,
     approvalId,
     summary: summarizeToolInput(name, part.input)?.text ?? null,
+    ...(error ? { error } : {}),
   };
 }
 
-/** One part as the phone shows it; reasoning, sources and steps are left out. */
+function stringField(part: AnyPart, key: string): string | null {
+  const value = part[key];
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/** One part as the phone shows it; step markers and data parts are left out. */
 export function projectChatPart(raw: unknown): RemoteChatPart | null {
   if (typeof raw !== "object" || raw === null) return null;
   const part = raw as AnyPart;
@@ -62,9 +76,28 @@ export function projectChatPart(raw: unknown): RemoteChatPart | null {
       ? { type: "text", text: clip(text, CHAT_TEXT_MAX_CHARS) }
       : null;
   }
+  if (part.type === "reasoning") {
+    const text = stringField(part, "text");
+    return text
+      ? { type: "reasoning", text: clip(text, CHAT_REASONING_MAX_CHARS) }
+      : null;
+  }
   if (part.type === "file") {
-    const mediaType = typeof part.mediaType === "string" ? part.mediaType : "";
-    return mediaType.startsWith("image/") ? { type: "image", mediaType } : null;
+    const mediaType = stringField(part, "mediaType") ?? "";
+    if (mediaType.startsWith("image/")) return { type: "image", mediaType };
+    const name = stringField(part, "filename");
+    return {
+      type: "file",
+      mediaType: mediaType || "application/octet-stream",
+      name: name ? clip(name, 120) : null,
+    };
+  }
+  if (part.type === "source-url") {
+    const url = stringField(part, "url");
+    if (!url || !/^https?:\/\//i.test(url) || url.length > SOURCE_URL_MAX_CHARS)
+      return null;
+    const title = stringField(part, "title");
+    return { type: "source", url, title: title ? clip(title, 160) : null };
   }
   return toolPart(part);
 }
@@ -224,6 +257,25 @@ export function parseApprovePayload(payload: unknown): {
   return { approvalId, approved: body.approved };
 }
 
+export function parseSessionPayload(payload: unknown): { sessionId: string } {
+  const sessionId = sessionIdOf(payloadObject(payload).sessionId);
+  if (!sessionId) invalid("sessionId is required");
+  return { sessionId };
+}
+
+export function parseRenamePayload(payload: unknown): {
+  sessionId: string;
+  title: string;
+} {
+  const body = payloadObject(payload);
+  const { sessionId } = parseSessionPayload(body);
+  const title = optionalString(body.title, "title", CHAT_TITLE_MAX_CHARS)
+    ?.replace(/\s+/g, " ")
+    .trim();
+  if (!title) invalid("title must not be empty");
+  return { sessionId, title };
+}
+
 export type ChatSnapshot = {
   sessions: { id: string; title: string; updatedAt: number }[];
   activeSessionId: string | null;
@@ -245,6 +297,9 @@ export type ChatDeps = {
   /** Makes the session the desktop's active one, resolving once it is. */
   switchSession: (sessionId: string) => Promise<void>;
   newSession: () => string;
+  renameSession: (sessionId: string, title: string) => void;
+  /** Stops the session if it runs and removes it with its messages. */
+  deleteSession: (sessionId: string) => void;
   /** Sends as the composer does and opens the chat on the desktop. */
   send: (sessionId: string, parts: unknown[]) => Promise<void>;
   stop: () => void;
@@ -369,5 +424,26 @@ export function createChatCommands(deps: ChatDeps): RemoteHandlers {
       return {};
     },
     "remote.chat.new": () => ({ sessionId: deps.newSession() }),
+    "remote.chat.switch": async (payload) => {
+      const { sessionId } = parseSessionPayload(payload);
+      if (!known(sessionId))
+        fail("command_failed", "That chat no longer exists");
+      await deps.switchSession(sessionId);
+      return { sessionId: deps.snapshot().activeSessionId };
+    },
+    "remote.chat.rename": (payload) => {
+      const { sessionId, title } = parseRenamePayload(payload);
+      if (!known(sessionId))
+        fail("command_failed", "That chat no longer exists");
+      deps.renameSession(sessionId, title);
+      return {};
+    },
+    "remote.chat.delete": (payload) => {
+      const { sessionId } = parseSessionPayload(payload);
+      if (!known(sessionId))
+        fail("command_failed", "That chat no longer exists");
+      deps.deleteSession(sessionId);
+      return { sessionId: deps.snapshot().activeSessionId };
+    },
   };
 }

@@ -182,6 +182,7 @@ function deps(overrides: Partial<ReaderDeps> = {}): ReaderDeps {
     moveCursor: vi.fn(async () => {}),
     addBookmark: vi.fn(async () => {}),
     save: vi.fn(async () => {}),
+    remove: vi.fn(async () => {}),
     ...overrides,
   };
 }
@@ -267,5 +268,22 @@ describe("createReaderCommands", () => {
       ok: true,
       value: { docId: DOC_ID, voiceKey: "voice1" },
     });
+  });
+
+  it("deletes a reading by a valid id only", async () => {
+    const d = deps();
+    const handlers = createReaderCommands(d);
+    expect(
+      await runRemoteHandler(handlers, "remote.reader.delete", {
+        docId: DOC_ID,
+      }),
+    ).toEqual({ ok: true, value: {} });
+    expect(d.remove).toHaveBeenCalledWith(DOC_ID);
+    expect(
+      await runRemoteHandler(handlers, "remote.reader.delete", {
+        docId: "../etc",
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_payload" } });
+    expect(d.remove).toHaveBeenCalledTimes(1);
   });
 });

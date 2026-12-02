@@ -89,10 +89,13 @@ Commands a device may send:
 | `remote.tabs` | no | `lib/tabsCommands.ts` |
 | `remote.chat.state` | no | `lib/chatCommands.ts` |
 | `remote.chat.send`, `remote.chat.configure`, `remote.chat.approve`, `remote.chat.stop`, `remote.chat.new` | yes | `lib/chatCommands.ts` |
+| `remote.chat.switch`, `remote.chat.rename`, `remote.chat.delete` | yes | `lib/chatCommands.ts` |
 | `remote.voice.speak` | no | `lib/voiceCommands.ts` |
 | `remote.voice.transcribe` | yes | `lib/voiceCommands.ts` |
 | `remote.reader.list`, `remote.reader.document` | no | `lib/readerCommands.ts` |
-| `remote.reader.open`, `remote.reader.prepare`, `remote.reader.progress` | yes | `lib/readerCommands.ts` |
+| `remote.reader.open`, `remote.reader.prepare`, `remote.reader.progress`, `remote.reader.delete` | yes | `lib/readerCommands.ts` |
+
+`remote.chat.state` sends each message as parts: Markdown text, collapsed reasoning, images and other files (by type and name, never their bytes), the web sources a reply cites (http and https only) and tool calls with their state and, when one failed, its error. The phone renders the Markdown with Streamdown, as the desktop does. A device that may type changes conversation with `remote.chat.switch`, so the chat it shows is the one Stop and Approve act on; a read-only device passes `sessionId` to `remote.chat.state` to read another conversation without opening it on the desktop.
 
 `remote.voice.speak`, `remote.voice.transcribe` and `remote.reader.prepare` may take up to 120 seconds to answer; every other command keeps the 15 second window.
 

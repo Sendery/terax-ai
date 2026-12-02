@@ -49,6 +49,9 @@ export const REMOTE_ONLY_COMMANDS = [
   "remote.chat.approve",
   "remote.chat.stop",
   "remote.chat.new",
+  "remote.chat.switch",
+  "remote.chat.rename",
+  "remote.chat.delete",
   "remote.voice.transcribe",
   "remote.voice.speak",
   "remote.reader.list",
@@ -56,6 +59,7 @@ export const REMOTE_ONLY_COMMANDS = [
   "remote.reader.document",
   "remote.reader.prepare",
   "remote.reader.progress",
+  "remote.reader.delete",
   "remote.terminal.attach",
 ] as const;
 
@@ -105,10 +109,14 @@ export const REMOTE_WRITE_COMMANDS: readonly RemoteCommand[] = [
   "remote.chat.approve",
   "remote.chat.stop",
   "remote.chat.new",
+  "remote.chat.switch",
+  "remote.chat.rename",
+  "remote.chat.delete",
   "remote.voice.transcribe",
   "remote.reader.open",
   "remote.reader.prepare",
   "remote.reader.progress",
+  "remote.reader.delete",
 ];
 
 /* ------------------------------------------------------------------------ */
@@ -176,9 +184,19 @@ export type RemoteTabsResult = {
 
 /* ------------------------- Pi-Terax chat (remote.chat.*) ---------------- */
 
+/**
+ * What the phone draws of a message. Text is Markdown as the model wrote it
+ * (GFM: tables, task lists, fenced code); the page renders it.
+ */
 export type RemoteChatPart =
   | { type: "text"; text: string }
+  /** The model's visible reasoning, shown collapsed. */
+  | { type: "reasoning"; text: string }
   | { type: "image"; mediaType: string }
+  /** Any other attachment: a PDF, a text file. */
+  | { type: "file"; mediaType: string; name: string | null }
+  /** A web source the reply cites; only http(s) URLs are sent. */
+  | { type: "source"; url: string; title: string | null }
   | {
       type: "tool";
       name: string;
@@ -186,6 +204,8 @@ export type RemoteChatPart =
       /** Set while the tool waits for the user. */
       approvalId: string | null;
       summary: string | null;
+      /** The tool's error, when its state is output-error. */
+      error?: string | null;
     };
 
 export type RemoteChatMessage = {
@@ -218,8 +238,21 @@ export type RemoteChatSendPayload = {
 /** remote.chat.configure */
 export type RemoteChatConfigurePayload = { agentId?: string; modelId?: string };
 /** remote.chat.approve */
-export type RemoteChatApprovePayload = { approvalId: string; approved: boolean };
+export type RemoteChatApprovePayload = {
+  approvalId: string;
+  approved: boolean;
+};
 /** remote.chat.new answers { sessionId }; remote.chat.stop answers {}. */
+/**
+ * remote.chat.switch makes a conversation the desktop's open one;
+ * remote.chat.delete removes it with its messages. Both answer
+ * RemoteChatSessionResult, the conversation open afterwards (deleting the
+ * last one leaves a new, empty one).
+ */
+export type RemoteChatSessionPayload = { sessionId: string };
+export type RemoteChatSessionResult = { sessionId: string | null };
+/** remote.chat.rename answers {}. */
+export type RemoteChatRenamePayload = { sessionId: string; title: string };
 
 /* ------------------------------- Voice ---------------------------------- */
 
@@ -277,6 +310,9 @@ export type RemoteReaderProgressPayload = {
   segmentIndex: number;
   mark?: { label?: string };
 };
+
+/** remote.reader.delete: removes a reading and its audio; answers {}. */
+export type RemoteReaderDeletePayload = { docId: string };
 
 /* ---------------------- Desktop peers (docs/remote-peers.md) ------------ */
 /*                                                                          */

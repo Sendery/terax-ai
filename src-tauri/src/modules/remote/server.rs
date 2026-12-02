@@ -91,10 +91,11 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
         "remote.terminal.input" => (EVENT_REMOTE_COMMAND, true),
         "remote.chat.send" | "remote.chat.configure" => (EVENT_REMOTE_COMMAND, true),
         "remote.chat.approve" | "remote.chat.stop" => (EVENT_REMOTE_COMMAND, true),
-        "remote.chat.new" => (EVENT_REMOTE_COMMAND, true),
+        "remote.chat.new" | "remote.chat.switch" => (EVENT_REMOTE_COMMAND, true),
+        "remote.chat.rename" | "remote.chat.delete" => (EVENT_REMOTE_COMMAND, true),
         "remote.voice.transcribe" => (EVENT_REMOTE_COMMAND, true),
         "remote.reader.open" | "remote.reader.prepare" => (EVENT_REMOTE_COMMAND, true),
-        "remote.reader.progress" => (EVENT_REMOTE_COMMAND, true),
+        "remote.reader.progress" | "remote.reader.delete" => (EVENT_REMOTE_COMMAND, true),
         _ => return None,
     };
     Some(CommandRoute { event, write })
@@ -856,10 +857,14 @@ mod tests {
             "remote.chat.approve",
             "remote.chat.stop",
             "remote.chat.new",
+            "remote.chat.switch",
+            "remote.chat.rename",
+            "remote.chat.delete",
             "remote.voice.transcribe",
             "remote.reader.open",
             "remote.reader.prepare",
             "remote.reader.progress",
+            "remote.reader.delete",
         ] {
             let route = classify_command(command).unwrap_or_else(|| panic!("{command} must be allowed"));
             assert!(route.write, "{command}");

@@ -85,6 +85,14 @@ class ReaderModelTest {
     }
 
     @Test
+    fun parsesForgetOnlyForADocumentId() {
+        assertEquals(ReaderOp.Forget("0123456789ab"), ReaderOp.parse("forget:0123456789ab"))
+        assertNull(ReaderOp.parse("forget:"))
+        assertNull(ReaderOp.parse("forget:../../etc"))
+        assertNull(ReaderOp.parse("forget:0123456789abcdef"))
+    }
+
+    @Test
     fun headsetTapsMapToActions() {
         assertNull(ReaderOp.forTaps(0))
         assertEquals(ReaderOp.Toggle, ReaderOp.forTaps(1))

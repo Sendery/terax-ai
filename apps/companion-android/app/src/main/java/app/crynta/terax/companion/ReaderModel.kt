@@ -81,11 +81,19 @@ sealed class ReaderOp {
     object Mark : ReaderOp()
     object CycleSpeed : ReaderOp()
     data class Speed(val speed: Float) : ReaderOp()
+    /** The reading was deleted on the desktop: stop it if it is the one playing. */
+    data class Forget(val docId: String) : ReaderOp()
 
     companion object {
+        private val DOC_ID = Regex("^[0-9a-f]{12}$")
+
         fun parse(op: String?): ReaderOp? {
             val value = op?.trim()?.lowercase() ?: return null
             return when {
+                value.startsWith("forget:") -> {
+                    val docId = value.removePrefix("forget:")
+                    if (DOC_ID.matches(docId)) Forget(docId) else null
+                }
                 value == "pause" -> Pause
                 value == "resume" || value == "play" -> Resume
                 value == "toggle" -> Toggle

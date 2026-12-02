@@ -40,7 +40,7 @@ function refusal(run: () => unknown): string {
 }
 
 describe("projectChatPart", () => {
-  it("keeps text and image files and drops what the phone does not show", () => {
+  it("keeps text, reasoning, files and sources and drops step markers", () => {
     expect(projectChatPart({ type: "text", text: "hi" })).toEqual({
       type: "text",
       text: "hi",
@@ -54,11 +54,46 @@ describe("projectChatPart", () => {
       }),
     ).toEqual({ type: "image", mediaType: "image/png" });
     expect(
-      projectChatPart({ type: "file", mediaType: "text/plain", url: "x" }),
+      projectChatPart({
+        type: "file",
+        mediaType: "application/pdf",
+        filename: "spec.pdf",
+        url: "data:application/pdf;base64,SECRET",
+      }),
+    ).toEqual({ type: "file", mediaType: "application/pdf", name: "spec.pdf" });
+    expect(projectChatPart({ type: "reasoning", text: "hmm" })).toEqual({
+      type: "reasoning",
+      text: "hmm",
+    });
+    expect(projectChatPart({ type: "reasoning", text: " " })).toBeNull();
+    expect(
+      projectChatPart({
+        type: "source-url",
+        sourceId: "1",
+        url: "https://example.com/a",
+        title: "Example",
+      }),
+    ).toEqual({
+      type: "source",
+      url: "https://example.com/a",
+      title: "Example",
+    });
+    expect(
+      projectChatPart({ type: "source-url", url: "javascript:alert(1)" }),
     ).toBeNull();
-    expect(projectChatPart({ type: "reasoning", text: "hmm" })).toBeNull();
     expect(projectChatPart({ type: "step-start" })).toBeNull();
     expect(projectChatPart(null)).toBeNull();
+  });
+
+  it("sends a failed tool's error", () => {
+    expect(
+      projectChatPart({
+        type: "tool-bash",
+        state: "output-error",
+        input: { command: "false" },
+        errorText: "exit 1",
+      }),
+    ).toMatchObject({ state: "output-error", error: "exit 1" });
   });
 
   it("describes tool calls with their approval id only while waiting", () => {
@@ -243,6 +278,8 @@ function deps(overrides: Partial<ChatDeps> = {}): ChatDeps {
     models: () => [{ id: "m1", label: "M1", provider: "P" }],
     switchSession: vi.fn(async () => {}),
     newSession: () => "s3",
+    renameSession: vi.fn(),
+    deleteSession: vi.fn(),
     send: vi.fn(async () => {}),
     stop: vi.fn(),
     respondToApproval: vi.fn(() => true),
@@ -386,5 +423,64 @@ describe("createChatCommands", () => {
     expect(
       await runRemoteHandler(handlers, "remote.unknown", undefined),
     ).toBeNull();
+  });
+
+  it("switches, renames and deletes only known conversations", async () => {
+    let active = "s1";
+    const d = deps({
+      snapshot: () => ({
+        sessions: [
+          { id: "s1", title: "One", updatedAt: 1 },
+          { id: "s2", title: "Two", updatedAt: 2 },
+        ],
+        activeSessionId: active,
+        selectedModelId: "m1",
+        status: "idle",
+        error: null,
+      }),
+      switchSession: vi.fn(async (id: string) => {
+        active = id;
+      }),
+      deleteSession: vi.fn(() => {
+        active = "s2";
+      }),
+    });
+    const handlers = createChatCommands(d);
+    expect(
+      await runRemoteHandler(handlers, "remote.chat.switch", {
+        sessionId: "s2",
+      }),
+    ).toEqual({ ok: true, value: { sessionId: "s2" } });
+    expect(
+      await runRemoteHandler(handlers, "remote.chat.switch", {
+        sessionId: "gone",
+      }),
+    ).toMatchObject({ ok: false });
+
+    expect(
+      await runRemoteHandler(handlers, "remote.chat.rename", {
+        sessionId: "s1",
+        title: "  Release notes  ",
+      }),
+    ).toEqual({ ok: true, value: {} });
+    expect(d.renameSession).toHaveBeenCalledWith("s1", "Release notes");
+    expect(
+      await runRemoteHandler(handlers, "remote.chat.rename", {
+        sessionId: "s1",
+        title: "   ",
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_payload" } });
+
+    expect(
+      await runRemoteHandler(handlers, "remote.chat.delete", {
+        sessionId: "s1",
+      }),
+    ).toEqual({ ok: true, value: { sessionId: "s2" } });
+    expect(d.deleteSession).toHaveBeenCalledWith("s1");
+    expect(
+      await runRemoteHandler(handlers, "remote.chat.delete", {
+        sessionId: "../x",
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_payload" } });
   });
 });

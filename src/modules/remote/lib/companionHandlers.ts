@@ -116,6 +116,9 @@ function chatHandlers(): RemoteHandlers {
       }
     },
     newSession: () => useChatStore.getState().newSession(),
+    renameSession: (id, title) =>
+      useChatStore.getState().renameSession(id, title),
+    deleteSession: (id) => useChatStore.getState().deleteSession(id),
     send: async (sessionId, parts) => {
       const store = useChatStore.getState();
       store.patchAgentMeta({ hitStepCap: false, compactionNotice: null });
@@ -374,6 +377,11 @@ function readerHandlers(): RemoteHandlers {
       );
     },
     save: async (docId) => (await player()).saveNow(docId),
+    remove: async (docId) => {
+      await (await player()).deleteReaderDocs([docId]);
+      for (const key of summaries.keys())
+        if (key.startsWith(`${docId}:`)) summaries.delete(key);
+    },
   });
 }
 

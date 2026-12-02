@@ -194,6 +194,14 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
         }
     }
 
+    private fun openExternal(url: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (e: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(this, R.string.no_app_for_link, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun openHome() {
         startActivity(
             Intent(this, MainActivity::class.java)
@@ -463,7 +471,10 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
     private inner class TunnelClient(private val gen: Int, private val port: Int) : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
             val url = request?.url ?: return true
-            return !isTunnelUrl(url, port)
+            if (isTunnelUrl(url, port)) return false
+            // A link in a Pi-Terax reply: the phone's browser opens it, the page stays.
+            if (request.hasGesture() && isExternalLink(url)) openExternal(url)
+            return true
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
@@ -501,5 +512,15 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
 
         private fun isTunnelUrl(url: Uri?, port: Int): Boolean =
             url != null && "http".equals(url.scheme, ignoreCase = true) && url.host == TUNNEL_HOST && url.port == port
+
+        /** Web and mail links only; nothing that could reach the tunnel or an app's private scheme. */
+        internal fun isExternalLink(url: Uri): Boolean {
+            val scheme = url.scheme?.lowercase() ?: return false
+            return when (scheme) {
+                "https", "http" -> !url.host.isNullOrBlank() && url.host != TUNNEL_HOST
+                "mailto" -> true
+                else -> false
+            }
+        }
     }
 }

@@ -142,8 +142,13 @@ class ReaderService : Service() {
     }
 
     private fun perform(op: ReaderOp) {
+        if (op is ReaderOp.Forget) {
+            if (request?.docId == op.docId) stopReading()
+            return
+        }
         val current = player ?: return
         when (op) {
+            is ReaderOp.Forget -> Unit
             ReaderOp.Pause -> {
                 resumeOnFocusGain = false
                 current.pause()

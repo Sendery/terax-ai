@@ -2,7 +2,9 @@ import type {
   RemoteChatApprovePayload,
   RemoteChatConfigurePayload,
   RemoteChatMessage,
+  RemoteChatRenamePayload,
   RemoteChatSendPayload,
+  RemoteChatSessionPayload,
   RemoteChatState,
   RemoteReaderOpenPayload,
   RemoteReaderOpenResult,
@@ -19,6 +21,7 @@ import {
   BubbleMenu,
 } from "@/modules/remote/web/components/ChatMenus";
 import { ChatMessage } from "@/modules/remote/web/components/ChatMessage";
+import { ConversationSheet } from "@/modules/remote/web/components/ConversationSheet";
 import {
   ConnectionLine,
   IconButton,
@@ -38,6 +41,7 @@ import {
   modelBadge,
   newFinishedReplies,
   STATUS_LABEL,
+  speechText,
 } from "@/modules/remote/web/lib/chat";
 import { copyText } from "@/modules/remote/web/lib/clipboard";
 import { readJson, writeJson } from "@/modules/remote/web/lib/storage";
@@ -74,6 +78,13 @@ export default function PiView({ active }: { active: boolean }) {
   const [menuFor, setMenuFor] = useState<RemoteChatMessage | null>(null);
   const [agentMenu, setAgentMenu] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [conversations, setConversations] = useState(false);
+  /**
+   * A conversation a read-only device looks at without opening it on the
+   * desktop. A device that may type switches the desktop instead, so the
+   * chat it shows is always the one Stop and Approve act on.
+   */
+  const [viewId, setViewId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const readAllKey = `${shell.storeKey}:read-all`;
   const [readAll, setReadAll] = useState(
@@ -90,7 +101,7 @@ export default function PiView({ active }: { active: boolean }) {
 
   const speak = useCallback(
     (message: RemoteChatMessage) => {
-      const text = messageText(message);
+      const text = speechText(messageText(message));
       if (!text) return;
       void audio.play(message.id, async () => {
         const payload: RemoteSpeakPayload = { text };
@@ -106,7 +117,12 @@ export default function PiView({ active }: { active: boolean }) {
 
   const load = useCallback(async () => {
     try {
-      const next = await api.call<RemoteChatState>("remote.chat.state", {});
+      const next = await api.call<RemoteChatState>(
+        "remote.chat.state",
+        viewId ? { sessionId: viewId } : {},
+      );
+      // A conversation deleted elsewhere falls back to the desktop's own.
+      if (viewId && next.sessionId !== viewId) setViewId(null);
       setState(next);
       setProblem(null);
       const fresh = newFinishedReplies(next, seen.current);
@@ -116,7 +132,7 @@ export default function PiView({ active }: { active: boolean }) {
     } catch (error) {
       setProblem(messageOf(error, "Pi-Terax is not reachable"));
     }
-  }, [api, readAll, speak]);
+  }, [api, readAll, speak, viewId]);
   const poll = usePolling(
     load,
     active ? chatPollMs(state?.status ?? null) : chatPollMs(null) * 2,
@@ -197,6 +213,59 @@ export default function PiView({ active }: { active: boolean }) {
     }
   };
 
+  /** A new conversation on screen: old replies there are not "new". */
+  const showConversation = (sessionId: string | null) => {
+    setViewId(sessionId);
+    seen.current = null;
+    following.current = true;
+    audio.stop();
+    poll();
+  };
+
+  const newConversation = () =>
+    void run(async () => {
+      await api.call("remote.chat.new", {});
+      showConversation(null);
+    }, "No new conversation");
+
+  const selectConversation = (sessionId: string) => {
+    if (!canWrite) {
+      showConversation(sessionId);
+      return;
+    }
+    const payload: RemoteChatSessionPayload = { sessionId };
+    void run(async () => {
+      await api.call("remote.chat.switch", payload);
+      showConversation(null);
+    }, "That conversation did not open");
+  };
+
+  const renameConversation = async (sessionId: string, title: string) => {
+    const payload: RemoteChatRenamePayload = { sessionId, title };
+    try {
+      await api.call("remote.chat.rename", payload);
+      poll();
+      return true;
+    } catch (error) {
+      setProblem(messageOf(error, "Not renamed"));
+      return false;
+    }
+  };
+
+  const deleteConversation = async (sessionId: string) => {
+    const payload: RemoteChatSessionPayload = { sessionId };
+    try {
+      await api.call("remote.chat.delete", payload);
+      if (sessionId === state?.sessionId) showConversation(null);
+      else poll();
+      setNotice("Conversation deleted");
+      return true;
+    } catch (error) {
+      setProblem(messageOf(error, "Not deleted"));
+      return false;
+    }
+  };
+
   const toggleReadAll = () => {
     setReadAll((on) => {
       writeJson(readAllKey, !on);
@@ -217,18 +286,32 @@ export default function PiView({ active }: { active: boolean }) {
     .filter(Boolean)
     .join(" · ");
   const busy = state ? isBusy(state.status) : false;
+  const conversation =
+    state?.sessions.find((s) => s.id === state.sessionId) ?? null;
+  const title = conversation?.title.trim() || (state ? "New chat" : "Pi-Terax");
+  const lastId = state?.messages[state.messages.length - 1]?.id;
 
   return (
     <div className="r-view">
       <ViewHeader
-        title="Pi-Terax"
+        title={title}
+        onTitle={
+          state
+            ? {
+                label: `Conversation: ${title}. Open the list of conversations`,
+                run: () => setConversations(true),
+              }
+            : undefined
+        }
         tile={
           <span className="r-tile r-tile-pi" aria-hidden="true">
             π
           </span>
         }
         subtitle={
-          <ConnectionLine extra={`${shell.desktop.name} · as Terax AI`} />
+          <ConnectionLine
+            extra={`Pi-Terax · ${shell.desktop.name}${viewId ? " · not open on the desktop" : ""}`}
+          />
         }
         back={
           shell.goHome
@@ -268,6 +351,7 @@ export default function PiView({ active }: { active: boolean }) {
               author={author}
               audio={audio.state}
               canWrite={canWrite}
+              streaming={busy && message.id === lastId}
               onMenu={setMenuFor}
               onApprove={approve}
               onToggleAudio={audio.toggle}
@@ -397,19 +481,27 @@ export default function PiView({ active }: { active: boolean }) {
           canWrite={canWrite}
           onAgent={(agentId) => configure({ agentId })}
           onModel={(modelId) => configure({ modelId })}
-          onNewChat={() =>
-            void run(async () => {
-              await api.call("remote.chat.new", {});
-              seen.current = null;
-            }, "No new conversation")
-          }
+          onNewChat={newConversation}
           onClose={() => setAgentMenu(false)}
+        />
+      ) : null}
+      {conversations && state ? (
+        <ConversationSheet
+          sessions={state.sessions}
+          currentId={state.sessionId}
+          desktopName={shell.desktop.name}
+          canWrite={canWrite}
+          onSelect={selectConversation}
+          onNew={newConversation}
+          onRename={renameConversation}
+          onDelete={deleteConversation}
+          onClose={() => setConversations(false)}
         />
       ) : null}
       {menuFor ? (
         <BubbleMenu
           author={author}
-          excerpt={messageText(menuFor)}
+          excerpt={speechText(messageText(menuFor))}
           onClose={() => setMenuFor(null)}
           actions={[
             {

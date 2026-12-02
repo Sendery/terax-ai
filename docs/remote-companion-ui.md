@@ -37,7 +37,7 @@ method is optional for the page, which must keep working in a plain browser.
 | `appearance(): string` | JSON `{mode: "dark"\|"light"\|"system", followDesktop: boolean, theme: string, accent: string\|null, uiFont: string, monoFont: string, textScale: number}` |
 | `desktop(): string` | JSON `{id, name, color, icon}` of the connection as the user customised it |
 | `readerPlay(json)` | Hands a reading to the native player: `{docId, title, voiceKey, speed, start, segments: [{index, key, text}]}`. URLs are built by the shell from its forward port and token. |
-| `readerControl(op)` | `"pause"`, `"resume"`, `"next"`, `"previous"`, `"stop"`, or `"speed:<percent>"` |
+| `readerControl(op)` | `"pause"`, `"resume"`, `"next"`, `"previous"`, `"stop"`, `"speed:<percent>"`, or `"forget:<docId>"` (the reading was deleted: stop it if it is the one playing) |
 | `openHome()` | Back to the connections screen |
 | `appVersion(): string` | The companion's own version (`BuildConfig.VERSION_NAME`), for example `0.9.0-dev.33` |
 
@@ -48,6 +48,9 @@ is set when the user marked the spot from the headset or the lock screen.
 Microphone (`getUserMedia`) and the file chooser (`<input type=file
 accept="image/*" capture>`) work through the WebView: the shell grants
 `RECORD_AUDIO` and opens the camera or gallery.
+
+A tapped link to anything but the tunnel (http, https or mailto) opens in the
+phone's browser; the page stays where it was.
 
 ## Releases
 
