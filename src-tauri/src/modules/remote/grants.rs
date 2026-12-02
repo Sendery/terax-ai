@@ -1,4 +1,4 @@
-//! Which engine sessions a device may read frames from and type into. A grant
+//! Which engine sessions a device may follow and type into. A grant
 //! is recorded when a `remote.terminal.attach` answer passes through the
 //! bridge. Only the webview knows whether the pane is still public, so a grant
 //! older than `RECHECK_AFTER` is confirmed with the webview again before use.

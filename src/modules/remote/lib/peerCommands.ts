@@ -11,7 +11,7 @@ import type { RemoteTerminalAttachResult } from "./protocol";
 
 /**
  * What a desktop peer (docs/remote-peers.md) may do beyond a phone: attach a
- * pane to mirror its engine frames, and open, split, close, focus, rename and
+ * pane to replicate its terminal, and open, split, close, focus, rename and
  * colour terminals and tabs. Every command acts only on what `remote.tabs`
  * shows a device: public terminal tabs. Registry writes are checked here and
  * then run by the registry itself; a shell command is never carried along.

@@ -2,12 +2,16 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { RemotePaneLayout } from "@/modules/remote/lib/protocol";
 import { type ShortcutHandlers, useGlobalShortcuts } from "@/modules/shortcuts";
+import type { ReplicaStatus } from "@/modules/terminal/gl/engineSession";
 import { NativeTerminalSurface } from "@/modules/terminal/NativeTerminalSurface";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { type ReactNode, useCallback, useMemo } from "react";
-import type { FrameStreamStatus, PeerError, RemotePeer } from "../lib/native";
+import { getNativeLeaf } from "@/modules/terminal/gl/nativeLeafRegistry";
+import { listen } from "@tauri-apps/api/event";
+import { type ReactNode, useCallback, useEffect, useMemo } from "react";
+import type { PeerError, RemotePeer } from "../lib/native";
 import { activePeer, useRemotePeers } from "../lib/peerStore";
+import { remoteLeafId } from "../lib/replicaPane";
 import {
   remoteActions,
   shownTab,
@@ -20,7 +24,7 @@ import { RemoteTerminalPane } from "./RemoteTerminalPane";
 /**
  * A remote Terax in place of the local workspace: the host's shown tab, its
  * split layout and its terminals, with banners for every state the peer can
- * be in. Only the shown tab streams frames.
+ * be in. Only the shown tab follows its terminals.
  */
 export function RemoteWorkspace() {
   const peer = useRemotePeers(activePeer);
@@ -51,11 +55,27 @@ export function RemoteWorkspace() {
   );
   useGlobalShortcuts(shortcuts);
 
+  useEffect(() => {
+    // Only a debug build's self-test hook emits this (host.rs).
+    let disposed = false;
+    let stop: (() => void) | null = null;
+    void listen<string>("terax:remote-peer-test-type", (event) => {
+      void typeIntoShownPane(event.payload);
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, []);
+
   const onInputError = useCallback(
     (error: PeerError) => setNotice(writeRefusal(error)),
     [setNotice],
   );
-  const onPeerLost = useCallback((_status: FrameStreamStatus) => {
+  const onPeerLost = useCallback((_status: ReplicaStatus) => {
     void useRemotePeers.getState().refresh();
   }, []);
 
@@ -95,7 +115,6 @@ export function RemoteWorkspace() {
                   peerId={peer.id}
                   leafId={leaf}
                   focused={leaf === leafId}
-                  canInput={!readOnly}
                   onFocus={focusLeaf}
                   onInputError={onInputError}
                   onPeerLost={onPeerLost}
@@ -107,6 +126,23 @@ export function RemoteWorkspace() {
       </div>
     </div>
   );
+}
+
+/** Types a line into the shown remote pane as its keyboard would. */
+async function typeIntoShownPane(text: string): Promise<void> {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const peerId = useRemotePeers.getState().activePeerId;
+    const leafId = useRemoteView.getState().leafId;
+    const leaf =
+      peerId && leafId !== null
+        ? getNativeLeaf(remoteLeafId(peerId, leafId))
+        : undefined;
+    if (leaf && leaf.id !== null && !leaf.exited) {
+      await leaf.submit(text);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 function PaneTree({

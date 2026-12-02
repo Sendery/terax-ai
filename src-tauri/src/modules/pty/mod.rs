@@ -7,9 +7,12 @@ mod da_filter;
 pub mod engine;
 pub mod gterm;
 pub mod peer;
+#[cfg(feature = "ghostty-engine")]
+pub mod replica;
 mod session;
 #[cfg(feature = "ghostty-engine")]
 mod retained;
+pub mod wire;
 pub(crate) mod shell_init;
 
 use std::collections::HashMap;
@@ -35,6 +38,10 @@ pub struct PtyState {
     // and `gterm_*` id names exactly one thing.
     #[cfg(feature = "ghostty-engine")]
     bench: std::sync::Mutex<HashMap<u32, gterm::BenchSession>>,
+    // Engine sessions that replicate a desktop peer's terminal (`replica.rs`).
+    // Their core is in `cores` like any other.
+    #[cfg(feature = "ghostty-engine")]
+    replicas: std::sync::Mutex<HashMap<u32, Arc<replica::ReplicaLink>>>,
 }
 
 impl Default for PtyState {
@@ -46,6 +53,8 @@ impl Default for PtyState {
             next_id: AtomicU32::new(1),
             #[cfg(feature = "ghostty-engine")]
             bench: std::sync::Mutex::new(HashMap::new()),
+            #[cfg(feature = "ghostty-engine")]
+            replicas: std::sync::Mutex::new(HashMap::new()),
         }
     }
 }
@@ -71,6 +80,38 @@ impl PtyState {
     fn close_core(&self, id: u32) -> Option<retained::CoreOwner> {
         let slot = self.cores.write().unwrap().remove(&id);
         slot.and_then(|slot| slot.close())
+    }
+
+    #[cfg(feature = "ghostty-engine")]
+    pub(crate) fn is_replica(&self, id: u32) -> bool {
+        self.replica(id).is_some()
+    }
+
+    #[cfg(feature = "ghostty-engine")]
+    fn replica(&self, id: u32) -> Option<Arc<replica::ReplicaLink>> {
+        self.replicas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&id)
+            .cloned()
+    }
+
+    /// Forgets a replica and stops what follows its peer.
+    #[cfg(feature = "ghostty-engine")]
+    fn close_replica(&self, id: u32) -> bool {
+        let link = self
+            .replicas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&id);
+        link.map(|link| link.close()).is_some()
+    }
+
+    /// Closes a replica nobody will close through `pty_close`.
+    #[cfg(feature = "ghostty-engine")]
+    pub(crate) fn discard_replica(&self, id: u32) {
+        drop(self.close_core(id));
+        self.close_replica(id);
     }
 
     fn allocate_id(&self) -> u32 {
@@ -152,16 +193,18 @@ pub fn pty_write(
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("pty_write: expected raw body".to_string());
     };
-    let session = state
-        .sessions
-        .read()
-        .unwrap()
-        .get(&id)
-        .cloned()
-        .ok_or_else(|| {
-            log::warn!("pty_write: unknown id={id}");
-            "no session".to_string()
-        })?;
+    let session = state.sessions.read().unwrap().get(&id).cloned();
+    #[cfg(feature = "ghostty-engine")]
+    if session.is_none() {
+        // A replica's input goes to the host it follows.
+        if let Some(link) = state.replica(id) {
+            return link.write(bytes);
+        }
+    }
+    let session = session.ok_or_else(|| {
+        log::warn!("pty_write: unknown id={id}");
+        "no session".to_string()
+    })?;
     // Bind to a local so the MutexGuard temporary drops before `session` —
     // see rustc note on tail-expression temporary drop order.
     let result = session
@@ -246,7 +289,7 @@ pub async fn pty_close(state: tauri::State<'_, PtyState>, id: u32) -> Result<(),
                 );
             })
             .expect("spawn pty drop thread");
-    } else if !gterm::close_bench(&state, id) {
+    } else if !gterm::close_bench(&state, id) && !close_replica(&state, id) {
         log::debug!("pty_close: unknown id={id}");
     }
     #[cfg(feature = "ghostty-engine")]
@@ -377,11 +420,36 @@ pub fn pty_close_all(state: tauri::State<PtyState>) -> Result<usize, String> {
             }
         }).expect("spawn terminal core drop thread");
     }
+    #[cfg(feature = "ghostty-engine")]
+    {
+        let ids: Vec<u32> = state
+            .replicas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
+            .copied()
+            .collect();
+        for id in ids {
+            state.close_replica(id);
+        }
+    }
     let count = count + gterm::close_all_bench(&state);
     if count > 0 {
         log::info!("pty_close_all: reaped {count} orphaned session(s)");
     }
     Ok(count)
+}
+
+fn close_replica(state: &PtyState, id: u32) -> bool {
+    #[cfg(feature = "ghostty-engine")]
+    {
+        state.close_replica(id)
+    }
+    #[cfg(not(feature = "ghostty-engine"))]
+    {
+        let _ = (state, id);
+        false
+    }
 }
 
 #[tauri::command]

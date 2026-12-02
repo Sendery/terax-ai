@@ -1,25 +1,36 @@
 import { cn } from "@/lib/utils";
-import { nativePaneLayout } from "@/modules/terminal/gl/nativeSurface";
-import { useNativeTerminalSurface } from "@/modules/terminal/gl/nativeSurfaceContext";
-import { useEffect, useRef, useState } from "react";
-import type { FrameStreamStatus, PeerError } from "../lib/native";
+import type { RemoteTerminalAttachResult } from "@/modules/remote/lib/protocol";
 import {
-  bindRemoteInput,
-  type RemoteInputBinding,
-} from "../lib/remoteInputBinding";
-import { RemoteSession, type RemoteSessionState } from "../lib/remoteSession";
+  EngineSession,
+  type ReplicaStatus,
+} from "@/modules/terminal/gl/engineSession";
+import {
+  getNativeLeaf,
+  takeNativeLeaf,
+} from "@/modules/terminal/gl/nativeLeafRegistry";
+import type { OpenNative } from "@/modules/terminal/gl/nativeLeafSession";
+import { NativeTerminalPane } from "@/modules/terminal/NativeTerminalPane";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type PeerError, peerCommand, peerErrorMessage } from "../lib/native";
+import {
+  ENDED_MESSAGE,
+  INITIAL_REPLICA_STATE,
+  type ReplicaPaneState,
+  remoteLeafId,
+  replicaStep,
+} from "../lib/replicaPane";
 
 type Props = {
   peerId: string;
+  /** The host's leaf id. */
   leafId: number;
   focused: boolean;
-  canInput: boolean;
   onFocus: (leafId: number) => void;
   onInputError: (error: PeerError) => void;
-  onPeerLost: (status: FrameStreamStatus) => void;
+  onPeerLost: (status: ReplicaStatus) => void;
 };
 
-const PHASE_TEXT: Record<RemoteSessionState["phase"], string | null> = {
+const PHASE_TEXT: Record<ReplicaPaneState["phase"], string | null> = {
   attaching: "Connecting to the terminal…",
   live: null,
   retrying: "Reconnecting…",
@@ -28,111 +39,139 @@ const PHASE_TEXT: Record<RemoteSessionState["phase"], string | null> = {
 };
 
 /**
- * One terminal of the remote Terax: the host's engine frames drawn by this
- * window's renderer, at the host's grid size, and input sent back to it.
+ * One terminal of the remote Terax: a replica of the host's terminal in an
+ * ordinary native pane, so scrollback, selection, copy, search, links and
+ * the IME work as they do locally. The replica's grid is the host's; a
+ * larger pane leaves room around it and a smaller one clips it.
  */
 export function RemoteTerminalPane({
   peerId,
   leafId,
   focused,
-  canInput,
   onFocus,
   onInputError,
   onPeerLost,
 }: Props) {
-  const surface = useNativeTerminalSurface();
-  const renderer = surface?.renderer ?? null;
-  const rootRef = surface?.root;
-  const subscribeLayout = surface?.subscribeLayout;
-  const host = useRef<HTMLDivElement>(null);
-  const binding = useRef<RemoteInputBinding | null>(null);
-  const [state, setState] = useState<RemoteSessionState>({
-    phase: "attaching",
-    message: null,
-    grid: null,
-  });
-  const latest = useRef({ canInput, onInputError, onPeerLost });
-  latest.current = { canInput, onInputError, onPeerLost };
+  const localLeaf = useMemo(
+    () => remoteLeafId(peerId, leafId),
+    [peerId, leafId],
+  );
+  const [view, setView] = useState<ReplicaPaneState>(INITIAL_REPLICA_STATE);
+  const state = useRef<ReplicaPaneState>(INITIAL_REPLICA_STATE);
+  const latest = useRef({ onInputError, onPeerLost });
+  latest.current = { onInputError, onPeerLost };
+  const reattach = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    const element = host.current;
-    const root = rootRef?.current;
-    if (!renderer || !element || !subscribeLayout || !root) return;
-    let disposed = false;
-    let frame = 0;
-    const session = new RemoteSession(peerId, leafId, renderer, {
-      onState: (next) => {
-        if (!disposed) setState(next);
-      },
-      onInputError: (error) => latest.current.onInputError(error),
-      onPeerLost: (status) => latest.current.onPeerLost(status),
-    });
-    const measure = () => {
-      frame = 0;
-      if (disposed) return;
-      const box = element.getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) {
-        session.setRect({ x: 0, y: 0, width: 0, height: 0 });
-        return;
+  const update = useCallback((next: ReplicaPaneState) => {
+    state.current = next;
+    setView(next);
+  }, []);
+
+  const onStatus = useCallback(
+    (status: ReplicaStatus) => {
+      const step = replicaStep(state.current, status);
+      update(step.state);
+      const effect = step.effect;
+      switch (effect.kind) {
+        case "reattach":
+          if (reattach.current) clearTimeout(reattach.current);
+          reattach.current = setTimeout(() => {
+            reattach.current = null;
+            void getNativeLeaf(localLeaf)
+              ?.respawn()
+              .catch(() => {});
+          }, effect.delayMs);
+          return;
+        case "peerLost":
+          latest.current.onPeerLost(effect.status);
+          return;
+        case "inputError":
+          latest.current.onInputError(effect.error);
+          return;
+        case "none":
+          return;
       }
-      session.setRect(
-        nativePaneLayout(box, root.getBoundingClientRect(), renderer.cellSize)
-          .rect,
-      );
-    };
-    const schedule = () => {
-      if (!frame && !disposed) frame = requestAnimationFrame(measure);
-    };
-    const resize = new ResizeObserver(schedule);
-    resize.observe(element);
-    const unsubscribe = subscribeLayout(schedule);
-    measure();
-    binding.current = bindRemoteInput(element, renderer, {
-      send: (event) => session.send(event),
-      grid: () => session.grid,
-      canInput: () => latest.current.canInput,
-      onFocus: (has) => {
-        session.setFocused(has);
-        if (has) onFocus(leafId);
-      },
-    });
-    session.setFocused(false);
-    session.start();
-    return () => {
-      disposed = true;
-      if (frame) cancelAnimationFrame(frame);
-      resize.disconnect();
-      unsubscribe();
-      binding.current?.dispose();
-      binding.current = null;
-      session.dispose();
-    };
-  }, [peerId, leafId, renderer, rootRef, subscribeLayout, onFocus]);
+    },
+    [localLeaf, update],
+  );
 
-  useEffect(() => {
-    if (focused && canInput) binding.current?.focus();
-  }, [focused, canInput]);
+  const openSession = useMemo<OpenNative>(
+    () => async (renderer, options) => {
+      try {
+        const attached = await peerCommand<RemoteTerminalAttachResult>(
+          peerId,
+          "remote.terminal.attach",
+          { leafId },
+        );
+        return await EngineSession.openReplica(renderer, {
+          peerId,
+          session: attached.session,
+          cols: attached.cols,
+          rows: attached.rows,
+          colors: options.colors,
+          cursorBlink: options.cursorBlink,
+          scrollbackRows: options.scrollbackRows,
+          observer: options.observer,
+          onStatus,
+        });
+      } catch (error) {
+        update({
+          ...state.current,
+          phase: "unavailable",
+          message: peerErrorMessage(error),
+        });
+        throw error;
+      }
+    },
+    [peerId, leafId, onStatus, update],
+  );
+
+  useEffect(
+    () => () => {
+      if (reattach.current) clearTimeout(reattach.current);
+      reattach.current = null;
+      // A local leaf outlives its view on purpose; a remote one closes with
+      // its pane, which stops following the host.
+      void takeNativeLeaf(localLeaf)
+        ?.dispose()
+        .catch(() => {});
+    },
+    [localLeaf],
+  );
+
+  const onExit = useCallback(() => {
+    if (state.current.phase !== "unavailable")
+      update({ ...state.current, phase: "ended", message: ENDED_MESSAGE });
+  }, [update]);
 
   const overlay =
-    state.phase === "ended" || state.phase === "unavailable"
-      ? state.message
-      : PHASE_TEXT[state.phase];
+    view.phase === "ended" || view.phase === "unavailable"
+      ? view.message
+      : PHASE_TEXT[view.phase];
 
   return (
     <div
-      ref={host}
       data-remote-leaf={leafId}
       className={cn(
         "relative h-full w-full overflow-hidden rounded-md",
         focused && "ring-1 ring-inset ring-primary/35",
       )}
+      onPointerDownCapture={() => onFocus(leafId)}
+      onFocusCapture={() => onFocus(leafId)}
     >
+      <NativeTerminalPane
+        leafId={localLeaf}
+        visible
+        focused={focused}
+        openSession={openSession}
+        onExit={onExit}
+      />
       {overlay ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <span
             className={cn(
               "rounded-md bg-card/85 px-3 py-1.5 text-xs shadow-sm",
-              state.phase === "unavailable"
+              view.phase === "unavailable"
                 ? "text-destructive"
                 : "text-muted-foreground",
             )}
@@ -141,8 +180,8 @@ export function RemoteTerminalPane({
           </span>
         </div>
       ) : null}
-      {state.phase === "retrying" && state.message ? (
-        <span className="sr-only">{state.message}</span>
+      {view.phase === "retrying" && view.message ? (
+        <span className="sr-only">{view.message}</span>
       ) : null}
     </div>
   );

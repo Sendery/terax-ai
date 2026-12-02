@@ -142,7 +142,8 @@ export const NativeTerminalPane = forwardRef<
       report(new Error("Terminal leaf has a different owner."));
       return;
     }
-    const owner = existing ?? new NativeLeafSession(config);
+    const owner =
+      existing ?? new NativeLeafSession(config, latest.current.openSession);
     if (!existing) registerNativeLeaf(leafId, owner);
     controller.current = owner;
     adapter.current = owner;

@@ -2,10 +2,7 @@
 
 use super::{PeerError, PeerView, RemoteStatus};
 use serde_json::Value;
-use tauri::{
-    ipc::{Channel, Response},
-    AppHandle,
-};
+use tauri::AppHandle;
 
 const UNSUPPORTED: &str = "Remote access is not available on this platform yet";
 
@@ -96,24 +93,5 @@ pub fn disconnect(_app: &AppHandle, _id: &str) -> Result<PeerView, PeerError> {
 pub fn command(_app: &AppHandle, _id: &str, _command: &str, _payload: Value) -> Result<Value, PeerError> {
     peers_unsupported()
 }
-
-pub fn input(_app: &AppHandle, _id: &str, _session: u64, _events: Value) -> Result<(), PeerError> {
-    peers_unsupported()
-}
-
-pub fn frames_subscribe(
-    _app: &AppHandle,
-    _id: &str,
-    _session: u64,
-    _after: u64,
-    _frames: Channel<Response>,
-    _status: Channel<Value>,
-) -> Result<u64, PeerError> {
-    peers_unsupported()
-}
-
-pub fn frames_unsubscribe(_app: &AppHandle, _subscription: u64) {}
-
-pub fn frames_reset(_app: &AppHandle, _subscription: u64) {}
 
 pub fn shutdown_peers(_app: &AppHandle) {}

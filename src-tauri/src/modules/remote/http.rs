@@ -359,10 +359,10 @@ mod tests {
     #[test]
     fn keeps_the_query_apart_from_the_path() {
         let request = parse(
-            b"GET /api/terminal/7/frames?after=12&wait=25000#frag HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            b"GET /api/terminal/7/stream?after=12&wait=25000#frag HTTP/1.1\r\nHost: localhost\r\n\r\n",
         )
         .expect("valid request");
-        assert_eq!(request.path, "/api/terminal/7/frames");
+        assert_eq!(request.path, "/api/terminal/7/stream");
         assert_eq!(request.query, "after=12&wait=25000");
         assert_eq!(request.query_param("after"), Some("12"));
         assert_eq!(request.query_param("wait"), Some("25000"));

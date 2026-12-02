@@ -278,25 +278,27 @@ export type RemoteReaderProgressPayload = {
 
 /* ---------------------- Desktop peers (docs/remote-peers.md) ------------ */
 /*                                                                          */
-/* A second Terax pairs as a device of kind "desktop" and mirrors this one: */
-/* it draws the same engine frames and sends the same input events.        */
+/* A second Terax pairs as a device of kind "desktop" and replicates this   */
+/* one's terminals: it runs its own terminal fed the bytes this terminal    */
+/* parses, and sends back the bytes its own encoder produced.               */
 /*                                                                          */
 /*   remote.terminal.attach   JSON command (frontend), grants the session  */
-/*   GET  /api/terminal/<session>/frames?after=<seq>&wait=<ms>             */
-/*        binary, long-poll (wait <= 25000): zero or more frames, each a   */
-/*        u32 little-endian length followed by one frame in the engine's   */
-/*        own frameCodec format. After an attach, a gap or a lost baseline */
-/*        the first frame is a full frame. Header X-Terax-Seq: last seq.   */
-/*        204 when nothing changed within wait; 410 when the session ended.*/
+/*   GET  /api/terminal/<session>/stream?after=<offset>&wait=<ms>          */
+/*        binary, long-poll (wait <= 25000): zero or more records, each a  */
+/*        u8 type, a u32 little-endian length and that many bytes (see     */
+/*        RemoteStreamRecordType). `after` omitted, 0, or no longer in the */
+/*        host's log (about 2 MiB) gets a snapshot first. Header           */
+/*        X-Terax-Offset: the next `after`. 204 when nothing changed       */
+/*        within wait; 410 when the session ended.                         */
 /*   POST /api/terminal/<session>/input   JSON RemoteTerminalInput[];      */
-/*        needs Can type. Applied as if typed on the host. At most 256     */
-/*        events and 64 KiB per request. Answers {ok: true}.               */
+/*        needs Can type. The bytes are written to the PTY as typed. At    */
+/*        most 256 chunks, 48 KiB decoded and a 64 KiB body per request.   */
+/*        Answers {ok: true}.                                               */
 /*                                                                          */
 /* Both routes accept only a session this device attached, while its pane  */
 /* is still public and open: 403 not_attached means attach again, 410 that  */
-/* the session ended. One frame subscriber per device and session; `after`  */
-/* omitted or 0 asks for a full frame, and a wrong `after` (a lost answer)  */
-/* restarts from one. The seq in each frame header is the mirror's own.     */
+/* the session ended. Offsets count bytes of the record stream and only    */
+/* grow; a client keeps no state but the last offset.                       */
 /* ------------------------------------------------------------------------ */
 
 export type RemoteDeviceKind = "phone" | "desktop";
@@ -314,29 +316,37 @@ export type RemoteTerminalAttachPayload = { leafId: number };
 export type RemoteTerminalAttachResult = {
   leafId: number;
   tabId: number;
-  /** The engine session id on the host; only valid for the frame routes. */
+  /** The engine session id on the host; only valid for the terminal routes. */
   session: number;
   cols: number;
   rows: number;
 };
 
-/** One input event, the same shapes the local engine session takes. */
-export type RemoteTerminalInput =
-  | {
-      kind: "key";
-      event: {
-        code: string;
-        text?: string;
-        action?: "press" | "release" | "repeat";
-        mods?: number;
-        consumedMods?: number;
-        unshifted?: string;
-        legacyShiftEnter?: boolean;
-      };
-    }
-  | { kind: "paste"; text: string }
-  | { kind: "scroll"; delta: number }
-  | { kind: "focus"; focused: boolean };
+/** Bytes the client's replica encoded (keys, paste, focus, mouse), base64. */
+export type RemoteTerminalInput = { kind: "bytes"; data: string };
+
+/** The `u8` type of a record of `/api/terminal/<session>/stream`. */
+export const RemoteStreamRecordType = {
+  /** A JSON line (`RemoteStreamSnapshotHeader`), `\n`, then VT bytes that
+   *  rebuild the terminal, history included, in an empty one of that size. */
+  snapshot: 1,
+  /** Bytes the host's terminal parsed, in order. */
+  output: 2,
+  /** JSON `{cols, rows}`: the host's grid changed here. */
+  resize: 3,
+  /** JSON `{code}`: the session ended; `code` is null when unknown. */
+  exit: 4,
+} as const;
+
+export type RemoteStreamSnapshotHeader = {
+  cols: number;
+  rows: number;
+  /** The stream offset the snapshot stands for. */
+  offset: number;
+  /** Only the alternate screen was serialized; returning to the primary
+   *  screen comes with a new snapshot. */
+  alt: boolean;
+};
 
 /**
  * Keys a phone keyboard cannot type, as the bytes a terminal expects. Arrows

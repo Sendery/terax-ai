@@ -39,7 +39,7 @@ const MAX_ASSET_NAME_BYTES: usize = 160;
 /// Tauri answers an unknown asset with the main window's `index.html`; the
 /// remote page carries this marker so that fallback is never served for it.
 const PAGE_MARKER: &[u8] = b"name=\"terax-remote\"";
-/// Long polls a bridge holds at once; past this a frame poll answers at once,
+/// Long polls a bridge holds at once; past this a stream poll answers at once,
 /// so slow polls never take every connection from ordinary requests.
 const MAX_LONG_POLLS: usize = 32;
 const ATTACH_COMMAND: &str = "remote.terminal.attach";
@@ -282,8 +282,8 @@ fn route(app: &AppHandle, request: &Request, stop: &AtomicBool) -> Response {
                 return not_found();
             };
             match (method, part) {
-                ("GET", TerminalPart::Frames) => match authenticated(app, request) {
-                    Ok(device) => terminal_frames(app, &device, session, request, stop),
+                ("GET", TerminalPart::Stream) => match authenticated(app, request) {
+                    Ok(device) => terminal_stream(app, &device, session, request, stop),
                     Err(response) => response,
                 },
                 ("POST", TerminalPart::Input) if is_json(request) => {
@@ -467,16 +467,16 @@ fn ui_failure(err: &pi::ProtocolError) -> Response {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TerminalPart {
-    Frames,
+    Stream,
     Input,
 }
 
-/// `/api/terminal/<session>/frames|input`, the session a plain decimal id.
+/// `/api/terminal/<session>/stream|input`, the session a plain decimal id.
 fn terminal_route(path: &str) -> Option<(u32, TerminalPart)> {
     let rest = path.strip_prefix("/api/terminal/")?;
     let (id, part) = rest.split_once('/')?;
     let part = match part {
-        "frames" => TerminalPart::Frames,
+        "stream" => TerminalPart::Stream,
         "input" => TerminalPart::Input,
         _ => return None,
     };
@@ -494,12 +494,13 @@ fn parse_decimal(text: &str) -> Option<u32> {
     text.parse().ok()
 }
 
-/// `after` and `wait` of a frame poll: wait in milliseconds, at most 25 s.
-fn frame_query(request: &Request) -> Result<(Option<u32>, Duration), Response> {
+/// `after` (a stream offset, 0 or absent for none yet) and `wait` (in
+/// milliseconds, at most 25 s) of a stream poll.
+fn stream_query(request: &Request) -> Result<(u64, Duration), Response> {
     let bad = |what: &str| Response::error(400, "bad_request", &format!("{what} must be a number"));
     let after = match request.query_param("after") {
-        None => None,
-        Some(value) => Some(parse_decimal(value).ok_or_else(|| bad("after"))?),
+        None => 0,
+        Some(value) => parse_offset(value).ok_or_else(|| bad("after"))?,
     };
     let wait = match request.query_param("wait") {
         None => Duration::ZERO,
@@ -508,11 +509,22 @@ fn frame_query(request: &Request) -> Result<(Option<u32>, Duration), Response> {
     Ok((after, wait.min(peer::MAX_WAIT)))
 }
 
+fn parse_offset(text: &str) -> Option<u64> {
+    if text.is_empty()
+        || text.len() > 19
+        || (text.len() > 1 && text.starts_with('0'))
+        || !text.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    text.parse().ok()
+}
+
 /// Whether `device` may use `session` now. A grant older than a few seconds
 /// is confirmed with the webview, which alone knows whether the pane is still
-/// public; a pane that turned private or closed loses its grant here. Frame
-/// polls skip the open check so the last frames still reach the viewer; the
-/// mirror answers `Gone` after them.
+/// public; a pane that turned private or closed loses its grant here. Stream
+/// polls skip the open check so the last records still reach the peer; the
+/// stream answers `Gone` after them.
 fn authorize_session(
     app: &AppHandle,
     device: &devices::Device,
@@ -567,17 +579,6 @@ impl Drop for LongPoll {
     }
 }
 
-/// Length-prefixed frames: a u32 little-endian length, then the frame.
-fn frame_body(frames: &[Vec<u8>]) -> Vec<u8> {
-    let total = frames.iter().map(|frame| frame.len() + 4).sum();
-    let mut body = Vec::with_capacity(total);
-    for frame in frames {
-        body.extend_from_slice(&(frame.len() as u32).to_le_bytes());
-        body.extend_from_slice(frame);
-    }
-    body
-}
-
 fn binary(status: u16, body: Vec<u8>) -> Response {
     Response {
         status,
@@ -589,14 +590,14 @@ fn binary(status: u16, body: Vec<u8>) -> Response {
     }
 }
 
-fn terminal_frames(
+fn terminal_stream(
     app: &AppHandle,
     device: &devices::Device,
     session: u32,
     request: &Request,
     stop: &AtomicBool,
 ) -> Response {
-    let (after, wait) = match frame_query(request) {
+    let (after, wait) = match stream_query(request) {
         Ok(query) => query,
         Err(response) => return response,
     };
@@ -611,16 +612,16 @@ fn terminal_frames(
         stop.load(Ordering::SeqCst)
             || host::grant_check(app, &device.id, session) == grants::Check::Missing
     };
-    let polled = peer::poll_frames(&app.state::<PtyState>(), session, &device.id, after, wait, cancel);
+    let polled = peer::poll_stream(&app.state::<PtyState>(), session, after, wait, cancel);
     drop(slot);
     match polled {
-        peer::FramePoll::Frames { seq, frames } => {
-            let mut response = binary(200, frame_body(&frames));
-            response.extra_headers.push(("X-Terax-Seq", seq.to_string()));
+        peer::StreamPoll::Records { body, offset } => {
+            let mut response = binary(200, body);
+            response.extra_headers.push(("X-Terax-Offset", offset.to_string()));
             response
         }
-        peer::FramePoll::Unchanged => binary(204, Vec::new()),
-        peer::FramePoll::Gone => {
+        peer::StreamPoll::Unchanged => binary(204, Vec::new()),
+        peer::StreamPoll::Gone => {
             host::grants_end_session(app, session);
             Response::error(410, "session_ended", "The terminal session ended")
         }
@@ -631,8 +632,8 @@ fn terminal_input(app: &AppHandle, device: &devices::Device, session: u32, reque
     if !device.write {
         return Response::error(403, "read_only", "This device is paired as read-only");
     }
-    let events = match peer::parse_input(&request.body) {
-        Ok(events) => events,
+    let bytes = match peer::parse_input(&request.body) {
+        Ok(bytes) => bytes,
         Err(peer::InputError::Invalid(message)) => {
             return Response::error(400, "invalid_payload", &message)
         }
@@ -641,7 +642,7 @@ fn terminal_input(app: &AppHandle, device: &devices::Device, session: u32, reque
     if let Err(response) = authorize_session(app, device, session, true) {
         return response;
     }
-    match peer::apply_input(&app.state::<PtyState>(), session, events) {
+    match peer::write_input(&app.state::<PtyState>(), session, &bytes) {
         Ok(()) => Response::json(200, &json!({ "ok": true })),
         Err(peer::InputError::Invalid(message)) => Response::error(400, "invalid_payload", &message),
         Err(peer::InputError::Gone) => {
@@ -863,8 +864,8 @@ mod tests {
     #[test]
     fn terminal_routes_take_a_plain_session_id() {
         assert_eq!(
-            terminal_route("/api/terminal/42/frames"),
-            Some((42, TerminalPart::Frames))
+            terminal_route("/api/terminal/42/stream"),
+            Some((42, TerminalPart::Stream))
         );
         assert_eq!(
             terminal_route("/api/terminal/4294967295/input"),
@@ -874,14 +875,15 @@ mod tests {
             "/api/terminal/",
             "/api/terminal/42",
             "/api/terminal/42/",
-            "/api/terminal/42/frames/x",
-            "/api/terminal/042/frames",
-            "/api/terminal/-1/frames",
-            "/api/terminal/+1/frames",
-            "/api/terminal/4294967296/frames",
-            "/api/terminal/abc/frames",
+            "/api/terminal/42/stream/x",
+            "/api/terminal/42/frames",
+            "/api/terminal/042/stream",
+            "/api/terminal/-1/stream",
+            "/api/terminal/+1/stream",
+            "/api/terminal/4294967296/stream",
+            "/api/terminal/abc/stream",
             "/api/terminal/1/other",
-            "/api/terminal/1%2F/frames",
+            "/api/terminal/1%2F/stream",
         ] {
             assert_eq!(terminal_route(path), None, "{path}");
         }
@@ -890,7 +892,7 @@ mod tests {
     fn poll_request(query: &str) -> Request {
         Request {
             method: "GET".to_string(),
-            path: "/api/terminal/1/frames".to_string(),
+            path: "/api/terminal/1/stream".to_string(),
             query: query.to_string(),
             headers: Vec::new(),
             body: Vec::new(),
@@ -899,29 +901,27 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_poll_waits_at_most_twenty_five_seconds() {
-        let parsed = |query: &str| frame_query(&poll_request(query)).ok();
-        assert_eq!(parsed(""), Some((None, Duration::ZERO)));
-        assert_eq!(parsed("after=7&wait=1500"), Some((Some(7), Duration::from_millis(1500))));
-        assert_eq!(parsed("wait=600000"), Some((None, peer::MAX_WAIT)));
-        for query in ["after=-1", "after=x", "wait=1.5", "wait=", "after=99999999999"] {
-            let response = frame_query(&poll_request(query)).expect_err(query);
+    fn a_stream_poll_takes_a_wide_offset_and_waits_at_most_twenty_five_seconds() {
+        let parsed = |query: &str| stream_query(&poll_request(query)).ok();
+        assert_eq!(parsed(""), Some((0, Duration::ZERO)));
+        assert_eq!(parsed("after=7&wait=1500"), Some((7, Duration::from_millis(1500))));
+        assert_eq!(
+            parsed("after=99999999999"),
+            Some((99_999_999_999, Duration::ZERO)),
+            "offsets outgrow u32"
+        );
+        assert_eq!(parsed("wait=600000"), Some((0, peer::MAX_WAIT)));
+        for query in [
+            "after=-1",
+            "after=x",
+            "after=07",
+            "after=99999999999999999999",
+            "wait=1.5",
+            "wait=",
+        ] {
+            let response = stream_query(&poll_request(query)).expect_err(query);
             assert_eq!(response.status, 400, "{query}");
         }
-    }
-
-    #[test]
-    fn frames_are_length_prefixed_in_order() {
-        let body = frame_body(&[vec![1, 2, 3], Vec::new(), vec![9; 5]]);
-        assert_eq!(
-            body,
-            [
-                &[3, 0, 0, 0, 1, 2, 3][..],
-                &[0, 0, 0, 0][..],
-                &[5, 0, 0, 0, 9, 9, 9, 9, 9][..],
-            ]
-            .concat()
-        );
     }
 
     #[test]

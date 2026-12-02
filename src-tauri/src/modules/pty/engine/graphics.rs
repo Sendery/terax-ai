@@ -184,21 +184,6 @@ impl GraphicsSnapshot {
     }
 
     pub fn capture(&mut self, term: &Terminal<'_, '_>, full: bool) -> Result<Option<&[u8]>, Error> {
-        self.encode(term, full, true)
-    }
-
-    /// Every visible image and placement, without recording them as sent, so
-    /// the local pane's next frame still uploads what it has not seen.
-    pub fn peek(&mut self, term: &Terminal<'_, '_>) -> Result<Option<&[u8]>, Error> {
-        self.encode(term, true, false)
-    }
-
-    fn encode(
-        &mut self,
-        term: &Terminal<'_, '_>,
-        full: bool,
-        commit: bool,
-    ) -> Result<Option<&[u8]>, Error> {
         let storage = match term.kitty_graphics() {
             Ok(value) => value,
             Err(_) if !self.active => return Ok(None),
@@ -352,11 +337,9 @@ impl GraphicsSnapshot {
         }
         self.out.extend_from_slice(&uploads);
         self.out.extend_from_slice(&placements);
-        if commit {
-            self.visible = next_visible;
-            self.generation = storage_generation;
-            self.active = true;
-        }
+        self.visible = next_visible;
+        self.generation = storage_generation;
+        self.active = true;
         Ok(Some(&self.out))
     }
 }

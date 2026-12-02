@@ -196,7 +196,7 @@ pub fn spawn(
         OutputSink::Engine { on_frame, colors, cursor_blink, scrollback_rows, slot, on_failure, on_state, on_clipboard } => {
             let token = shell_token.take().ok_or("native shell marker is missing")?;
             let agent_detector = AgentDetector::with_shell_token(token.as_str().to_owned());
-            let engine = start_engine(cols, rows, engine::EngineOptions { appearance: engine::Appearance { colors, cursor_blink }, scrollback_rows: Some(scrollback_rows) }, engine::ShellConfig { token, blocks }, on_frame, on_state, writer.clone())?;
+            let engine = start_engine(cols, rows, engine::EngineOptions { appearance: engine::Appearance { colors, cursor_blink }, scrollback_rows: Some(scrollback_rows), replica: false }, engine::ShellConfig { token, blocks }, on_frame, on_state, writer.clone())?;
             if let Some(channel) = on_clipboard {
                 engine.handle.on_clipboard(move || channel.send(1).is_ok());
             }
@@ -615,6 +615,8 @@ fn run_engine_pipeline(
                     false
                 }
             };
+            // Peers following the session read it in the exit record.
+            core.handle.stream_exit_code(code);
             let finished = core.finish().is_ok() && core.handle.failure().is_none();
             let healthy = reader_drained && finished;
             let action = slot.finish_process(healthy);

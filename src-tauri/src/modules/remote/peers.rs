@@ -25,10 +25,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{
-    ipc::{Channel, Response},
-    AppHandle, Emitter, Manager,
-};
+use tauri::{ipc::Channel, AppHandle, Emitter, Manager};
 
 const EVENT_CHANGED: &str = "terax:remote-peers-changed";
 const STORE_VERSION: u32 = 1;
@@ -49,10 +46,14 @@ const HEALTHY_FOR: Duration = Duration::from_secs(15);
 const STARTUP_GRACE: Duration = Duration::from_secs(20);
 const FAILURES_BEFORE_RESTART: u32 = 3;
 const LAST_SEEN_GRANULARITY_MS: u64 = 60_000;
-const FRAMES_WAIT_MS: u64 = 25_000;
-const FRAMES_READ_TIMEOUT: Duration = Duration::from_secs(35);
+const STREAM_WAIT_MS: u64 = 25_000;
+const STREAM_READ_TIMEOUT: Duration = Duration::from_secs(35);
 const MAX_JSON_REQUEST: usize = 64 * 1024;
-const MAX_INPUT_EVENTS: usize = 256;
+/// Raw input bytes per request: base64 and JSON keep the body under the
+/// host's 64 KiB cap.
+const INPUT_CHUNK_BYTES: usize = 32 * 1024;
+/// Input a replica may have waiting for the host before typing is refused.
+const MAX_PENDING_INPUT: usize = 1024 * 1024;
 const DEFAULT_PEER_NAME: &str = "Remote Terax";
 
 /* ------------------------------ store ----------------------------------- */
@@ -246,8 +247,8 @@ pub struct PeerState {
 struct Inner {
     store: Option<PeerStore>,
     conns: HashMap<String, Conn>,
-    subs: HashMap<u64, Arc<Subscription>>,
-    next_sub: u64,
+    /// What follows each replica's peer, by replica id.
+    subs: HashMap<u32, Arc<Subscription>>,
 }
 
 struct Conn {
@@ -271,15 +272,26 @@ impl Drop for Conn {
     }
 }
 
+/// The threads that follow one replica's host session: its stream and its
+/// input. Stopped when the replica closes or its peer disconnects.
 struct Subscription {
     peer: String,
     stop: AtomicBool,
-    reset: AtomicBool,
     stream: Mutex<Option<TcpStream>>,
+    input: InputQueue,
 }
 
 impl Subscription {
-    /// Breaks the poll in flight, so a stop or a reset applies at once.
+    fn new(peer: &str) -> Self {
+        Self {
+            peer: peer.to_string(),
+            stop: AtomicBool::new(false),
+            stream: Mutex::new(None),
+            input: InputQueue::default(),
+        }
+    }
+
+    /// Breaks the poll in flight, so a stop applies at once.
     fn interrupt(&self) {
         if let Ok(stream) = self.stream.lock() {
             if let Some(stream) = stream.as_ref() {
@@ -291,6 +303,53 @@ impl Subscription {
     fn halt(&self) {
         self.stop.store(true, Ordering::SeqCst);
         self.interrupt();
+        self.input.close();
+    }
+}
+
+/// Bytes a replica's encoder produced, waiting for the host in order.
+#[derive(Default)]
+struct InputQueue {
+    pending: Mutex<(Vec<u8>, bool)>,
+    ready: std::sync::Condvar,
+}
+
+impl InputQueue {
+    fn push(&self, bytes: &[u8]) -> Result<(), String> {
+        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        if pending.1 {
+            return Err("The remote terminal is closed".to_string());
+        }
+        if pending.0.len() + bytes.len() > MAX_PENDING_INPUT {
+            return Err("The remote Terax is not taking input fast enough".to_string());
+        }
+        pending.0.extend_from_slice(bytes);
+        drop(pending);
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    /// The next bytes to send, at most `INPUT_CHUNK_BYTES`; None once closed.
+    fn take(&self) -> Option<Vec<u8>> {
+        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if pending.1 {
+                return None;
+            }
+            if !pending.0.is_empty() {
+                let end = pending.0.len().min(INPUT_CHUNK_BYTES);
+                return Some(pending.0.drain(..end).collect());
+            }
+            pending = self
+                .ready
+                .wait(pending)
+                .unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    fn close(&self) {
+        self.pending.lock().unwrap_or_else(|p| p.into_inner()).1 = true;
+        self.ready.notify_all();
     }
 }
 
@@ -514,7 +573,7 @@ pub fn remove(app: &AppHandle, id: &str) -> Result<(), PeerError> {
     Ok(())
 }
 
-/// Stops the forward and every frame subscription of one peer.
+/// Stops the forward and every replica stream of one peer.
 fn drop_connection(inner: &mut Inner, id: &str) {
     inner.conns.remove(id);
     inner.subs.retain(|_, sub| {
@@ -1011,20 +1070,21 @@ pub fn command(app: &AppHandle, id: &str, command: &str, payload: Value) -> Resu
         .map_err(|_| PeerError::new("protocol", "The remote Terax sent a reply this Terax does not understand"))
 }
 
-/// `POST /api/terminal/<session>/input`: a batch of input events.
-pub fn input(app: &AppHandle, id: &str, session: u64, events: Value) -> Result<(), PeerError> {
-    let count = events.as_array().map(Vec::len).ok_or_else(|| {
-        PeerError::new("invalid", "Input events must be a list")
-    })?;
-    if count == 0 {
-        return Ok(());
-    }
-    if count > MAX_INPUT_EVENTS {
-        return Err(PeerError::new("invalid", "Too many input events in one batch"));
-    }
-    let body = serde_json::to_vec(&events).map_err(|e| PeerError::new("invalid", e.to_string()))?;
+/// `[{kind: "bytes", data: <base64>}]`, the body of `/input`.
+fn input_body(bytes: &[u8]) -> Vec<u8> {
+    use base64::Engine as _;
+    serde_json::to_vec(&json!([{
+        "kind": "bytes",
+        "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+    }]))
+    .unwrap_or_default()
+}
+
+/// `POST /api/terminal/<session>/input`: bytes the replica encoded.
+fn input(app: &AppHandle, id: &str, session: u64, bytes: &[u8]) -> Result<(), PeerError> {
+    let body = input_body(bytes);
     if body.len() > MAX_JSON_REQUEST {
-        return Err(PeerError::new("invalid", "The input batch is larger than 64 KiB"));
+        return Err(PeerError::new("invalid", "The input is larger than 64 KiB"));
     }
     let path = format!("/api/terminal/{session}/input");
     let response = call(
@@ -1043,15 +1103,15 @@ pub fn input(app: &AppHandle, id: &str, session: u64, events: Value) -> Result<(
     }
 }
 
-/* --------------------------- frame streams ------------------------------ */
+/* -------------------------- terminal replicas --------------------------- */
 
-/// What the frame stream tells the webview besides the frames themselves.
-fn status_event(kind: &str, message: Option<&str>) -> Value {
-    json!({ "kind": kind, "message": message })
+/// What a replica's stream tells the webview besides the terminal itself.
+fn status_event(kind: &str, code: Option<&str>, message: Option<&str>) -> Value {
+    json!({ "kind": kind, "code": code, "message": message })
 }
 
 enum Poll {
-    Frames { frames: Vec<Vec<u8>>, seq: Option<u64> },
+    Records { body: Vec<u8>, offset: u64 },
     Unchanged,
     Ended,
     Revoked,
@@ -1059,22 +1119,16 @@ enum Poll {
     Retry(String),
 }
 
-fn poll_frames(
-    sub: &Subscription,
-    port: u16,
-    token: &str,
-    session: u64,
-    after: u64,
-) -> Poll {
-    let path = format!("/api/terminal/{session}/frames?after={after}&wait={FRAMES_WAIT_MS}");
-    let stream = match peer_http::connect(port, FRAMES_READ_TIMEOUT) {
+fn poll_stream(sub: &Subscription, port: u16, token: &str, session: u64, after: u64) -> Poll {
+    let path = format!("/api/terminal/{session}/stream?after={after}&wait={STREAM_WAIT_MS}");
+    let stream = match peer_http::connect(port, STREAM_READ_TIMEOUT) {
         Ok(stream) => stream,
         Err(err) => return Poll::Retry(format!("The remote Terax did not answer ({err})")),
     };
     if let Ok(mut slot) = sub.stream.lock() {
         *slot = stream.try_clone().ok();
     }
-    if sub.stop.load(Ordering::SeqCst) || sub.reset.load(Ordering::SeqCst) {
+    if sub.stop.load(Ordering::SeqCst) {
         return Poll::Retry(String::new());
     }
     let result = peer_http::exchange(
@@ -1085,8 +1139,8 @@ fn poll_frames(
             path: &path,
             token: Some(token),
             json: None,
-            read_timeout: FRAMES_READ_TIMEOUT,
-            max_body: peer_http::MAX_FRAMES_BODY,
+            read_timeout: STREAM_READ_TIMEOUT,
+            max_body: peer_http::MAX_STREAM_BODY,
         },
     );
     if let Ok(mut slot) = sub.stream.lock() {
@@ -1097,19 +1151,16 @@ fn poll_frames(
         Err(err) => return Poll::Retry(format!("The remote Terax did not answer ({err})")),
     };
     match response.status {
-        200 => {
-            match peer_http::split_frames(&response.body) {
-                Ok(frames) => Poll::Frames {
-                    seq: last_frame_seq(&frames).or_else(|| {
-                        response
-                            .header("x-terax-seq")
-                            .and_then(|value| value.trim().parse::<u64>().ok())
-                    }),
-                    frames: frames.into_iter().map(<[u8]>::to_vec).collect(),
-                },
-                Err(message) => Poll::Retry(format!("The remote Terax sent broken frames: {message}")),
-            }
-        }
+        200 => match response
+            .header("x-terax-offset")
+            .and_then(|value| value.trim().parse::<u64>().ok())
+        {
+            Some(offset) => Poll::Records {
+                body: response.body,
+                offset,
+            },
+            None => Poll::Retry("The remote Terax sent a stream without an offset".to_string()),
+        },
         204 => Poll::Unchanged,
         410 => Poll::Ended,
         401 => Poll::Revoked,
@@ -1118,66 +1169,106 @@ fn poll_frames(
     }
 }
 
-/// The mirror's own seq, in bytes 4..8 of a frame header (after the magic),
-/// of the last frame of a batch: what the next poll passes as `after`.
-fn last_frame_seq(frames: &[&[u8]]) -> Option<u64> {
-    let frame = frames.last()?;
-    let bytes: [u8; 4] = frame.get(4..8)?.try_into().ok()?;
-    Some(u64::from(u32::from_le_bytes(bytes)))
+/// Where the records of one answer go: the replica, or a test double.
+trait ReplicaSink {
+    fn snapshot(&self, cols: u16, rows: u16, vt: &[u8]) -> bool;
+    fn output(&self, bytes: &[u8]) -> bool;
+    fn resize(&self, cols: u16, rows: u16) -> bool;
 }
 
-fn run_frames(
+#[derive(Debug, PartialEq, Eq)]
+enum Applied {
+    Continue,
+    /// The host's session ended, with its exit status when known.
+    Ended(Option<i32>),
+    /// The replica is gone (its pane closed it).
+    Closed,
+}
+
+/// Applies one answer's records in order.
+fn apply_records(sink: &impl ReplicaSink, body: &[u8]) -> Result<Applied, String> {
+    use crate::modules::pty::wire::Record;
+    for record in crate::modules::pty::wire::decode(body)? {
+        let alive = match record {
+            Record::Snapshot { header, vt } => sink.snapshot(header.cols, header.rows, vt),
+            Record::Output(bytes) => sink.output(bytes),
+            Record::Resize(size) => sink.resize(size.cols, size.rows),
+            Record::Exit(exit) => return Ok(Applied::Ended(exit.code)),
+        };
+        if !alive {
+            return Ok(Applied::Closed);
+        }
+    }
+    Ok(Applied::Continue)
+}
+
+#[cfg(feature = "ghostty-engine")]
+impl ReplicaSink for crate::modules::pty::replica::ReplicaFeed {
+    fn snapshot(&self, cols: u16, rows: u16, vt: &[u8]) -> bool {
+        crate::modules::pty::replica::ReplicaFeed::snapshot(self, cols, rows, vt)
+    }
+    fn output(&self, bytes: &[u8]) -> bool {
+        crate::modules::pty::replica::ReplicaFeed::output(self, bytes)
+    }
+    fn resize(&self, cols: u16, rows: u16) -> bool {
+        crate::modules::pty::replica::ReplicaFeed::resize(self, cols, rows)
+    }
+}
+
+/// Follows the host session into the replica until it ends, the replica
+/// closes or the peer goes away.
+#[cfg(feature = "ghostty-engine")]
+fn run_replica(
     app: AppHandle,
     id: String,
     session: u64,
-    mut after: u64,
     sub: Arc<Subscription>,
-    frames: Channel<Response>,
+    feed: crate::modules::pty::replica::ReplicaFeed,
     status: Channel<Value>,
 ) {
+    let mut after: u64 = 0;
     let mut failures: u32 = 0;
     let mut live = false;
     loop {
         if sub.stop.load(Ordering::SeqCst) {
             break;
         }
-        if sub.reset.swap(false, Ordering::SeqCst) {
-            after = 0;
-        }
         let endpoint = match endpoint(&app, &id) {
             Ok(endpoint) => endpoint,
-            Err(err) if err.code == "revoked" => {
-                let _ = status.send(status_event("revoked", Some(&err.message)));
-                break;
-            }
             Err(err) => {
-                let _ = status.send(status_event("offline", Some(&err.message)));
+                let kind = if err.code == "revoked" { "revoked" } else { "offline" };
+                let _ = status.send(status_event(kind, None, Some(&err.message)));
                 break;
             }
         };
         let poll = match endpoint {
             Endpoint::Pending => Poll::Retry("The tunnel to the remote Terax is restarting".to_string()),
-            Endpoint::Ready { port, token } => poll_frames(&sub, port, &token, session, after),
+            Endpoint::Ready { port, token } => poll_stream(&sub, port, &token, session, after),
         };
         if sub.stop.load(Ordering::SeqCst) {
             break;
         }
         match poll {
-            Poll::Frames { frames: batch, seq } => {
+            Poll::Records { body, offset } => {
                 failures = 0;
                 report_ok(&app, &id, None);
                 if !live {
                     live = true;
-                    let _ = status.send(status_event("live", None));
+                    let _ = status.send(status_event("live", None, None));
                 }
-                for frame in batch {
-                    if frames.send(Response::new(frame)).is_err() {
-                        sub.stop.store(true, Ordering::SeqCst);
+                match apply_records(&feed, &body) {
+                    Ok(Applied::Continue) => after = offset,
+                    Ok(Applied::Ended(code)) => {
+                        feed.exit(code.unwrap_or(-1));
+                        let _ = status.send(status_event("ended", None, None));
                         break;
                     }
-                }
-                if let Some(seq) = seq {
-                    after = seq;
+                    Ok(Applied::Closed) => break,
+                    Err(message) => {
+                        // Start again from a snapshot.
+                        log::warn!("remote: a replica stream was unreadable: {message}");
+                        after = 0;
+                    }
                 }
             }
             Poll::Unchanged => {
@@ -1185,106 +1276,122 @@ fn run_frames(
                 report_ok(&app, &id, None);
                 if !live {
                     live = true;
-                    let _ = status.send(status_event("live", None));
+                    let _ = status.send(status_event("live", None, None));
                 }
             }
             Poll::Ended => {
-                let _ = status.send(status_event("ended", None));
+                feed.exit(-1);
+                let _ = status.send(status_event("ended", None, None));
                 break;
             }
             Poll::Revoked => {
                 mark_revoked(&app, &id);
-                let _ = status.send(status_event("revoked", Some(&revoked_error().message)));
+                let _ = status.send(status_event("revoked", None, Some(&revoked_error().message)));
                 break;
             }
             Poll::Denied(message) => {
-                let _ = status.send(status_event("denied", Some(&message)));
+                let _ = status.send(status_event("denied", None, Some(&message)));
                 break;
             }
             Poll::Retry(message) => {
-                if sub.reset.load(Ordering::SeqCst) {
-                    continue;
-                }
                 failures += 1;
                 if !message.is_empty() {
                     report_failure(&app, &id, None);
                     if live || failures == 1 {
                         live = false;
-                        let _ = status.send(status_event("retrying", Some(&message)));
+                        let _ = status.send(status_event("retrying", None, Some(&message)));
                     }
                 }
                 let shift = failures.saturating_sub(1).min(4);
-                let pause = Duration::from_millis((500_u64 << shift).min(8_000));
-                let deadline = Instant::now() + pause;
-                while Instant::now() < deadline
-                    && !sub.stop.load(Ordering::SeqCst)
-                    && !sub.reset.load(Ordering::SeqCst)
-                {
-                    thread::sleep(Duration::from_millis(50));
-                }
+                sleep_unless(&sub.stop, Duration::from_millis((500_u64 << shift).min(8_000)));
             }
         }
     }
+    sub.halt();
     let state = app.state::<PeerState>();
     lock(&state).subs.retain(|_, other| !Arc::ptr_eq(other, &sub));
 }
 
-/// Streams the frames of an attached host session into `frames`, each as the
-/// raw bytes a local engine channel delivers. Answers the subscription id.
-pub fn frames_subscribe(
+/// Sends what the replica's encoder produced to the host, in order, one
+/// request in flight. A refused request is reported and its bytes dropped.
+fn run_input(app: AppHandle, id: String, session: u64, sub: Arc<Subscription>, status: Channel<Value>) {
+    while let Some(bytes) = sub.input.take() {
+        if let Err(err) = input(&app, &id, session, &bytes) {
+            if sub.stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let _ = status.send(status_event("input", Some(&err.code), Some(&err.message)));
+        }
+    }
+}
+
+/// Opens a replica of an attached host session: a local engine session with
+/// no process, fed from `/stream` and typing into `/input`. Answers its id,
+/// which the webview uses with the `gterm_*` and `pty_*` commands; `status`
+/// gets `{kind, code, message}`: `live`, `retrying`, `ended`, `denied`,
+/// `revoked`, `offline`, and `input` for refused input.
+#[cfg(feature = "ghostty-engine")]
+#[allow(clippy::too_many_arguments)]
+pub fn replica_open(
     app: &AppHandle,
     id: &str,
     session: u64,
-    after: u64,
-    frames: Channel<Response>,
+    cols: u16,
+    rows: u16,
+    options: crate::modules::pty::engine::EngineOptions,
+    channels: crate::modules::pty::replica::ReplicaChannels,
     status: Channel<Value>,
-) -> Result<u64, PeerError> {
+) -> Result<u32, PeerError> {
+    use crate::modules::pty::PtyState;
     // Fails early for a peer that is unknown, revoked or not connected.
     endpoint(app, id)?;
-    let sub = Arc::new(Subscription {
-        peer: id.to_string(),
-        stop: AtomicBool::new(false),
-        reset: AtomicBool::new(false),
-        stream: Mutex::new(None),
-    });
-    let handle = {
-        let state = app.state::<PeerState>();
-        let mut inner = lock(&state);
-        inner.next_sub += 1;
-        let handle = inner.next_sub;
-        inner.subs.insert(handle, Arc::clone(&sub));
-        handle
+    let sub = Arc::new(Subscription::new(id));
+    let writer = {
+        let sub = Arc::clone(&sub);
+        Box::new(move |bytes: &[u8]| sub.input.push(bytes))
     };
-    let app = app.clone();
-    let id = id.to_string();
-    let worker = Arc::clone(&sub);
-    thread::Builder::new()
-        .name("remote-peer-frames".to_string())
-        .spawn(move || run_frames(app, id, session, after, worker, frames, status))
-        .map_err(|e| {
-            sub.halt();
-            PeerError::new("internal", format!("Could not start the frame stream: {e}"))
-        })?;
-    Ok(handle)
-}
-
-pub fn frames_unsubscribe(app: &AppHandle, handle: u64) {
-    let state = app.state::<PeerState>();
-    let sub = lock(&state).subs.remove(&handle);
-    if let Some(sub) = sub {
+    let close = {
+        let sub = Arc::clone(&sub);
+        Box::new(move || sub.halt())
+    };
+    let feed = crate::modules::pty::replica::open(
+        &app.state::<PtyState>(),
+        cols,
+        rows,
+        options,
+        channels,
+        writer,
+        close,
+    )
+    .map_err(|message| PeerError::new("replica", message))?;
+    let replica = feed.id();
+    lock(&app.state::<PeerState>())
+        .subs
+        .insert(replica, Arc::clone(&sub));
+    let spawned = {
+        let (app, id, sub, status) = (app.clone(), id.to_string(), Arc::clone(&sub), status.clone());
+        thread::Builder::new()
+            .name("remote-peer-input".to_string())
+            .spawn(move || run_input(app, id, session, sub, status))
+    }
+    .and_then(|_| {
+        let (app, id, sub) = (app.clone(), id.to_string(), Arc::clone(&sub));
+        thread::Builder::new()
+            .name("remote-peer-stream".to_string())
+            .spawn(move || run_replica(app, id, session, sub, feed, status))
+    });
+    if let Err(err) = spawned {
         sub.halt();
+        lock(&app.state::<PeerState>()).subs.remove(&replica);
+        app.state::<PtyState>().discard_replica(replica);
+        return Err(PeerError::new(
+            "internal",
+            format!("Could not follow the remote terminal: {err}"),
+        ));
     }
+    Ok(replica)
 }
 
-/// The next poll starts over (`after=0`), so the host sends a full frame.
-pub fn frames_reset(app: &AppHandle, handle: u64) {
-    let state = app.state::<PeerState>();
-    let sub = lock(&state).subs.get(&handle).cloned();
-    if let Some(sub) = sub {
-        sub.reset.store(true, Ordering::SeqCst);
-        sub.interrupt();
-    }
-}
 
 /* ------------------------------- pairing -------------------------------- */
 
@@ -1614,15 +1721,89 @@ mod tests {
         }
     }
 
+    /// What the stream thread asked of the replica, in order.
+    #[derive(Default)]
+    struct Recorder {
+        calls: std::cell::RefCell<Vec<String>>,
+        closed_after: Option<usize>,
+    }
+
+    impl Recorder {
+        fn note(&self, call: String) -> bool {
+            let mut calls = self.calls.borrow_mut();
+            calls.push(call);
+            self.closed_after.is_none_or(|limit| calls.len() < limit)
+        }
+    }
+
+    impl ReplicaSink for Recorder {
+        fn snapshot(&self, cols: u16, rows: u16, vt: &[u8]) -> bool {
+            self.note(format!("snapshot {cols}x{rows} {}", String::from_utf8_lossy(vt)))
+        }
+        fn output(&self, bytes: &[u8]) -> bool {
+            self.note(format!("output {}", String::from_utf8_lossy(bytes)))
+        }
+        fn resize(&self, cols: u16, rows: u16) -> bool {
+            self.note(format!("resize {cols}x{rows}"))
+        }
+    }
+
     #[test]
-    fn the_next_after_is_the_seq_of_the_last_frame() {
-        let mut first = vec![0_u8; 36];
-        first[4..8].copy_from_slice(&7_u32.to_le_bytes());
-        let mut last = vec![0_u8; 36];
-        last[4..8].copy_from_slice(&9_u32.to_le_bytes());
-        assert_eq!(last_frame_seq(&[&first, &last]), Some(9));
-        assert_eq!(last_frame_seq(&[]), None);
-        assert_eq!(last_frame_seq(&[&[1, 2, 3][..]]), None);
+    fn stream_records_reach_the_replica_in_order() {
+        use crate::modules::pty::wire;
+        let header = wire::SnapshotHeader {
+            cols: 80,
+            rows: 24,
+            offset: 1,
+            alt: false,
+        };
+        let mut body = wire::encode_snapshot(&header, b"state");
+        body.extend(wire::encode(wire::OUTPUT, b"ls"));
+        body.extend(wire::encode_resize(100, 30));
+        body.extend(wire::encode(wire::OUTPUT, b"\r\n"));
+        let replica = Recorder::default();
+        assert_eq!(apply_records(&replica, &body), Ok(Applied::Continue));
+        assert_eq!(
+            replica.calls.borrow().as_slice(),
+            ["snapshot 80x24 state", "output ls", "resize 100x30", "output \r\n"]
+        );
+
+        let mut ended = wire::encode(wire::OUTPUT, b"bye");
+        ended.extend(wire::encode_exit(Some(2)));
+        ended.extend(wire::encode(wire::OUTPUT, b"never"));
+        let replica = Recorder::default();
+        assert_eq!(apply_records(&replica, &ended), Ok(Applied::Ended(Some(2))));
+        assert_eq!(replica.calls.borrow().as_slice(), ["output bye"]);
+
+        let replica = Recorder {
+            closed_after: Some(1),
+            ..Recorder::default()
+        };
+        assert_eq!(apply_records(&replica, &body), Ok(Applied::Closed));
+        assert!(apply_records(&Recorder::default(), &body[..3]).is_err());
+    }
+
+    #[test]
+    fn input_goes_as_one_base64_chunk() {
+        let body: Value = serde_json::from_slice(&input_body(b"\x1b[A\r")).unwrap();
+        assert_eq!(body, json!([{ "kind": "bytes", "data": "G1tBDQ==" }]));
+        let largest = input_body(&vec![0xff; INPUT_CHUNK_BYTES]);
+        assert!(largest.len() < MAX_JSON_REQUEST);
+    }
+
+    #[test]
+    fn the_input_queue_keeps_order_chunks_and_bounds() {
+        let queue = InputQueue::default();
+        queue.push(b"one").unwrap();
+        queue.push(b"two").unwrap();
+        assert_eq!(queue.take().as_deref(), Some(&b"onetwo"[..]));
+        queue.push(&vec![b'x'; INPUT_CHUNK_BYTES + 5]).unwrap();
+        assert_eq!(queue.take().map(|chunk| chunk.len()), Some(INPUT_CHUNK_BYTES));
+        assert_eq!(queue.take().map(|chunk| chunk.len()), Some(5));
+        assert!(queue.push(&vec![0; MAX_PENDING_INPUT + 1]).is_err());
+        queue.close();
+        assert!(queue.push(b"late").is_err());
+        assert_eq!(queue.take(), None);
     }
 
     #[test]

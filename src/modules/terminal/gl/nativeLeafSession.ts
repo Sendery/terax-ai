@@ -50,7 +50,8 @@ export type NativeLeafView = {
   active?: () => boolean;
   focus: () => void;
 };
-type OpenNative = (
+/** Opens the engine session behind a leaf; a remote pane opens a replica. */
+export type OpenNative = (
   renderer: TerminalRenderer,
   options: TerminalSize & {
     cwd?: string;

@@ -10,8 +10,8 @@ use std::{
 
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
-/// A frame of a 1000x500 grid with graphemes stays well below this.
-pub const MAX_FRAMES_BODY: usize = 64 * 1024 * 1024;
+/// A snapshot of a long history is the largest stream answer.
+pub const MAX_STREAM_BODY: usize = 64 * 1024 * 1024;
 pub const MAX_JSON_BODY: usize = 4 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -218,26 +218,6 @@ pub fn read_response<R: BufRead>(
     })
 }
 
-/// The body of `/api/terminal/<session>/frames`: zero or more frames, each a
-/// u32 little-endian length and that many bytes.
-pub fn split_frames(body: &[u8]) -> Result<Vec<&[u8]>, String> {
-    let mut frames = Vec::new();
-    let mut rest = body;
-    while !rest.is_empty() {
-        if rest.len() < 4 {
-            return Err("a frame length is truncated".to_string());
-        }
-        let length = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
-        rest = &rest[4..];
-        if length == 0 || length > rest.len() {
-            return Err("a frame is truncated or empty".to_string());
-        }
-        frames.push(&rest[..length]);
-        rest = &rest[length..];
-    }
-    Ok(frames)
-}
-
 /// The message of a bridge error body `{ok:false, error:{code, message}}`.
 pub fn error_of(body: &[u8]) -> (Option<String>, Option<String>) {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
@@ -284,11 +264,11 @@ mod tests {
 
     #[test]
     fn a_204_has_no_body_even_with_bytes_after_it() {
-        let raw = b"HTTP/1.1 204 No Content\r\nX-Terax-Seq: 7\r\n\r\nignored";
+        let raw = b"HTTP/1.1 204 No Content\r\nX-Terax-Offset: 7\r\n\r\nignored";
         let response = parse(raw, "GET").expect("valid");
         assert_eq!(response.status, 204);
         assert!(response.body.is_empty());
-        assert_eq!(response.header("x-terax-seq"), Some("7"));
+        assert_eq!(response.header("x-terax-offset"), Some("7"));
     }
 
     #[test]
@@ -331,20 +311,6 @@ mod tests {
     }
 
     #[test]
-    fn splits_length_prefixed_frames() {
-        let mut body = Vec::new();
-        for frame in [&b"abc"[..], &b"defgh"[..]] {
-            body.extend_from_slice(&(frame.len() as u32).to_le_bytes());
-            body.extend_from_slice(frame);
-        }
-        assert_eq!(split_frames(&body).expect("valid"), vec![&b"abc"[..], &b"defgh"[..]]);
-        assert!(split_frames(&[]).expect("empty").is_empty());
-        assert!(split_frames(&body[..body.len() - 1]).is_err());
-        assert!(split_frames(&[1, 0]).is_err());
-        assert!(split_frames(&[0, 0, 0, 0]).is_err());
-    }
-
-    #[test]
     fn reads_the_bridge_error_message() {
         let body = br#"{"ok":false,"error":{"code":"read_only","message":"This device is paired as read-only"}}"#;
         assert_eq!(
@@ -371,12 +337,10 @@ mod tests {
                 line.clear();
             }
             let mut out = stream;
-            let mut body = Vec::new();
-            body.extend_from_slice(&3_u32.to_le_bytes());
-            body.extend_from_slice(b"xyz");
+            let body = crate::modules::pty::wire::encode(crate::modules::pty::wire::OUTPUT, b"xyz");
             write!(
                 out,
-                "HTTP/1.1 200 OK\r\nX-Terax-Seq: 9\r\nContent-Length: {}\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nX-Terax-Offset: 9\r\nContent-Length: {}\r\n\r\n",
                 body.len()
             )
             .expect("head");
@@ -387,18 +351,21 @@ mod tests {
             port,
             &HttpRequest {
                 method: "GET",
-                path: "/api/terminal/4/frames?after=0&wait=10",
+                path: "/api/terminal/4/stream?after=0&wait=10",
                 token: Some("t0k"),
                 json: None,
                 read_timeout: Duration::from_secs(5),
-                max_body: MAX_FRAMES_BODY,
+                max_body: MAX_STREAM_BODY,
             },
         )
         .expect("response");
         let head = server.join().expect("server");
-        assert!(head.starts_with("GET /api/terminal/4/frames?after=0&wait=10 HTTP/1.1\r\n"));
+        assert!(head.starts_with("GET /api/terminal/4/stream?after=0&wait=10 HTTP/1.1\r\n"));
         assert!(!head.contains("Content-Length"));
-        assert_eq!(response.header("X-Terax-Seq"), Some("9"));
-        assert_eq!(split_frames(&response.body).expect("frames"), vec![&b"xyz"[..]]);
+        assert_eq!(response.header("X-Terax-Offset"), Some("9"));
+        assert_eq!(
+            crate::modules::pty::wire::decode(&response.body).expect("records"),
+            vec![crate::modules::pty::wire::Record::Output(b"xyz")]
+        );
     }
 }

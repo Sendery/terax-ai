@@ -356,61 +356,79 @@ pub async fn remote_peer_command(
     peer_blocking(move || peer_platform::command(&app, &id, &command, payload)).await
 }
 
-/// A batch of `RemoteTerminalInput` events for an attached host session.
+#[cfg(feature = "ghostty-engine")]
+type ReplicaState = crate::modules::pty::engine::state::EngineState;
+#[cfg(not(feature = "ghostty-engine"))]
+type ReplicaState = ();
+
+/// Opens a replica of an attached host session (`docs/remote-peers.md`): a
+/// local engine session with no process, fed from the host's `/stream` and
+/// typing into its `/input`. Takes the channels `gterm_open` takes, so the
+/// webview's engine session drives it like a local one, and answers its id.
+/// `on_status` carries `{kind, code, message}`: `live`, `retrying`, `ended`,
+/// `denied`, `revoked`, `offline`, and `input` for refused input.
 #[tauri::command]
-pub async fn remote_peer_input(
+#[allow(clippy::too_many_arguments)]
+pub async fn remote_peer_replica_open(
     app: AppHandle,
     window: WebviewWindow,
     id: String,
     session: u64,
-    events: Value,
-) -> Result<(), PeerError> {
+    cols: u16,
+    rows: u16,
+    colors: Option<crate::modules::pty::colors::TerminalColors>,
+    cursor_blink: Option<bool>,
+    scrollback_rows: Option<u32>,
+    on_frame: Channel<Response>,
+    on_exit: Channel<i32>,
+    on_failure: Channel<String>,
+    on_state: Channel<ReplicaState>,
+    on_status: Channel<Value>,
+    on_clipboard: Option<tauri::ipc::JavaScriptChannelId>,
+) -> Result<u32, PeerError> {
     require_main_window_for_peers(&window)?;
-    peer_blocking(move || peer_platform::input(&app, &id, session, events)).await
-}
-
-/// Streams an attached host session's engine frames into `frames`, each as
-/// the raw bytes a local engine channel delivers; `status` carries
-/// `{kind, message}` (`live`, `retrying`, `ended`, `denied`, `revoked`,
-/// `offline`). Answers the subscription id.
-#[tauri::command]
-pub async fn remote_peer_frames(
-    app: AppHandle,
-    window: WebviewWindow,
-    id: String,
-    session: u64,
-    after: Option<u64>,
-    frames: Channel<Response>,
-    status: Channel<Value>,
-) -> Result<u64, PeerError> {
-    require_main_window_for_peers(&window)?;
-    peer_blocking(move || {
-        peer_platform::frames_subscribe(&app, &id, session, after.unwrap_or(0), frames, status)
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn remote_peer_frames_stop(
-    app: AppHandle,
-    window: WebviewWindow,
-    subscription: u64,
-) -> Result<(), PeerError> {
-    require_main_window_for_peers(&window)?;
-    peer_platform::frames_unsubscribe(&app, subscription);
-    Ok(())
-}
-
-/// Asks for a full frame: the next poll of the subscription starts over.
-#[tauri::command]
-pub async fn remote_peer_frames_reset(
-    app: AppHandle,
-    window: WebviewWindow,
-    subscription: u64,
-) -> Result<(), PeerError> {
-    require_main_window_for_peers(&window)?;
-    peer_platform::frames_reset(&app, subscription);
-    Ok(())
+    // A replica never writes the clipboard (see `EngineOptions::replica`).
+    let _ = on_clipboard;
+    #[cfg(all(unix, feature = "ghostty-engine"))]
+    {
+        use crate::modules::pty::engine;
+        let colors = colors
+            .map(crate::modules::pty::colors::Colors::try_from)
+            .transpose()
+            .map_err(|message| PeerError {
+                code: "invalid".to_string(),
+                message,
+            })?;
+        let options = engine::EngineOptions {
+            appearance: engine::Appearance {
+                colors,
+                cursor_blink: cursor_blink.unwrap_or(false),
+            },
+            scrollback_rows: Some(scrollback_rows.unwrap_or(engine::DEFAULT_SCROLLBACK_ROWS)),
+            replica: true,
+        };
+        let channels = crate::modules::pty::replica::ReplicaChannels {
+            on_frame,
+            on_exit,
+            on_failure,
+            on_state,
+        };
+        peer_blocking(move || {
+            peers::replica_open(&app, &id, session, cols, rows, options, channels, on_status)
+        })
+        .await
+    }
+    #[cfg(not(all(unix, feature = "ghostty-engine")))]
+    {
+        let _ = (
+            app, id, session, cols, rows, colors, cursor_blink, scrollback_rows, on_frame,
+            on_exit, on_failure, on_state, on_status,
+        );
+        Err(PeerError {
+            code: "unsupported".to_string(),
+            message: "Remote terminals are not available in this build".to_string(),
+        })
+    }
 }
 
 pub fn autostart(app: &AppHandle) {

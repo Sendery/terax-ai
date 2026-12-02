@@ -1,7 +1,4 @@
-import type {
-  RemoteTerminalInput,
-} from "@/modules/remote/lib/protocol";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 
 export const REMOTE_PEERS_CHANGED_EVENT = "terax:remote-peers-changed";
 
@@ -45,12 +42,6 @@ export type PeerCommandReply =
   | { ok: true; value: unknown }
   | { ok: false; error: { code?: string; message?: string } | string };
 
-/** `{kind, message}` on a frame subscription's status channel. */
-export type FrameStreamStatus = {
-  kind: "live" | "retrying" | "ended" | "denied" | "revoked" | "offline";
-  message: string | null;
-};
-
 export const peerNative = {
   list: () => invoke<RemotePeer[]>("remote_peer_list"),
   pair: (text: string, name: string) =>
@@ -71,30 +62,6 @@ export const peerNative = {
       command,
       payload: payload ?? {},
     }),
-  input: (id: string, session: number, events: RemoteTerminalInput[]) =>
-    invoke<void>("remote_peer_input", { id, session, events }),
-  frames: (
-    id: string,
-    session: number,
-    onFrame: (buffer: ArrayBuffer) => void,
-    onStatus: (status: FrameStreamStatus) => void,
-  ): Promise<number> => {
-    const frames = new Channel<ArrayBuffer>();
-    frames.onmessage = onFrame;
-    const status = new Channel<FrameStreamStatus>();
-    status.onmessage = onStatus;
-    return invoke<number>("remote_peer_frames", {
-      id,
-      session,
-      after: 0,
-      frames,
-      status,
-    });
-  },
-  framesStop: (subscription: number) =>
-    invoke<void>("remote_peer_frames_stop", { subscription }),
-  framesReset: (subscription: number) =>
-    invoke<void>("remote_peer_frames_reset", { subscription }),
 };
 
 /** Error text of a `{ok:false}` registry reply. */

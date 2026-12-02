@@ -770,6 +770,13 @@ pub fn autostart(app: &AppHandle) {
                         match super::peers::pair(&app, &payload, "Self test") {
                             Ok(peer) => {
                                 let _ = app.emit("terax:remote-peer-test-select", peer.id);
+                                // TERAX_REMOTE_TEST_TYPE=<text> then types that
+                                // line into the shown remote pane, through its
+                                // replica's encoder and input path.
+                                if let Ok(text) = std::env::var("TERAX_REMOTE_TEST_TYPE") {
+                                    thread::sleep(Duration::from_secs(10));
+                                    let _ = app.emit("terax:remote-peer-test-type", text);
+                                }
                             }
                             Err(err) => {
                                 log::warn!("remote: self peer failed: {}", err.message)
