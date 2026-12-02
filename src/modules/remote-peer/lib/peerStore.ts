@@ -134,9 +134,21 @@ export function useRemotePeersBoot(): void {
       if (disposed) stop();
       else unlisten = stop;
     });
+    // Only a debug build's self-test hook emits this (host.rs).
+    let unlistenTest: (() => void) | null = null;
+    void listen<string>("terax:remote-peer-test-select", (event) => {
+      void useRemotePeers
+        .getState()
+        .refresh()
+        .then(() => useRemotePeers.getState().select(event.payload));
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlistenTest = stop;
+    });
     return () => {
       disposed = true;
       unlisten?.();
+      unlistenTest?.();
     };
   }, []);
 }

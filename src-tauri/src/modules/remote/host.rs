@@ -757,6 +757,26 @@ pub fn autostart(app: &AppHandle) {
                 if let Err(err) = pair_start(&app, "") {
                     log::warn!("remote: test pairing could not start: {err}");
                 }
+                // TERAX_REMOTE_TEST_SELF_PEER=1 pairs this instance with itself
+                // as a desktop peer and opens it, so the peer path runs end to
+                // end with nobody at the screen.
+                if std::env::var_os("TERAX_REMOTE_TEST_SELF_PEER").is_some() {
+                    let payload = {
+                        let state = app.state::<RemoteState>();
+                        let guard = lock(&state);
+                        guard.pairing.as_ref().map(|p| p.payload.clone())
+                    };
+                    if let Some(payload) = payload {
+                        match super::peers::pair(&app, &payload, "Self test") {
+                            Ok(peer) => {
+                                let _ = app.emit("terax:remote-peer-test-select", peer.id);
+                            }
+                            Err(err) => {
+                                log::warn!("remote: self peer failed: {}", err.message)
+                            }
+                        }
+                    }
+                }
             }
             let _ = app.emit(EVENT_CHANGED, ());
         });
