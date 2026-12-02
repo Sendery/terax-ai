@@ -54,9 +54,11 @@ tasks.named("preBuild") {
 
 dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
-    // The scanner calls androidx.core (ContextCompat, ActivityCompat) at runtime, but the
-    // zxing-android-embedded POM does not declare it. 1.6.0 is the version it was built against.
-    runtimeOnly("androidx.core:core:1.6.0")
+    // FileProvider for camera captures. The scanner also calls androidx.core at runtime without
+    // declaring it in its POM; this version is backward compatible with what it was built against.
+    implementation("androidx.core:core:1.13.1")
 
     testImplementation("junit:junit:4.13.2")
+    // Android's org.json is a stub in local unit tests; the real implementation runs the JSON logic.
+    testImplementation("org.json:json:20240303")
 }

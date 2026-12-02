@@ -29,7 +29,14 @@ data class HelloResponse(
     val desktopName: String,
     val version: String,
     val protocol: Int,
+    /** The desktop's Terax theme id, when the desktop reports it. */
+    val theme: String? = null,
 )
+
+/** The answer of POST /api/command: `{ok, value}` or `{ok: false, error}`. */
+data class CommandReply(val ok: Boolean, val value: Any?, val error: String?) {
+    fun valueObject(): JSONObject? = if (ok) value as? JSONObject else null
+}
 
 class DesktopApi(
     private val port: Int,
@@ -56,8 +63,18 @@ class DesktopApi(
                 desktopName = stringOf(json, "desktopName"),
                 version = stringOf(json, "version"),
                 protocol = json.optInt("protocol", 0),
+                theme = stringOf(json, "theme").ifEmpty { null },
             )
         }
+
+    fun command(token: String, command: String, payload: JSONObject? = null): ApiResult<CommandReply> {
+        val body = JSONObject()
+            .put("command", command)
+            .put("payload", payload ?: JSONObject())
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        return request("POST", "/api/command", token, body) { json -> parseCommand(json) }
+    }
 
     fun abort() {
         active?.disconnect()
@@ -164,6 +181,17 @@ class DesktopApi(
             desktopName = stringOf(json, "desktopName").trim().take(MAX_NAME_LENGTH),
             protocol = json.optInt("protocol", 0),
         )
+    }
+
+    private fun parseCommand(json: JSONObject): CommandReply {
+        if (json.optBoolean("ok", false)) return CommandReply(true, json.opt("value"), null)
+        val error = json.opt("error")
+        val message = when (error) {
+            is JSONObject -> stringOf(error, "message")
+            is String -> error
+            else -> ""
+        }.trim().take(MAX_MESSAGE_LENGTH)
+        return CommandReply(false, null, message.ifEmpty { "The desktop refused the command." })
     }
 
     private fun parseError(status: Int, text: String): ApiResult.HttpError {

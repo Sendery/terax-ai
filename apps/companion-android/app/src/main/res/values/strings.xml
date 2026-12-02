@@ -2,10 +2,7 @@
 <resources>
     <string name="app_name">Terax Companion</string>
 
-    <string name="main_empty">No paired desktops yet.\n\nOpen Terax on your desktop, show the pairing QR code and scan it here.</string>
 
-    <string name="action_scan">Scan QR</string>
-    <string name="action_paste">Paste pairing code</string>
     <string name="action_pair">Pair</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_ok">OK</string>
@@ -36,8 +33,18 @@
     <string name="desktop_connecting">Connecting to %1$s...</string>
     <string name="desktop_revoked">This phone is no longer authorized on %1$s. Remove this desktop and pair it again.</string>
     <string name="desktop_tunnel_failed">The tunnel could not be started.</string>
-    <string name="desktop_tunnel_stopped">The tunnel stopped unexpectedly (exit code %1$d).</string>
     <string name="desktop_page_error">The page could not be loaded: %1$s</string>
     <string name="desktop_renderer_gone">The web view stopped unexpectedly.</string>
     <string name="log_empty">(no tailcat output)</string>
+
+    <string name="reader_channel">Reader</string>
+    <string name="reader_channel_description">Playback controls while a Reader document plays</string>
+    <string name="reader_preparing">Preparing the reading...</string>
+    <string name="reader_untitled">Reader</string>
+    <string name="reader_album">Terax Reader</string>
+    <string name="reader_mark">Mark here</string>
+    <string name="reader_previous">Previous sentence</string>
+    <string name="reader_next">Next sentence</string>
+    <string name="reader_play">Play</string>
+    <string name="reader_pause">Pause</string>
 </resources>

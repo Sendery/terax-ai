@@ -1,8 +1,12 @@
 package app.crynta.terax.companion
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,7 +15,6 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -23,13 +26,21 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.IOException
+import org.json.JSONObject
 
-class DesktopActivity : Activity() {
+/**
+ * One desktop's page, served by that desktop through its forward. The forward comes from
+ * [ForwardPool], so a forward the home screen already opened is reused, and the Reader
+ * service can keep it alive after this activity is gone.
+ */
+class DesktopActivity : Activity(), CompanionBridge.Host {
     private enum class State { CONNECTING, CONNECTED, FAILED }
 
     private lateinit var store: DesktopStore
-    private lateinit var tailcat: Tailcat
+    private lateinit var home: HomeStore
+    private lateinit var pool: ForwardPool
     private lateinit var desktop: Desktop
+    private lateinit var router: ResultRouter
     private lateinit var webContainer: FrameLayout
     private lateinit var statusPanel: View
     private lateinit var statusText: TextView
@@ -38,42 +49,55 @@ class DesktopActivity : Activity() {
     private lateinit var logText: TextView
     private lateinit var removeButton: Button
 
+    private val holder = "desktop@" + System.identityHashCode(this)
     private val lock = Any()
     private var generation = 0
-    private var forward: TailcatProcess? = null
     private var webView: WebView? = null
+    private var webPort = 0
     private var state = State.CONNECTING
     private var resumed = false
 
     // A tailcat client does not find its way back to a desktop that restarted,
     // so the activity checks the desktop itself and reopens the tunnel.
     private val health = Handler(Looper.getMainLooper())
-    private var healthPort = 0
     private var healthFailures = 0
     private val healthCheck = Runnable { checkHealth() }
+
+    private val readerListener: (ReaderEvent) -> Unit = { event -> deliverReaderEvent(event) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = DesktopStore(this)
-        tailcat = Tailcat(this)
-        val id = intent.getStringExtra(EXTRA_DESKTOP_ID)
-        val found = if (id != null) store.find(id) else null
+        home = HomeStore(this)
+        pool = ForwardPool.get(this)
+        router = ResultRouter(this)
+        val found = intent.getStringExtra(EXTRA_DESKTOP_ID)?.let { store.find(it) }
         if (found == null) {
             finish()
             return
         }
         desktop = found
         setContentView(buildContent())
-        connect()
+        connect(restart = false)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        val id = intent?.getStringExtra(EXTRA_DESKTOP_ID) ?: return
+        if (::desktop.isInitialized && id != desktop.id) {
+            setIntent(intent)
+            recreate()
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        if (!::desktop.isInitialized) return
         resumed = true
         webView?.onResume()
-        val tunnelDead = synchronized(lock) { forward?.isAlive() != true }
-        if (state == State.CONNECTED && tunnelDead) {
-            connect()
+        ReaderEvents.attach(desktop.id, readerListener)
+        if (state == State.CONNECTED && !pool.isAlive(desktop.id)) {
+            connect(restart = false)
         } else if (state == State.CONNECTED) {
             scheduleHealth(HEALTH_FIRST_MS)
         }
@@ -81,6 +105,7 @@ class DesktopActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        ReaderEvents.detach(readerListener)
         health.removeCallbacks(healthCheck)
         webView?.onPause()
         super.onPause()
@@ -88,9 +113,28 @@ class DesktopActivity : Activity() {
 
     override fun onDestroy() {
         health.removeCallbacks(healthCheck)
-        stopTunnel()
-        destroyWebView()
+        bumpGeneration()
+        if (::webContainer.isInitialized) destroyWebView()
+        if (::desktop.isInitialized) pool.release(desktop.id, holder)
         super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Lets a page in "system" mode follow the phone; the page reads appearance() again.
+        webView?.evaluateJavascript("window.teraxAppearanceChanged && window.teraxAppearanceChanged()", null)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!router.onActivityResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (!router.onRequestPermissionsResult(requestCode, grantResults)) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -106,6 +150,59 @@ class DesktopActivity : Activity() {
             if (view.canGoBack()) view.goBack() else finish()
         }
     }
+
+    // ----- CompanionBridge.Host -----
+
+    override fun appearanceJson(): JSONObject =
+        home.appearance().toJson().put("systemDark", isSystemDark())
+
+    override fun desktopJson(): JSONObject {
+        val ordered = orderedDesktops(store.list(), home)
+        val position = ordered.indexOfFirst { it.first.id == desktop.id }.coerceAtLeast(0)
+        val look = home.look(desktop.id)
+        return JSONObject()
+            .put("id", desktop.id)
+            .put("name", look.name ?: displayName())
+            .put("color", look.colorOr(position))
+            .put("icon", look.icon)
+            .put("initials", look.initials ?: JSONObject.NULL)
+    }
+
+    override fun readerPlay(request: ReaderRequest, json: String) {
+        val start = Runnable {
+            try {
+                startForegroundService(ReaderService.playIntent(this, desktop.id, json))
+            } catch (e: IllegalStateException) {
+                // Not allowed from the background; the page can try again once visible.
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !router.isGranted(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            // Media notifications show without it, but some devices hide the controls.
+            router.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) { start.run() }
+        } else {
+            start.run()
+        }
+    }
+
+    override fun readerControl(op: String) {
+        if (!ReaderService.running) return
+        try {
+            startService(ReaderService.controlIntent(this, op))
+        } catch (e: IllegalStateException) {
+        }
+    }
+
+    override fun openHome() {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+        finish()
+    }
+
+    // ----- Connection -----
 
     private fun buildContent(): View {
         val pad = dp(24)
@@ -142,11 +239,13 @@ class DesktopActivity : Activity() {
         removeButton.setText(R.string.action_remove_desktop)
         removeButton.setOnClickListener {
             store.remove(desktop.id)
+            home.forget(desktop.id)
+            pool.forget(desktop.id)
             finish()
         }
         val retry = Button(this)
         retry.setText(R.string.action_retry)
-        retry.setOnClickListener { connect() }
+        retry.setOnClickListener { connect(restart = true) }
         val close = Button(this)
         close.setText(R.string.action_close)
         close.setOnClickListener { finish() }
@@ -167,40 +266,29 @@ class DesktopActivity : Activity() {
         return root
     }
 
-    private fun connect() {
+    private fun connect(restart: Boolean) {
         health.removeCallbacks(healthCheck)
-        stopTunnel()
+        bumpGeneration()
         destroyWebView()
         val gen = synchronized(lock) { generation }
         val target = desktop
         state = State.CONNECTING
         statusText.text = getString(R.string.desktop_connecting, displayName())
         show(statusPanel)
-        val worker = Thread({ openTunnel(gen, target) }, "terax-connect")
+        val worker = Thread({ openTunnel(gen, target, restart) }, "terax-connect")
         worker.isDaemon = true
         worker.start()
     }
 
-    private fun openTunnel(gen: Int, target: Desktop) {
+    private fun openTunnel(gen: Int, target: Desktop, restart: Boolean) {
         try {
-            val port = tailcat.pickFreePort()
-            val process = tailcat.startForward(target.address, port)
-            val adopted = synchronized(lock) {
-                if (gen == generation) {
-                    forward = process
-                    true
-                } else {
-                    false
-                }
-            }
-            if (!adopted) {
-                process.kill()
-                return
-            }
-            val api = DesktopApi(port, { !isCurrent(gen) }, { process.isAlive() })
+            if (restart) pool.restart(target.id)
+            val port = pool.acquireNow(target, holder)
+            if (!isCurrent(gen)) return
+            val api = DesktopApi(port, { !isCurrent(gen) }, { pool.isAlive(target.id) })
             val result = api.hello(target.token)
-            val log = if (result is ApiResult.Unreachable) process.diagnostics() else ""
-            runOnUiThread { onHello(gen, port, process, result, log) }
+            val log = if (result is ApiResult.Unreachable) pool.diagnostics(target.id) else ""
+            runOnUiThread { onHello(gen, port, result, log) }
         } catch (e: TailcatException) {
             reportFailure(gen, e.message ?: getString(R.string.desktop_tunnel_failed), e.log)
         } catch (e: IOException) {
@@ -214,16 +302,13 @@ class DesktopActivity : Activity() {
         }
     }
 
-    private fun onHello(
-        gen: Int,
-        port: Int,
-        process: TailcatProcess,
-        result: ApiResult<HelloResponse>,
-        log: String,
-    ) {
+    private fun onHello(gen: Int, port: Int, result: ApiResult<HelloResponse>, log: String) {
         if (!isCurrent(gen)) return
         when (result) {
-            is ApiResult.Ok -> showWeb(gen, port, process)
+            is ApiResult.Ok -> {
+                pool.reportHealth(desktop.id, true)
+                showWeb(gen, port)
+            }
             is ApiResult.HttpError -> {
                 if (result.status == HTTP_UNAUTHORIZED) {
                     showFailure(getString(R.string.desktop_revoked, displayName()), "", true)
@@ -236,28 +321,18 @@ class DesktopActivity : Activity() {
         }
     }
 
-    private fun showWeb(gen: Int, port: Int, process: TailcatProcess) {
+    private fun showWeb(gen: Int, port: Int) {
         val view = createWebView(gen, port)
         webContainer.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         webView = view
+        webPort = port
         state = State.CONNECTED
         show(webContainer)
-        view.loadUrl("http://$TUNNEL_HOST:$port/#t=${desktop.token}")
+        view.loadUrl("http://$TUNNEL_HOST:$port/#t=${desktop.token}&d=${Uri.encode(desktop.id)}")
         view.requestFocus()
         if (!resumed) view.onPause()
-        healthPort = port
         healthFailures = 0
         scheduleHealth(HEALTH_INTERVAL_MS)
-        process.onExit { code ->
-            val log = process.diagnostics()
-            runOnUiThread { onTunnelExit(gen, code, log) }
-        }
-    }
-
-    // While paused, a dead tunnel is restarted by onResume instead of being reported.
-    private fun onTunnelExit(gen: Int, code: Int, log: String) {
-        if (!isCurrent(gen) || !resumed) return
-        showFailure(getString(R.string.desktop_tunnel_stopped, code), log, false)
     }
 
     private fun scheduleHealth(delayMs: Long) {
@@ -268,7 +343,7 @@ class DesktopActivity : Activity() {
     private fun checkHealth() {
         if (state != State.CONNECTED || !resumed) return
         val gen = synchronized(lock) { generation }
-        val port = healthPort
+        val port = webPort
         val token = desktop.token
         val worker = Thread({
             val result = DesktopApi(port, { !isCurrent(gen) }, { true }, 0L).hello(token)
@@ -281,7 +356,10 @@ class DesktopActivity : Activity() {
     private fun onHealth(gen: Int, result: ApiResult<HelloResponse>) {
         if (!isCurrent(gen) || state != State.CONNECTED) return
         when (result) {
-            is ApiResult.Ok -> healthFailures = 0
+            is ApiResult.Ok -> {
+                healthFailures = 0
+                pool.reportHealth(desktop.id, true)
+            }
             is ApiResult.HttpError -> {
                 if (result.status == HTTP_UNAUTHORIZED) {
                     showFailure(getString(R.string.desktop_revoked, displayName()), "", true)
@@ -293,7 +371,7 @@ class DesktopActivity : Activity() {
             is ApiResult.Cancelled -> return
         }
         if (healthFailures >= HEALTH_FAILURES_BEFORE_RECONNECT) {
-            connect()
+            connect(restart = true)
         } else {
             scheduleHealth(HEALTH_INTERVAL_MS)
         }
@@ -301,7 +379,7 @@ class DesktopActivity : Activity() {
 
     private fun showFailure(message: String, log: String, revoked: Boolean) {
         health.removeCallbacks(healthCheck)
-        stopTunnel()
+        bumpGeneration()
         destroyWebView()
         state = State.FAILED
         errorText.text = message
@@ -316,19 +394,15 @@ class DesktopActivity : Activity() {
         }
     }
 
-    private fun stopTunnel() {
-        val old = synchronized(lock) {
-            generation += 1
-            val current = forward
-            forward = null
-            current
-        }
-        old?.kill()
+    private fun bumpGeneration() {
+        synchronized(lock) { generation += 1 }
     }
 
     private fun isCurrent(gen: Int): Boolean = synchronized(lock) { gen == generation }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    // ----- Web view -----
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private fun createWebView(gen: Int, port: Int): WebView {
         val view = WebView(this)
         val settings = view.settings
@@ -345,8 +419,11 @@ class DesktopActivity : Activity() {
         settings.minimumFontSize = 1
         settings.minimumLogicalFontSize = 1
         settings.textZoom = 100
+        view.addJavascriptInterface(CompanionBridge(this), "TeraxCompanion")
         view.webViewClient = TunnelClient(gen, port)
-        view.webChromeClient = WebChromeClient()
+        view.webChromeClient = DesktopChromeClient(router, FileChooser(this, router)) { origin ->
+            isTunnelUrl(origin, port)
+        }
         return view
     }
 
@@ -358,7 +435,20 @@ class DesktopActivity : Activity() {
         view.destroy()
     }
 
-    private fun displayName(): String = desktop.name.ifBlank { getString(R.string.unnamed_desktop) }
+    private fun deliverReaderEvent(event: ReaderEvent) {
+        val view = webView ?: return
+        if (state != State.CONNECTED) return
+        view.evaluateJavascript(
+            "window.teraxReaderEvent && window.teraxReaderEvent(${event.toJson()})",
+            null,
+        )
+    }
+
+    private fun isSystemDark(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun displayName(): String =
+        home.look(desktop.id).name ?: desktop.name.ifBlank { getString(R.string.unnamed_desktop) }
 
     private inner class TunnelClient(private val gen: Int, private val port: Int) : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -366,13 +456,17 @@ class DesktopActivity : Activity() {
             return !isTunnelUrl(url, port)
         }
 
+        override fun onPageFinished(view: WebView?, url: String?) {
+            // A page that loads while a reading plays jumps to the segment that sounds.
+            if (isCurrent(gen) && resumed) ReaderEvents.attach(desktop.id, readerListener)
+        }
+
         override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
             if (request?.isForMainFrame != true) return
             val reason = error?.description?.toString().orEmpty()
             webContainer.post {
                 if (isCurrent(gen)) {
-                    val log = synchronized(lock) { forward }?.diagnostics().orEmpty()
-                    showFailure(getString(R.string.desktop_page_error, reason), log, false)
+                    showFailure(getString(R.string.desktop_page_error, reason), pool.diagnostics(desktop.id), false)
                 }
             }
         }
@@ -394,7 +488,7 @@ class DesktopActivity : Activity() {
         private const val HEALTH_FIRST_MS = 1_000L
         private const val HEALTH_FAILURES_BEFORE_RECONNECT = 2
 
-        private fun isTunnelUrl(url: Uri, port: Int): Boolean =
-            "http".equals(url.scheme, ignoreCase = true) && url.host == TUNNEL_HOST && url.port == port
+        private fun isTunnelUrl(url: Uri?, port: Int): Boolean =
+            url != null && "http".equals(url.scheme, ignoreCase = true) && url.host == TUNNEL_HOST && url.port == port
     }
 }

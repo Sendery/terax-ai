@@ -1,32 +1,42 @@
 package app.crynta.terax.companion
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.BaseAdapter
-import android.widget.Button
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.zxing.integration.android.IntentIntegrator
 
-class MainActivity : Activity(), Pairing.Listener {
+/**
+ * The connections screen. Its interface is a local page (assets/home) in a WebView; this
+ * activity owns the data, the pairing flow and the stats poller behind it.
+ */
+class MainActivity : Activity(), Pairing.Listener, HomeBridge.Host {
     private lateinit var store: DesktopStore
-    private val adapter = DesktopAdapter()
+    private lateinit var home: HomeStore
+    private lateinit var poller: StatsPoller
+    private lateinit var root: FrameLayout
+    private var webView: WebView? = null
     private var pairing: Pairing? = null
     private var progressDialog: AlertDialog? = null
     private var progressText: TextView? = null
@@ -34,13 +44,35 @@ class MainActivity : Activity(), Pairing.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = DesktopStore(this)
-        setContentView(buildContent())
+        home = HomeStore(this)
+        poller = StatsPoller(this) { pushState() }
+        root = FrameLayout(this)
+        root.padForSystemInsets()
+        setContentView(root)
+        createWebView()
         if (savedInstanceState == null) handleViewIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        poller.start()
+        pushState()
     }
 
     override fun onResume() {
         super.onResume()
-        refresh()
+        webView?.onResume()
+        poller.pollNow()
+    }
+
+    override fun onPause() {
+        webView?.onPause()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        poller.stop()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -51,7 +83,30 @@ class MainActivity : Activity(), Pairing.Listener {
     override fun onDestroy() {
         pairing?.cancel()
         endPairing()
+        webView?.let {
+            root.removeView(it)
+            it.destroy()
+        }
+        webView = null
         super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        pushState()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        val view = webView
+        if (view == null) {
+            finish()
+            return
+        }
+        // The page closes an open sheet first; otherwise the app goes to the background.
+        view.evaluateJavascript("(window.teraxBack && window.teraxBack()) ? 1 : 0") { handled ->
+            if (handled != "1") moveTaskToBack(true)
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -64,6 +119,61 @@ class MainActivity : Activity(), Pairing.Listener {
         handlePairingText(contents)
     }
 
+    // ----- HomeBridge.Host -----
+
+    override fun stateJson(): String =
+        homeState(store, home, { poller.status(it) }, isSystemDark()).toString()
+
+    override fun openDesktop(id: String) {
+        if (store.find(id) == null) return
+        val intent = Intent(this, DesktopActivity::class.java)
+        intent.putExtra(DesktopActivity.EXTRA_DESKTOP_ID, id)
+        startActivity(intent)
+    }
+
+    override fun scanPairing() = startScan()
+
+    override fun pastePairing() = showPasteDialog()
+
+    override fun saveLook(id: String, look: DesktopLook) {
+        if (store.find(id) == null) return
+        // The order is owned by saveOrder; keep the stored one.
+        home.saveLook(id, look.copy(order = home.look(id).order))
+        pushState()
+    }
+
+    override fun saveOrder(ids: List<String>) {
+        val known = store.list().map { it.id }.toSet()
+        ids.filter { it in known }.forEachIndexed { index, id ->
+            home.saveLook(id, home.look(id).copy(order = index))
+        }
+        pushState()
+    }
+
+    override fun removeDesktop(id: String) {
+        val desktop = store.find(id) ?: return
+        val name = home.look(id).name ?: displayName(desktop)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.remove_title)
+            .setMessage(getString(R.string.remove_message, name))
+            .setPositiveButton(R.string.action_remove) { _, _ ->
+                store.remove(id)
+                home.forget(id)
+                ForwardPool.get(this).forget(id)
+                poller.sync()
+                pushState()
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .show()
+    }
+
+    override fun saveAppearance(appearance: Appearance) {
+        home.saveAppearance(appearance)
+        pushState()
+    }
+
+    // ----- Pairing.Listener -----
+
     override fun onStage(pairing: Pairing, stage: Pairing.Stage) {
         if (pairing !== this.pairing) return
         progressText?.text = stageText(pairing, stage)
@@ -72,7 +182,9 @@ class MainActivity : Activity(), Pairing.Listener {
     override fun onPaired(pairing: Pairing, desktop: Desktop) {
         if (pairing === this.pairing) endPairing()
         if (isDestroyed) return
-        refresh()
+        poller.sync()
+        poller.pollNow()
+        pushState()
         val message = getString(R.string.pairing_success, displayName(desktop))
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
@@ -83,73 +195,60 @@ class MainActivity : Activity(), Pairing.Listener {
         showMessage(R.string.pairing_failed_title, message, tailcatLog)
     }
 
-    private fun buildContent(): View {
-        val pad = dp(16)
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.setPadding(pad, pad, pad, pad)
-        root.padForSystemInsets()
+    // ----- Web view -----
 
-        val title = TextView(this)
-        title.setText(R.string.app_name)
-        title.textSize = 24f
-        root.addView(title, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    private fun createWebView() {
+        val view = WebView(this)
+        view.setBackgroundColor(getColor(R.color.background))
+        val settings = view.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.textZoom = 100
+        view.addJavascriptInterface(HomeBridge(this), "TeraxHome")
+        view.webViewClient = HomeClient()
+        view.webChromeClient = WebChromeClient()
+        root.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        webView = view
+        view.loadUrl(HOME_URL)
+    }
 
-        val list = ListView(this)
-        list.adapter = adapter
-        list.setOnItemClickListener { _, _, position, _ -> openDesktop(adapter.items[position]) }
-        list.setOnItemLongClickListener { _, _, position, _ ->
-            confirmRemove(adapter.items[position])
-            true
+    private fun pushState() {
+        val view = webView ?: return
+        val state = stateJson()
+        view.evaluateJavascript(
+            "window.teraxHomeEvent && window.teraxHomeEvent({type: \"state\", state: $state})",
+            null,
+        )
+    }
+
+    private fun isSystemDark(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private inner class HomeClient : WebViewClient() {
+        // The home page never navigates; anything else would reach the bridge.
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            val url = request?.url ?: return true
+            return !isHomeUrl(url)
         }
-        val empty = TextView(this)
-        empty.setText(R.string.main_empty)
-        empty.gravity = Gravity.CENTER
-        empty.textSize = 16f
-        val listArea = FrameLayout(this)
-        listArea.addView(list, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        listArea.addView(empty, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        list.emptyView = empty
-        val listParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
-        listParams.topMargin = pad
-        listParams.bottomMargin = pad
-        root.addView(listArea, listParams)
 
-        val scan = Button(this)
-        scan.setText(R.string.action_scan)
-        scan.setOnClickListener { startScan() }
-        val paste = Button(this)
-        paste.setText(R.string.action_paste)
-        paste.setOnClickListener { showPasteDialog() }
-        val buttons = LinearLayout(this)
-        buttons.orientation = LinearLayout.HORIZONTAL
-        buttons.addView(scan, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        buttons.addView(paste, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        root.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        return root
-    }
+        override fun onPageFinished(view: WebView?, url: String?) {
+            pushState()
+        }
 
-    private fun refresh() {
-        adapter.items = store.list()
-    }
-
-    private fun openDesktop(desktop: Desktop) {
-        val intent = Intent(this, DesktopActivity::class.java)
-        intent.putExtra(DesktopActivity.EXTRA_DESKTOP_ID, desktop.id)
-        startActivity(intent)
-    }
-
-    private fun confirmRemove(desktop: Desktop) {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.remove_title)
-            .setMessage(getString(R.string.remove_message, displayName(desktop)))
-            .setPositiveButton(R.string.action_remove) { _, _ ->
-                store.remove(desktop.id)
-                refresh()
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+            root.post {
+                webView?.let { root.removeView(it) }
+                webView = null
+                if (!isDestroyed) createWebView()
             }
-            .setNegativeButton(R.string.action_cancel, null)
-            .show()
+            return true
+        }
     }
+
+    // ----- Pairing UI (native dialogs over the page) -----
 
     private fun startScan() {
         IntentIntegrator(this)
@@ -307,9 +406,6 @@ class MainActivity : Activity(), Pairing.Listener {
     private fun payloadName(payload: PairingPayload): String =
         payload.desktopName.ifBlank { getString(R.string.unnamed_desktop) }
 
-    private fun shortAddress(address: String): String =
-        if (address.length > ADDRESS_PREFIX_LENGTH) address.take(ADDRESS_PREFIX_LENGTH) + "..." else address
-
     private fun deviceName(): String {
         val maker = Build.MANUFACTURER.orEmpty().trim()
         val model = Build.MODEL.orEmpty().trim()
@@ -317,31 +413,11 @@ class MainActivity : Activity(), Pairing.Listener {
         return name.trim().ifBlank { getString(R.string.device_fallback_name) }.take(MAX_DEVICE_NAME_LENGTH)
     }
 
-    private inner class DesktopAdapter : BaseAdapter() {
-        var items: List<Desktop> = emptyList()
-            set(value) {
-                field = value
-                notifyDataSetChanged()
-            }
-
-        override fun getCount(): Int = items.size
-
-        override fun getItem(position: Int): Any = items[position]
-
-        override fun getItemId(position: Int): Long = position.toLong()
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = convertView
-                ?: layoutInflater.inflate(android.R.layout.simple_list_item_2, parent, false)
-            val desktop = items[position]
-            row.findViewById<TextView>(android.R.id.text1).text = displayName(desktop)
-            row.findViewById<TextView>(android.R.id.text2).text = shortAddress(desktop.address)
-            return row
-        }
-    }
-
     private companion object {
-        const val ADDRESS_PREFIX_LENGTH = 12
+        const val HOME_URL = "file:///android_asset/home/index.html"
         const val MAX_DEVICE_NAME_LENGTH = 64
+
+        fun isHomeUrl(url: Uri): Boolean =
+            url.scheme == "file" && url.path == "/android_asset/home/index.html"
     }
 }
