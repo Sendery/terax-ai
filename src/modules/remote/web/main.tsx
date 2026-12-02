@@ -3,56 +3,64 @@ import "@fontsource/jetbrains-mono/latin-700.css";
 import "@/styles/globals.css";
 import "./remote.css";
 
+import { startAppearance } from "@/modules/remote/web/lib/appearance";
+import { backStack } from "@/modules/remote/web/lib/back";
+import { desktopFromHash, tokenFromHash } from "@/modules/remote/web/lib/view";
+import { RemoteApp } from "@/modules/remote/web/RemoteApp";
 import ReactDOM from "react-dom/client";
-import { applyTheme } from "@/modules/theme/applyTheme";
-import { getDefaultTheme } from "@/modules/theme/themes";
-import { tokenFromHash } from "./lib/view";
-import { RemoteApp } from "./RemoteApp";
 
 const STORAGE_KEY = "terax-remote-token";
+const DESKTOP_KEY = "terax-remote-desktop";
 
-function stored(): string | null {
+function stored(key: string): string | null {
   try {
-    return sessionStorage.getItem(STORAGE_KEY);
+    return sessionStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-/**
- * The shell app passes the device token in the fragment, which never reaches
- * a server or a log. Keep it for reloads and take it out of the address.
- */
-function takeToken(): string | null {
-  const fromHash = tokenFromHash(window.location.hash);
-  if (!fromHash) return stored();
+function keep(key: string, value: string): void {
   try {
-    sessionStorage.setItem(STORAGE_KEY, fromHash);
+    sessionStorage.setItem(key, value);
   } catch {
-    // Without storage the token still lives for this page load.
+    // Without storage the value still lives for this page load.
   }
-  window.history.replaceState(null, "", window.location.pathname);
-  return fromHash;
 }
 
 /**
- * Asked by the Android shell when the system back button is pressed: close
- * the open Agent Flow panel, if any, before history or the app gets it.
+ * The shell app passes the device token (and which desktop this is) in the
+ * fragment, which never reaches a server or a log. Keep them for reloads and
+ * take them out of the address.
  */
-(window as Window & { teraxBack?: () => boolean }).teraxBack = () => {
-  const panels = document.querySelectorAll<HTMLButtonElement>(
-    '.flow-host button[aria-label^="Close"]',
-  );
-  const top = panels[panels.length - 1];
-  if (!top) return false;
-  top.click();
-  return true;
-};
+function takeFragment(): { token: string | null; desktopId: string | null } {
+  const hash = window.location.hash;
+  const token = tokenFromHash(hash);
+  const desktopId = desktopFromHash(hash);
+  if (desktopId) keep(DESKTOP_KEY, desktopId);
+  if (!token)
+    return {
+      token: stored(STORAGE_KEY),
+      desktopId: desktopId ?? stored(DESKTOP_KEY),
+    };
+  keep(STORAGE_KEY, token);
+  window.history.replaceState(null, "", window.location.pathname);
+  return { token, desktopId: desktopId ?? stored(DESKTOP_KEY) };
+}
 
-// Agent Flow draws with the desktop's theme variables.
-document.documentElement.classList.add("dark");
-applyTheme(getDefaultTheme(), "dark");
+/**
+ * Asked by the Android shell when the system back button is pressed: the
+ * open modal, sheet or Reader closes first, then the page returns to Flow,
+ * and only from Flow does it answer false so the shell leaves the desktop.
+ */
+(window as Window & { teraxBack?: () => boolean }).teraxBack = () =>
+  backStack.press();
 
+// The theme the companion app chose, or the desktop's default dark theme.
+// Agent Flow draws with the same theme variables.
+startAppearance();
+
+const { token, desktopId } = takeFragment();
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <RemoteApp token={takeToken()} />,
+  <RemoteApp token={token} desktopId={desktopId} />,
 );

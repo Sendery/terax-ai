@@ -1,6 +1,12 @@
-import type { RemoteCommand, RemoteHello } from "@/modules/remote/lib/protocol";
+import {
+  REMOTE_UPLOAD_MAX_BYTES,
+  type RemoteCommand,
+  type RemoteHello,
+  type RemoteUpload,
+} from "@/modules/remote/lib/protocol";
 
 const REQUEST_TIMEOUT_MS = 20_000;
+const TRANSFER_TIMEOUT_MS = 120_000;
 
 export class RemoteApiError extends Error {
   readonly code: string;
@@ -17,6 +23,10 @@ export class RemoteApiError extends Error {
 export type RemoteApi = {
   hello: () => Promise<RemoteHello>;
   call: <T>(command: RemoteCommand, payload?: unknown) => Promise<T>;
+  /** Sends an image or a WAV to the desktop's upload store. */
+  upload: (body: Blob, mime: string) => Promise<RemoteUpload>;
+  /** Fetches a binary route (media, Reader audio) with the device token. */
+  blob: (path: string) => Promise<Blob>;
 };
 
 type Envelope = {
@@ -33,17 +43,21 @@ function failure(body: Envelope | null, status: number): RemoteApiError {
   );
 }
 
-async function request(
+async function send(
   fetchImpl: typeof fetch,
   token: string,
   path: string,
-  init: { method: string; headers?: Record<string, string>; body?: string },
-): Promise<Envelope> {
+  init: {
+    method: string;
+    headers?: Record<string, string>;
+    body?: BodyInit;
+  },
+  timeoutMs: number,
+): Promise<Response> {
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
-  let response: Response;
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
-    response = await fetchImpl(path, {
+    return await fetchImpl(path, {
       ...init,
       signal: abort.signal,
       cache: "no-store",
@@ -54,6 +68,16 @@ async function request(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function request(
+  fetchImpl: typeof fetch,
+  token: string,
+  path: string,
+  init: { method: string; headers?: Record<string, string>; body?: BodyInit },
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): Promise<Envelope> {
+  const response = await send(fetchImpl, token, path, init, timeoutMs);
   let body: Envelope | null = null;
   try {
     body = (await response.json()) as Envelope;
@@ -88,6 +112,52 @@ export function createRemoteApi(
       });
       if (body.ok !== true) throw failure(body, 200);
       return body.value as T;
+    },
+    async upload(data: Blob, mime: string) {
+      if (data.size > REMOTE_UPLOAD_MAX_BYTES)
+        throw new RemoteApiError(
+          "too_large",
+          "The file is larger than the desktop accepts",
+          413,
+        );
+      const body = await request(
+        fetchImpl,
+        token,
+        "/api/upload",
+        { method: "POST", headers: { "Content-Type": mime }, body: data },
+        TRANSFER_TIMEOUT_MS,
+      );
+      // The route answers RemoteUpload, possibly inside the command envelope.
+      if (body.ok === false) throw failure(body, 200);
+      const value = (
+        body.ok === true && body.value ? body.value : body
+      ) as Partial<RemoteUpload>;
+      if (typeof value.uploadId !== "string")
+        throw new RemoteApiError(
+          "request_failed",
+          "The desktop did not accept the upload",
+          200,
+        );
+      return value as RemoteUpload;
+    },
+    async blob(path: string) {
+      const response = await send(
+        fetchImpl,
+        token,
+        path,
+        { method: "GET" },
+        TRANSFER_TIMEOUT_MS,
+      );
+      if (!response.ok) {
+        let body: Envelope | null = null;
+        try {
+          body = (await response.json()) as Envelope;
+        } catch {
+          body = null;
+        }
+        throw failure(body, response.status);
+      }
+      return response.blob();
     },
   };
 }

@@ -1,4 +1,4 @@
-import type { RemoteApi } from "./api";
+import type { RemoteApi } from "@/modules/remote/web/api";
 
 type TauriWindow = Window & { __TAURI_INTERNALS__?: unknown };
 

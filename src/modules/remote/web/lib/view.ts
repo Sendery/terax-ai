@@ -48,6 +48,15 @@ export function tokenFromHash(hash: string): string | null {
   return token && TOKEN_PATTERN.test(token) ? token : null;
 }
 
+const DESKTOP_PATTERN = /^[A-Za-z0-9_-]{1,96}$/;
+
+/** Which paired desktop this page belongs to (`d` in the fragment). */
+export function desktopFromHash(hash: string): string | null {
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  const id = params.get("d");
+  return id && DESKTOP_PATTERN.test(id) ? id : null;
+}
+
 /**
  * Panes as the desktop arranges them: by space, then by tab, in the order the
  * desktop lists them. A pane whose space is unknown still shows, under its id.

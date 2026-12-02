@@ -1,4 +1,3 @@
-import { describe, expect, it } from "vitest";
 import {
   agentStateLabel,
   fitFontSize,
@@ -9,7 +8,8 @@ import {
   shortPath,
   tokenFromHash,
   widestLine,
-} from "./view";
+} from "@/modules/remote/web/lib/view";
+import { describe, expect, it } from "vitest";
 
 function pane(leafId: number, tabId: number, spaceId: string): RemotePane {
   return {

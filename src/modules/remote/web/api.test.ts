@@ -1,5 +1,5 @@
+import { createRemoteApi, RemoteApiError } from "@/modules/remote/web/api";
 import { describe, expect, it, vi } from "vitest";
-import { createRemoteApi, RemoteApiError } from "./api";
 
 const TOKEN = "ab".repeat(32);
 
@@ -107,5 +107,65 @@ describe("remote api client", () => {
     );
 
     expect(error.code).toBe("request_failed");
+  });
+
+  it("uploads raw bytes with their type and reads the upload id", async () => {
+    const fetchImpl = respond(200, {
+      uploadId: "f".repeat(32),
+      mime: "audio/wav",
+      bytes: 3,
+    });
+    const api = createRemoteApi(TOKEN, fetchImpl);
+    const body = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" });
+
+    await expect(api.upload(body, "audio/wav")).resolves.toMatchObject({
+      uploadId: "f".repeat(32),
+    });
+    const [path, init] = vi.mocked(fetchImpl).mock.calls[0];
+    expect(path).toBe("/api/upload");
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(body);
+    expect(init?.headers).toMatchObject({
+      Authorization: `Bearer ${TOKEN}`,
+      "Content-Type": "audio/wav",
+    });
+  });
+
+  it("also accepts an upload answer inside the command envelope", async () => {
+    const api = createRemoteApi(
+      TOKEN,
+      respond(200, { ok: true, value: { uploadId: "a".repeat(32) } }),
+    );
+    const upload = await api.upload(new Blob(["x"]), "image/png");
+    expect(upload.uploadId).toBe("a".repeat(32));
+  });
+
+  it("refuses an upload larger than the desktop takes", async () => {
+    const fetchImpl = respond(200, {});
+    const api = createRemoteApi(TOKEN, fetchImpl);
+    const big = { size: 17 * 1024 * 1024 } as Blob;
+    const error = await failureOf(api.upload(big, "image/png"));
+    expect(error.code).toBe("too_large");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("fetches media as a blob with the device token", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(new Uint8Array([82, 73, 70, 70]), { status: 200 }),
+    ) as unknown as typeof fetch;
+    const blob = await createRemoteApi(TOKEN, fetchImpl).blob("/api/media/abc");
+
+    expect(blob.size).toBe(4);
+    const [path, init] = vi.mocked(fetchImpl).mock.calls[0];
+    expect(path).toBe("/api/media/abc");
+    expect(init?.headers).toMatchObject({ Authorization: `Bearer ${TOKEN}` });
+  });
+
+  it("reports a segment that is not rendered yet as a 404", async () => {
+    const error = await failureOf(
+      createRemoteApi(TOKEN, respond(404, "")).blob("/api/reader/d/v/s.wav"),
+    );
+    expect(error.status).toBe(404);
   });
 });

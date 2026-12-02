@@ -1,27 +1,57 @@
 import type {
-  RemoteAgent,
-  RemoteAgentsResult,
   RemoteHello,
+  RemoteTabsResult,
 } from "@/modules/remote/lib/protocol";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { createRemoteApi, RemoteApiError } from "./api";
-import { AgentsScreen } from "./AgentsScreen";
-import { usePolling } from "./lib/usePolling";
+import { createRemoteApi, RemoteApiError } from "@/modules/remote/web/api";
+import { Dock } from "@/modules/remote/web/components/Dock";
+import { Swiper } from "@/modules/remote/web/components/Swiper";
 import {
-  groupPanes,
-  type RemotePane,
-  type RemoteSpace,
-  type SpaceListResult,
-  type TerminalListResult,
-} from "./lib/view";
-import { TerminalScreen } from "./TerminalScreen";
-import { TerminalsScreen } from "./TerminalsScreen";
+  type CompanionDesktop,
+  companion,
+} from "@/modules/remote/web/lib/companion";
+import {
+  activeIndex,
+  dockOrder,
+  dockReducer,
+  neighbours,
+  restoreDock,
+  type StoredDock,
+  storeDock,
+  terminalOf,
+  type ViewId,
+} from "@/modules/remote/web/lib/dock";
+import { useBack } from "@/modules/remote/web/lib/hooks";
+import { readJson, writeJson } from "@/modules/remote/web/lib/storage";
+import { findPane } from "@/modules/remote/web/lib/tabs";
+import { usePolling } from "@/modules/remote/web/lib/usePolling";
+import {
+  type Connection,
+  type Shell,
+  ShellContext,
+} from "@/modules/remote/web/shell";
+import PiView from "@/modules/remote/web/views/PiView";
+import ReaderView from "@/modules/remote/web/views/ReaderView";
+import TabsView from "@/modules/remote/web/views/TabsView";
+import TerminalView from "@/modules/remote/web/views/TerminalView";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 
-const LIST_POLL_MS = 3000;
+// The canvas is the desktop's whole Agent Flow module; load it on its own.
+const FlowView = lazy(() => import("@/modules/remote/web/views/FlowView"));
+
+const TABS_POLL_MS = 3000;
+const TABS_POLL_TERMINAL_MS = 1500;
+const FRESH_MS = 4000;
 
 type Problem = { kind: "unauthorized" } | { kind: "offline"; message: string };
-
-type View = "terminals" | "agents";
 
 function problemOf(error: unknown): Problem {
   if (error instanceof RemoteApiError && error.status === 401)
@@ -33,20 +63,74 @@ function problemOf(error: unknown): Problem {
   };
 }
 
-export function RemoteApp({ token }: { token: string | null }) {
-  const api = useMemo(() => (token ? createRemoteApi(token) : null), [token]);
+function peekColor(
+  view: ViewId | null,
+  tabs: RemoteTabsResult | null,
+): string | null {
+  if (!view) return null;
+  if (view === "pi") return "var(--r-violet)";
+  if (view === "flow") return "var(--r-accent)";
+  if (view === "tabs") return "var(--r-muted)";
+  const leafId = terminalOf(view);
+  const ref = leafId === null ? null : findPane(tabs, leafId);
+  return ref?.tab.color ?? "var(--r-muted)";
+}
+
+type Props = { token: string | null; desktopId: string | null };
+
+export function RemoteApp({ token, desktopId }: Props) {
+  if (!token)
+    return (
+      <main className="r-notice">
+        <h1>Terax Remote</h1>
+        <p>Open this page from the Terax Companion app.</p>
+      </main>
+    );
+  return <DesktopShell token={token} desktopId={desktopId} />;
+}
+
+function DesktopShell({
+  token,
+  desktopId,
+}: {
+  token: string;
+  desktopId: string | null;
+}) {
+  const api = useMemo(() => createRemoteApi(token), [token]);
   const [hello, setHello] = useState<RemoteHello | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
-  const [panes, setPanes] = useState<RemotePane[]>([]);
-  const [privateTerminals, setPrivateTerminals] = useState(0);
-  const [spaces, setSpaces] = useState<RemoteSpace[]>([]);
-  const [agents, setAgents] = useState<RemoteAgent[]>([]);
-  const [view, setView] = useState<View>("terminals");
-  const [openLeaf, setOpenLeaf] = useState<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const [tabs, setTabs] = useState<RemoteTabsResult | null>(null);
+  const [reader, setReader] = useState<{ docId: string | null } | null>(null);
+
+  const shellDesktop = useMemo(() => companion.desktop(), []);
+  const desktopKey = shellDesktop?.id ?? desktopId ?? "default";
+  const desktop: CompanionDesktop = useMemo(
+    () =>
+      shellDesktop ?? {
+        id: desktopKey,
+        name: hello?.desktopName ?? "Desktop",
+        color: null,
+        icon: null,
+      },
+    [shellDesktop, desktopKey, hello?.desktopName],
+  );
+  const storeKey = `terax-remote:${desktopKey}`;
+  const dockKey = `${storeKey}:dock`;
+
+  const [dock, dispatch] = useReducer(dockReducer, null, () => {
+    // A reload inside one visit comes back where it was; a new visit opens
+    // on Flow with the terminals of last time still in the dock.
+    const enteredKey = `${dockKey}:entered`;
+    const reload = readJson<boolean>(enteredKey, "session") === true;
+    writeJson(enteredKey, true, "session");
+    return restoreDock(readJson<StoredDock>(dockKey), reload);
+  });
 
   useEffect(() => {
-    if (!api) return;
+    writeJson(dockKey, storeDock(dock));
+  }, [dock, dockKey]);
+
+  useEffect(() => {
     let stale = false;
     api
       .hello()
@@ -61,136 +145,174 @@ export function RemoteApp({ token }: { token: string | null }) {
     };
   }, [api]);
 
-  const load = useCallback(async () => {
-    if (!api) return;
+  const loadTabs = useCallback(async () => {
     try {
-      const [list, more] = await Promise.all([
-        api.call<TerminalListResult>("terminal.list"),
-        view === "agents"
-          ? api.call<RemoteAgentsResult>("remote.agents")
-          : api.call<SpaceListResult>("space.list"),
-      ]);
-      setPanes(list.panes);
-      setPrivateTerminals(list.privateTerminals);
-      if ("agents" in more) setAgents(more.agents);
-      else setSpaces(more.spaces);
+      const result = await api.call<RemoteTabsResult>("remote.tabs", {});
+      setTabs(result);
       setProblem(null);
-      setNow(Date.now());
     } catch (error) {
       setProblem(problemOf(error));
     }
-  }, [api, view]);
+  }, [api]);
+  const onTerminal = terminalOf(dock.active) !== null;
+  const refreshTabs = usePolling(
+    loadTabs,
+    onTerminal ? TABS_POLL_TERMINAL_MS : TABS_POLL_MS,
+    problem?.kind !== "unauthorized",
+  );
 
-  const listing = api !== null && openLeaf === null;
-  const refresh = usePolling(load, LIST_POLL_MS, listing);
-
-  // A history entry per open terminal, so the phone's back button closes the
-  // terminal instead of leaving the desktop.
+  // Terminals closed on the desktop (or turned private) leave the dock too.
   useEffect(() => {
-    const onPop = () => setOpenLeaf(null);
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-  const open = useCallback((leafId: number) => {
-    window.history.pushState({ leafId }, "");
-    setOpenLeaf(leafId);
-  }, []);
-  const show = (next: View) => {
-    setView(next);
-    refresh();
-  };
+    if (!tabs) return;
+    dispatch({
+      type: "prune",
+      alive: tabs.tabs.flatMap((tab) => tab.panes.map((pane) => pane.leafId)),
+    });
+  }, [tabs]);
 
-  const groups = useMemo(() => groupPanes(panes, spaces), [panes, spaces]);
-  const waiting = panes.filter((pane) => pane.agent?.status === "waiting");
-  const openPane = panes.find((pane) => pane.leafId === openLeaf) ?? null;
-
-  if (!api)
-    return (
-      <main className="notice">
-        <h1>Terax Remote</h1>
-        <p>Open this page from the Terax Companion app.</p>
-      </main>
+  const freshKey = dock.fresh.join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: freshKey stands for dock.fresh.
+  useEffect(() => {
+    if (dock.fresh.length === 0) return;
+    const timers = dock.fresh.map((leafId) =>
+      setTimeout(() => dispatch({ type: "settle", leafId }), FRESH_MS),
     );
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, [freshKey]);
+
+  const show = useCallback((view: ViewId) => {
+    setReader(null);
+    dispatch({ type: "show", view });
+  }, []);
+
+  // Back: whatever is open on top registers later and runs first; this one
+  // returns to Flow, and from Flow lets the shell leave the desktop.
+  const activeRef = useRef(dock.active);
+  activeRef.current = dock.active;
+  useBack(() => {
+    if (activeRef.current === "flow") return false;
+    dispatch({ type: "show", view: "flow" });
+    return true;
+  });
+
+  const online = problem === null && hello !== null;
+  const offlineMessage = problem?.kind === "offline" ? problem.message : null;
+  const canWrite = hello?.device.write ?? false;
+
+  const shell: Shell = useMemo(() => {
+    const connection: Connection = problem
+      ? { online: false, message: offlineMessage }
+      : { online, message: null };
+    return {
+      api,
+      hello,
+      desktop,
+      storeKey,
+      connection,
+      canWrite,
+      tabs,
+      refreshTabs,
+      show,
+      openTerminal: (leafId, fresh) => {
+        setReader(null);
+        dispatch({ type: "open", leafId, fresh });
+      },
+      closeTerminal: (leafId) => dispatch({ type: "close", leafId }),
+      openReader: (docId) => setReader({ docId: docId ?? null }),
+      goHome: companion.canGoHome() ? () => companion.openHome() : null,
+    };
+  }, [
+    api,
+    hello,
+    desktop,
+    storeKey,
+    problem,
+    online,
+    offlineMessage,
+    canWrite,
+    tabs,
+    refreshTabs,
+    show,
+  ]);
+
+  // Views that keep their state once opened: the chat and the canvas.
+  const [visited, setVisited] = useState<ReadonlySet<ViewId>>(
+    () => new Set([dock.active]),
+  );
+  useEffect(() => {
+    setVisited((seen) =>
+      seen.has(dock.active) ? seen : new Set([...seen, dock.active]),
+    );
+  }, [dock.active]);
 
   if (problem?.kind === "unauthorized")
     return (
-      <main className="notice">
+      <main className="r-notice">
         <h1>This device is no longer paired</h1>
         <p>
           It was removed on the desktop. Pair it again from Settings, Remote.
         </p>
+        {shell.goHome ? (
+          <button type="button" className="r-wide" onClick={shell.goHome}>
+            Back to connections
+          </button>
+        ) : null}
       </main>
     );
 
-  if (openPane)
-    return (
-      <TerminalScreen
-        key={openPane.leafId}
-        api={api}
-        pane={openPane}
-        canWrite={hello?.device.write ?? false}
-        onBack={() => window.history.back()}
-      />
-    );
+  const order = dockOrder(dock);
+  const near = neighbours(dock);
+  const leafId = terminalOf(dock.active);
 
   return (
-    <main className="home">
-      <header className="bar">
-        <div className="bar-title">
-          <strong>{hello?.desktopName ?? "Connecting…"}</strong>
-          <span>
-            {problem
-              ? problem.message
-              : hello
-                ? `Terax ${hello.version}`
-                : "Reaching the desktop"}
-          </span>
-        </div>
-        <span
-          className={problem ? "dot down" : "dot up"}
-          role="img"
-          aria-label={problem ? "Disconnected" : "Connected"}
-        />
-        <button type="button" className="ghost" onClick={refresh}>
-          Refresh
-        </button>
-      </header>
-
-      {view === "terminals" ? (
-        <TerminalsScreen
-          groups={groups}
-          privateTerminals={privateTerminals}
-          onOpen={open}
-        />
-      ) : (
-        <AgentsScreen
-          api={api}
-          agents={agents}
-          panes={panes}
-          now={now}
-          onOpen={open}
-        />
-      )}
-
-      <nav className="tabs" aria-label="Sections">
-        <button
-          type="button"
-          aria-pressed={view === "terminals"}
-          onClick={() => show("terminals")}
+    <ShellContext.Provider value={shell}>
+      <main className="r-app" data-view={dock.active}>
+        <Swiper
+          index={activeIndex(dock)}
+          count={order.length}
+          previousColor={peekColor(near.previous, tabs)}
+          nextColor={peekColor(near.next, tabs)}
+          edgesOnly={dock.active === "flow"}
+          disabled={reader !== null}
+          onStep={(delta) => dispatch({ type: "step", delta })}
         >
-          Terminals
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === "agents"}
-          onClick={() => show("agents")}
-        >
-          Agents
-          {waiting.length > 0 ? (
-            <span className="badge">{waiting.length}</span>
+          {visited.has("pi") ? (
+            <div className="r-pane" hidden={dock.active !== "pi"}>
+              <PiView active={dock.active === "pi" && reader === null} />
+            </div>
           ) : null}
-        </button>
-      </nav>
-    </main>
+          {visited.has("flow") ? (
+            <div className="r-pane" hidden={dock.active !== "flow"}>
+              <Suspense
+                fallback={<p className="r-hint">Loading Agent Flow…</p>}
+              >
+                <FlowView active={dock.active === "flow" && reader === null} />
+              </Suspense>
+            </div>
+          ) : null}
+          {dock.active === "tabs" ? (
+            <div className="r-pane">
+              <TabsView active={reader === null} />
+            </div>
+          ) : null}
+          {leafId !== null ? (
+            <div className="r-pane">
+              <TerminalView key={leafId} leafId={leafId} />
+            </div>
+          ) : null}
+          {reader ? (
+            <div className="r-pane r-pane-over">
+              <ReaderView
+                docId={reader.docId}
+                onClose={() => setReader(null)}
+              />
+            </div>
+          ) : null}
+        </Swiper>
+        {reader ? null : <Dock state={dock} />}
+      </main>
+    </ShellContext.Provider>
   );
 }
