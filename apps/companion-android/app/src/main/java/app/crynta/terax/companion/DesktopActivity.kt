@@ -283,10 +283,19 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
     private fun openTunnel(gen: Int, target: Desktop, restart: Boolean) {
         try {
             if (restart) pool.restart(target.id)
-            val port = pool.acquireNow(target, holder)
+            var port = pool.acquireNow(target, holder)
             if (!isCurrent(gen)) return
-            val api = DesktopApi(port, { !isCurrent(gen) }, { pool.isAlive(target.id) })
-            val result = api.hello(target.token)
+            // A forward shared with the home screen may predate a desktop restart, and a
+            // tailcat client does not find its way back: try it briefly, then start afresh.
+            var result = DesktopApi(port, { !isCurrent(gen) }, { pool.isAlive(target.id) }, REUSE_WINDOW_MS)
+                .hello(target.token)
+            if (result is ApiResult.Unreachable && !restart) {
+                pool.restart(target.id)
+                port = pool.acquireNow(target, holder)
+                if (!isCurrent(gen)) return
+                result = DesktopApi(port, { !isCurrent(gen) }, { pool.isAlive(target.id) })
+                    .hello(target.token)
+            }
             val log = if (result is ApiResult.Unreachable) pool.diagnostics(target.id) else ""
             runOnUiThread { onHello(gen, port, result, log) }
         } catch (e: TailcatException) {
@@ -485,6 +494,7 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
         private const val TUNNEL_HOST = "127.0.0.1"
         private const val HTTP_UNAUTHORIZED = 401
         private const val HEALTH_INTERVAL_MS = 10_000L
+        private const val REUSE_WINDOW_MS = 10_000L
         private const val HEALTH_FIRST_MS = 1_000L
         private const val HEALTH_FAILURES_BEFORE_RECONNECT = 2
 
