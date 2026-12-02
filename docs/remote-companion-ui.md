@@ -21,6 +21,11 @@ Rust (`src-tauri/src/modules/remote/server.rs`) checks the device, the
 command and write permission; the frontend (`useRemoteCommandBridge.ts`)
 answers `remote.*` commands.
 
+A desktop can also be the client of another desktop through the same routes
+(`docs/remote-peers.md`): a remote Terax shown as a space. The phone does not
+offer that: it is already a client of every desktop it paired with, and the
+mirrored workspace draws engine frames that only the desktop renderer reads.
+
 ## Phone page ↔ Android shell
 
 The page is opened as `http://127.0.0.1:<port>/#t=<token>&d=<desktopId>`.

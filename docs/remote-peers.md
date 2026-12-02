@@ -50,3 +50,104 @@ They act only on public tabs and panes, as the phone's commands do.
   selection and copy work locally on the mirrored frame.
 - Terax AI chat, Agent Flow, files, git and the Reader of a remote space stay
   on the host; the phone views of those are the reference for a later step.
+
+## The client as built
+
+Files: `src-tauri/src/modules/remote/peers.rs` (store, forwards, commands,
+frame streams), `peer_http.rs` (the HTTP client), the forward spawner and
+client key in `sidecar.rs`, and `src/modules/remote-peer/` (store, Spaces menu
+group, connect dialog, tab strip, mirrored workspace, remote terminal pane).
+
+### Storage and tunnel
+
+- `<app data>/remote/peers.json`, mode 0600 in a 0700 directory: per peer a
+  local id, its name in the menu, the host's desktop name and device id, the
+  permanent address, the bearer token, an optional `#rrggbb` colour, created
+  and last seen times, and `revoked`. The webview only ever sees `PeerView`,
+  never the address or the token, and neither is logged.
+- `<app data>/remote/client.key`, created with `tailcat genkey --client`; its
+  public half (`nodekey:…`) is kept in `peers.json` as `clientKey` and sent as
+  `clientKey` in the pair body, with `kind: "desktop"` and this machine's host
+  name as `name`.
+- A peer connects when it is selected (or from its context menu), not at
+  start-up: an unused peer costs no process. A connected peer runs one
+  `tailcat forward --key=client.key <address> <port>:80` on a free loopback
+  port, recorded in `<cache>/remote-peer-tailcat.pids` so a crashed run's
+  forwards are reaped on the next connect. A supervisor thread restarts a
+  forward that died (2 s, 4 s … 60 s backoff), says hello (`GET /api/hello`)
+  whenever the peer has been silent for 15 s, and restarts a forward after
+  three silent requests once its 20 s grace has passed, as `ForwardPool.kt`
+  does. The hello's `device.write` becomes the peer's `write`.
+- `401` on any route marks the peer **revoked** (kept in the store, shown red,
+  its forward stopped) until it is removed or paired again. Pairing the same
+  host again (same `deviceId`) replaces the old entry.
+
+### Tauri commands (main window only)
+
+| Command | Purpose |
+| --- | --- |
+| `remote_peer_pair(text, name)` | Parse `terax://pair?…`, forward to the pairing address, `POST /api/pair`, store, connect |
+| `remote_peer_list` / `remote_peer_update(id, name?, color?)` / `remote_peer_remove(id)` | The store; `color: ""` clears it |
+| `remote_peer_connect(id)` / `remote_peer_disconnect(id)` | Start or stop the forward and every frame stream of the peer |
+| `remote_peer_command(id, command, payload)` | `POST /api/command`; answers the host's `{ok, value}` / `{ok, error}` as is |
+| `remote_peer_input(id, session, events)` | `POST /api/terminal/<session>/input`, at most 256 events and 64 KiB |
+| `remote_peer_frames(id, session, after, frames, status)` | Long-polls `/frames` (`wait=25000`) in a thread, passing as `after` the seq in the header (bytes 4..8) of the last frame it got; each frame goes into `frames` as raw bytes; `status` gets `{kind, message}`: `live`, `retrying`, `ended` (410), `denied` (400/403/404), `revoked`, `offline` |
+| `remote_peer_frames_stop(subscription)` / `remote_peer_frames_reset(subscription)` | Stop a stream; start the next poll over from `after=0` |
+
+Rejections are `{code, message}`; `read_only` is the host's 403 for a device
+without **Can type**.
+
+### The mirrored workspace
+
+- The remote peers are listed under a **Remote** group of the Spaces menu, with
+  a status dot (connected, connecting, offline, revoked), their colour, and a
+  context menu: Rename, Color, Connect or Disconnect, Remove. **Connect a remote
+  Terax…** sits under **New space**.
+- Selecting one sets `activePeerId` in `useRemotePeers`, which is never
+  persisted: the local spaces, their tabs and their stored state are untouched
+  and stay mounted (hidden) underneath, and a restart opens the local spaces.
+  Choosing a local space, or jumping to a local tab, leaves the remote view.
+- The header shows the host's tabs in place of the local tab bar
+  (`Header`'s `tabStrip`), with a picker of the host's spaces when it has more
+  than one. `remote.tabs` is polled every 1.5 s while the peer is connected and
+  the window visible, and at once after an action.
+- Only the shown tab streams frames. Its panes are attached
+  (`remote.terminal.attach`) and drawn by a `NativeTerminalSurface` of their
+  own at the host's grid size. Splits are drawn at equal sizes: `remote.tabs`
+  does not carry the host's split ratios.
+- Keys go through `nativeKeyEvent`, so the host receives the same
+  `NativeKeyEvent` a local pane would send its engine; key releases, IME
+  commits, paste (Cmd+V / Ctrl+Shift+V), wheel and Shift+PageUp/PageDown
+  scrolling and focus changes are batched per session, one request in flight.
+- New tab, Close tab, Close pane, Split right/down, Rename and Color run
+  `terminal.open`, `tab.close`, `terminal.close`, `terminal.split`,
+  `tab.rename` and `tab.setColor` on the host. The app's tab and pane
+  shortcuts (new tab, close, next/previous tab, tab by number, split, focus
+  next/previous pane) act on the host while it is shown; other shortcuts that
+  act on a local tab are inert there.
+- Banners: connecting (with the last tunnel error), offline (Connect),
+  revoked (Remove), read only (the hello said no **Can type**), and a refused
+  write (dismissable).
+
+### How the client follows the host's rules
+
+- A poll with `after=0` starts with a full frame; the client uses it to
+  recover a lost baseline (`remote_peer_frames_reset`) instead of
+  re-attaching.
+- One frame subscriber per device and session: the mirrored view shows one
+  tab at a time and each host pane once, so every session has one poll.
+- `terminal.open` answers `{tabId, leafId}` as the local registry does; the
+  client selects the new tab once the next poll lists it.
+- `403 not_attached` (or `404`) attaches again and resubscribes, up to three
+  times in a row before the pane says it is unavailable; `410` ends the pane.
+- Input batches stay under 256 events (128 per request) and 64 KiB; mouse
+  events are never sent.
+
+### Not done yet
+
+- Selection and copy on the mirrored frame, mouse reporting, links.
+- The macOS readline mappings a local pane writes as raw bytes (Option+Arrow
+  word moves without a kitty or modifyOtherKeys program): the input contract
+  has no raw-bytes event, so those keys go as plain key events.
+- Scaling a grid larger than the pane: it is clipped at the pane's edge.
+- Windows: the commands answer `unsupported`, like the bridge itself.

@@ -1,0 +1,1635 @@
+//! Desktop peers: this Terax as the client of another one's remote bridge
+//! (see `docs/remote-peers.md`). Each paired host is kept in
+//! `<app data>/remote/peers.json` (0600) with its tailcat address and bearer
+//! token; neither is ever logged. A connected peer runs one `tailcat forward`
+//! on a free loopback port, watched and restarted like the Android client's
+//! `ForwardPool`. The lock is never held across a network request.
+
+use super::{
+    devices,
+    peer_http::{self, HttpRequest, HttpResponse},
+    sidecar, PeerError, PeerStatus, PeerView,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    fs,
+    io,
+    net::{Shutdown, TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tauri::{
+    ipc::{Channel, Response},
+    AppHandle, Emitter, Manager,
+};
+
+const EVENT_CHANGED: &str = "terax:remote-peers-changed";
+const STORE_VERSION: u32 = 1;
+const MAX_PEERS: usize = 32;
+const MAX_NAME_CHARS: usize = 80;
+const PAIR_WINDOW: Duration = Duration::from_secs(45);
+const PAIR_READ_TIMEOUT: Duration = Duration::from_secs(20);
+const COMMAND_READ_TIMEOUT: Duration = Duration::from_secs(70);
+const COMMAND_RETRY_WINDOW: Duration = Duration::from_secs(8);
+const INPUT_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const INPUT_RETRY_WINDOW: Duration = Duration::from_secs(3);
+const HELLO_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const RETRY_PAUSE: Duration = Duration::from_millis(500);
+const SUPERVISOR_TICK: Duration = Duration::from_secs(1);
+/// A peer that answered within this long needs no hello of its own.
+const HEALTHY_FOR: Duration = Duration::from_secs(15);
+/// A fresh forward gets this long to reach the peer before silence counts.
+const STARTUP_GRACE: Duration = Duration::from_secs(20);
+const FAILURES_BEFORE_RESTART: u32 = 3;
+const LAST_SEEN_GRANULARITY_MS: u64 = 60_000;
+const FRAMES_WAIT_MS: u64 = 25_000;
+const FRAMES_READ_TIMEOUT: Duration = Duration::from_secs(35);
+const MAX_JSON_REQUEST: usize = 64 * 1024;
+const MAX_INPUT_EVENTS: usize = 256;
+const DEFAULT_PEER_NAME: &str = "Remote Terax";
+
+/* ------------------------------ store ----------------------------------- */
+
+/// One paired host. No `Debug`: the token and address are bearer secrets.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredPeer {
+    id: String,
+    name: String,
+    #[serde(default)]
+    desktop_name: String,
+    #[serde(default)]
+    device_id: String,
+    address: String,
+    token: String,
+    #[serde(default)]
+    color: Option<String>,
+    #[serde(default)]
+    created_at_ms: u64,
+    #[serde(default)]
+    last_seen_at_ms: u64,
+    #[serde(default)]
+    revoked: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PeerStore {
+    #[serde(default)]
+    version: u32,
+    /// The public half of `client.key`, which hosts allow.
+    #[serde(default)]
+    client_key: Option<String>,
+    #[serde(default)]
+    peers: Vec<StoredPeer>,
+}
+
+fn is_hex(value: &str, len: usize) -> bool {
+    value.len() == len && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn header_safe(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 512 && value.bytes().all(|b| (0x21..=0x7e).contains(&b))
+}
+
+fn valid_color(value: &str) -> bool {
+    value.len() == 7
+        && value.starts_with('#')
+        && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn valid_peer(peer: &StoredPeer) -> bool {
+    is_hex(&peer.id, 32)
+        && sidecar::valid_address(&peer.address)
+        && header_safe(&peer.token)
+        && peer.color.as_deref().is_none_or(valid_color)
+}
+
+fn load_store(path: &Path) -> PeerStore {
+    let Ok(bytes) = fs::read(path) else {
+        return PeerStore::default();
+    };
+    match serde_json::from_slice::<PeerStore>(&bytes) {
+        Ok(mut store) => {
+            store.peers.retain(valid_peer);
+            store.peers.truncate(MAX_PEERS);
+            if store
+                .client_key
+                .as_deref()
+                .is_some_and(|key| !devices::valid_client_key(key))
+            {
+                store.client_key = None;
+            }
+            store
+        }
+        Err(err) => {
+            // The error names a position, never the content.
+            log::warn!("remote: ignoring an unreadable peer store: {err}");
+            PeerStore::default()
+        }
+    }
+}
+
+fn save_store(path: &Path, store: &PeerStore) -> Result<(), String> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let bytes = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    let _ = fs::remove_file(&tmp);
+    {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+    }
+    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/* --------------------------- pairing link ------------------------------- */
+
+#[derive(Debug, PartialEq, Eq)]
+struct PairingLink {
+    address: String,
+    code: String,
+    desktop_name: String,
+}
+
+fn percent_decode(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = raw.get(i + 1..i + 3)?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// `terax://pair?v=1&a=<address>&c=<code>&n=<name>`, read as the Android
+/// client's `PairingPayloadParser` reads it.
+fn parse_pairing_link(text: &str) -> Result<PairingLink, &'static str> {
+    const NOT_A_LINK: &str = "This is not a Terax pairing text.";
+    let text = text.trim();
+    let scheme_end = text.find("://").ok_or(NOT_A_LINK)?;
+    if !text[..scheme_end].eq_ignore_ascii_case("terax") {
+        return Err(NOT_A_LINK);
+    }
+    let rest = &text[scheme_end + 3..];
+    let (authority, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
+    if !authority.eq_ignore_ascii_case("pair") {
+        return Err(NOT_A_LINK);
+    }
+    let query = query.split('#').next().unwrap_or_default();
+    let mut fields: HashMap<String, String> = HashMap::new();
+    for part in query.split('&').filter(|part| !part.is_empty()) {
+        let (key, value) = part.split_once('=').unwrap_or((part, ""));
+        let key = percent_decode(key).ok_or("The pairing text is malformed.")?;
+        let value = percent_decode(value).ok_or("The pairing text is malformed.")?;
+        fields.entry(key).or_insert(value);
+    }
+    let version = fields.get("v").ok_or("The pairing text is incomplete.")?;
+    if version != "1" {
+        return Err("This pairing text uses a version this Terax does not support.");
+    }
+    let address = fields.get("a").cloned().unwrap_or_default();
+    if !sidecar::valid_address(&address) {
+        return Err("The pairing text has an invalid address.");
+    }
+    let code = fields.get("c").cloned().unwrap_or_default();
+    if !is_hex(&code, 32) {
+        return Err("The pairing text has an invalid pairing code.");
+    }
+    let desktop_name = devices::sanitize_name(fields.get("n").map_or("", String::as_str), "");
+    Ok(PairingLink {
+        address,
+        code,
+        desktop_name,
+    })
+}
+
+/* ------------------------------ state ----------------------------------- */
+
+#[derive(Default)]
+pub struct PeerState {
+    inner: Mutex<Inner>,
+    /// Serialises pairings, so the client key is created once.
+    pairing: Mutex<()>,
+}
+
+#[derive(Default)]
+struct Inner {
+    store: Option<PeerStore>,
+    conns: HashMap<String, Conn>,
+    subs: HashMap<u64, Arc<Subscription>>,
+    next_sub: u64,
+}
+
+struct Conn {
+    forward: Option<sidecar::Forward>,
+    port: u16,
+    status: PeerStatus,
+    write: Option<bool>,
+    error: Option<String>,
+    started_at: Instant,
+    exits: u32,
+    restart_at: Option<Instant>,
+    failures: u32,
+    last_ok: Option<Instant>,
+    probing: bool,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+struct Subscription {
+    peer: String,
+    stop: AtomicBool,
+    reset: AtomicBool,
+    stream: Mutex<Option<TcpStream>>,
+}
+
+impl Subscription {
+    /// Breaks the poll in flight, so a stop or a reset applies at once.
+    fn interrupt(&self) {
+        if let Ok(stream) = self.stream.lock() {
+            if let Some(stream) = stream.as_ref() {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
+    fn halt(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.interrupt();
+    }
+}
+
+struct Paths {
+    dir: PathBuf,
+    store: PathBuf,
+    key: PathBuf,
+    pids: PathBuf,
+}
+
+fn resolve_paths(app: &AppHandle) -> Result<Paths, PeerError> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| PeerError::new("storage", e.to_string()))?
+        .join("remote");
+    let pids = crate::modules::profile::cache_root()
+        .ok_or_else(|| PeerError::new("storage", "Unable to resolve the cache directory"))?
+        .join("remote-peer-tailcat.pids");
+    Ok(Paths {
+        store: dir.join("peers.json"),
+        key: dir.join("client.key"),
+        dir,
+        pids,
+    })
+}
+
+fn create_private_dir(dir: &Path) -> Result<(), PeerError> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(dir).map_err(|e| PeerError::new("storage", e.to_string()))?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+        .map_err(|e| PeerError::new("storage", e.to_string()))
+}
+
+fn lock(state: &PeerState) -> MutexGuard<'_, Inner> {
+    state.inner.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn store<'a>(inner: &'a mut Inner, paths: &Paths) -> &'a mut PeerStore {
+    inner.store.get_or_insert_with(|| load_store(&paths.store))
+}
+
+fn persist(inner: &mut Inner, paths: &Paths) -> Result<(), PeerError> {
+    create_private_dir(&paths.dir)?;
+    let store = store(inner, paths);
+    store.version = STORE_VERSION;
+    save_store(&paths.store, store).map_err(|e| PeerError::new("storage", e))
+}
+
+fn changed(app: &AppHandle) {
+    let _ = app.emit(EVENT_CHANGED, ());
+}
+
+impl PeerError {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.to_string(),
+            message: message.into(),
+        }
+    }
+}
+
+fn not_found() -> PeerError {
+    PeerError::new("not_found", "This remote Terax is not paired")
+}
+
+fn revoked_error() -> PeerError {
+    PeerError::new(
+        "revoked",
+        "The remote Terax removed this device. Pair it again to reconnect.",
+    )
+}
+
+fn view(peer: &StoredPeer, conn: Option<&Conn>) -> PeerView {
+    let status = if peer.revoked {
+        PeerStatus::Revoked
+    } else {
+        conn.map_or(PeerStatus::Offline, |c| c.status)
+    };
+    PeerView {
+        id: peer.id.clone(),
+        name: peer.name.clone(),
+        desktop_name: peer.desktop_name.clone(),
+        color: peer.color.clone(),
+        created_at_ms: peer.created_at_ms,
+        last_seen_at_ms: peer.last_seen_at_ms,
+        status,
+        write: conn.and_then(|c| c.write),
+        error: conn.and_then(|c| c.error.clone()),
+    }
+}
+
+/* ----------------------------- forwards --------------------------------- */
+
+fn port_is_free(port: u16) -> bool {
+    TcpListener::bind(peer_http::localhost(port)).is_ok()
+}
+
+fn free_port() -> Result<u16, PeerError> {
+    TcpListener::bind(peer_http::localhost(0))
+        .and_then(|listener| listener.local_addr())
+        .map(|addr| addr.port())
+        .map_err(|e| PeerError::new("tunnel", format!("Could not reserve a local port: {e}")))
+}
+
+/// 2 s, 4 s, 8 s ... capped at one minute, as `ForwardPool.backoffMs`.
+fn backoff(attempt: u32) -> Duration {
+    let shift = attempt.saturating_sub(1).min(5);
+    Duration::from_millis((2_000_u64 << shift).min(60_000))
+}
+
+fn start_forward(
+    paths: &Paths,
+    address: &str,
+    previous_port: u16,
+    taken: &[u16],
+) -> Result<sidecar::Forward, PeerError> {
+    let tailcat = sidecar::resolve_tailcat().ok_or_else(no_tailcat)?;
+    let port = if previous_port >= 1024 && !taken.contains(&previous_port) && port_is_free(previous_port) {
+        previous_port
+    } else {
+        let mut port = free_port()?;
+        for _ in 0..4 {
+            if !taken.contains(&port) {
+                break;
+            }
+            port = free_port()?;
+        }
+        port
+    };
+    sidecar::forward(&tailcat, &paths.key, address, port, &paths.pids)
+        .map_err(|e| PeerError::new("tunnel", e))
+}
+
+fn no_tailcat() -> PeerError {
+    PeerError::new(
+        "no_tailcat",
+        "tailcat is not installed. Install it (for example `brew install tailcat`) to connect to a remote Terax.",
+    )
+}
+
+/* ------------------------------ queries --------------------------------- */
+
+pub fn list(app: &AppHandle) -> Result<Vec<PeerView>, PeerError> {
+    let paths = resolve_paths(app)?;
+    let state = app.state::<PeerState>();
+    let mut inner = lock(&state);
+    let peers = store(&mut inner, &paths).peers.clone();
+    Ok(peers
+        .iter()
+        .map(|peer| view(peer, inner.conns.get(&peer.id)))
+        .collect())
+}
+
+fn find_view(app: &AppHandle, id: &str) -> Result<PeerView, PeerError> {
+    list(app)?
+        .into_iter()
+        .find(|peer| peer.id == id)
+        .ok_or_else(not_found)
+}
+
+pub fn update(
+    app: &AppHandle,
+    id: &str,
+    name: Option<String>,
+    color: Option<String>,
+) -> Result<PeerView, PeerError> {
+    let paths = resolve_paths(app)?;
+    {
+        let state = app.state::<PeerState>();
+        let mut inner = lock(&state);
+        let peer = store(&mut inner, &paths)
+            .peers
+            .iter_mut()
+            .find(|peer| peer.id == id)
+            .ok_or_else(not_found)?;
+        if let Some(name) = name {
+            let name = devices::sanitize_name(&name, "");
+            if name.is_empty() {
+                return Err(PeerError::new("invalid", "The name is empty"));
+            }
+            peer.name = name;
+        }
+        if let Some(color) = color {
+            if color.is_empty() {
+                peer.color = None;
+            } else if valid_color(&color) {
+                peer.color = Some(color.to_ascii_lowercase());
+            } else {
+                return Err(PeerError::new("invalid", "The colour is not a #rrggbb value"));
+            }
+        }
+        persist(&mut inner, &paths)?;
+    }
+    changed(app);
+    find_view(app, id)
+}
+
+pub fn remove(app: &AppHandle, id: &str) -> Result<(), PeerError> {
+    let paths = resolve_paths(app)?;
+    {
+        let state = app.state::<PeerState>();
+        let mut inner = lock(&state);
+        drop_connection(&mut inner, id);
+        let peers = &mut store(&mut inner, &paths).peers;
+        let before = peers.len();
+        peers.retain(|peer| peer.id != id);
+        if peers.len() == before {
+            return Err(not_found());
+        }
+        persist(&mut inner, &paths)?;
+    }
+    changed(app);
+    Ok(())
+}
+
+/// Stops the forward and every frame subscription of one peer.
+fn drop_connection(inner: &mut Inner, id: &str) {
+    inner.conns.remove(id);
+    inner.subs.retain(|_, sub| {
+        if sub.peer == id {
+            sub.halt();
+            false
+        } else {
+            true
+        }
+    });
+}
+
+fn mark_revoked(app: &AppHandle, id: &str) {
+    let Ok(paths) = resolve_paths(app) else {
+        return;
+    };
+    {
+        let state = app.state::<PeerState>();
+        let mut inner = lock(&state);
+        drop_connection(&mut inner, id);
+        let Some(peer) = store(&mut inner, &paths)
+            .peers
+            .iter_mut()
+            .find(|peer| peer.id == id)
+        else {
+            return;
+        };
+        if peer.revoked {
+            return;
+        }
+        peer.revoked = true;
+        let _ = persist(&mut inner, &paths);
+    }
+    log::info!("remote: a desktop peer removed this device");
+    changed(app);
+}
+
+/* ---------------------------- connections ------------------------------- */
+
+pub fn connect(app: &AppHandle, id: &str) -> Result<PeerView, PeerError> {
+    let paths = resolve_paths(app)?;
+    sidecar::reap_forward_orphans_once(&paths.pids);
+    let state = app.state::<PeerState>();
+    let stop = {
+        let mut inner = lock(&state);
+        let peer = store(&mut inner, &paths)
+            .peers
+            .iter()
+            .find(|peer| peer.id == id)
+            .cloned()
+            .ok_or_else(not_found)?;
+        if peer.revoked {
+            return Err(revoked_error());
+        }
+        if inner.conns.contains_key(id) {
+            return Ok(view(&peer, inner.conns.get(id)));
+        }
+        let taken: Vec<u16> = inner.conns.values().map(|c| c.port).collect();
+        let forward = start_forward(&paths, &peer.address, 0, &taken)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        inner.conns.insert(
+            id.to_string(),
+            Conn {
+                port: forward.port,
+                forward: Some(forward),
+                status: PeerStatus::Connecting,
+                write: None,
+                error: None,
+                started_at: Instant::now(),
+                exits: 0,
+                restart_at: None,
+                failures: 0,
+                last_ok: None,
+                probing: false,
+                stop: Arc::clone(&stop),
+            },
+        );
+        stop
+    };
+    spawn_supervisor(app.clone(), id.to_string(), stop);
+    changed(app);
+    find_view(app, id)
+}
+
+pub fn disconnect(app: &AppHandle, id: &str) -> Result<PeerView, PeerError> {
+    {
+        let state = app.state::<PeerState>();
+        let mut inner = lock(&state);
+        drop_connection(&mut inner, id);
+    }
+    changed(app);
+    find_view(app, id)
+}
+
+enum Endpoint {
+    Ready { port: u16, token: String },
+    /// The forward is restarting; try again shortly.
+    Pending,
+}
+
+fn endpoint(app: &AppHandle, id: &str) -> Result<Endpoint, PeerError> {
+    let paths = resolve_paths(app)?;
+    let state = app.state::<PeerState>();
+    let mut inner = lock(&state);
+    let peer = store(&mut inner, &paths)
+        .peers
+        .iter()
+        .find(|peer| peer.id == id)
+        .ok_or_else(not_found)?;
+    if peer.revoked {
+        return Err(revoked_error());
+    }
+    let token = peer.token.clone();
+    let conn = inner
+        .conns
+        .get(id)
+        .ok_or_else(|| PeerError::new("offline", "This remote Terax is not connected"))?;
+    match conn.forward.as_ref() {
+        Some(forward) if forward.alive() => Ok(Endpoint::Ready {
+            port: conn.port,
+            token,
+        }),
+        _ => Ok(Endpoint::Pending),
+    }
+}
+
+fn report_ok(app: &AppHandle, id: &str, hello: Option<&Value>) {
+    let Ok(paths) = resolve_paths(app) else {
+        return;
+    };
+    let state = app.state::<PeerState>();
+    let mut notify = false;
+    {
+        let mut inner = lock(&state);
+        let Some(conn) = inner.conns.get_mut(id) else {
+            return;
+        };
+        conn.failures = 0;
+        conn.exits = 0;
+        conn.last_ok = Some(Instant::now());
+        if conn.error.take().is_some() {
+            notify = true;
+        }
+        if conn.status != PeerStatus::Connected {
+            conn.status = PeerStatus::Connected;
+            notify = true;
+        }
+        if let Some(write) = hello
+            .and_then(|h| h.get("device"))
+            .and_then(|d| d.get("write"))
+            .and_then(Value::as_bool)
+        {
+            if conn.write != Some(write) {
+                conn.write = Some(write);
+                notify = true;
+            }
+        }
+        let desktop_name = hello
+            .and_then(|h| h.get("desktopName"))
+            .and_then(Value::as_str)
+            .map(|name| devices::sanitize_name(name, ""));
+        let now = now_ms();
+        let mut dirty = false;
+        if let Some(peer) = store(&mut inner, &paths)
+            .peers
+            .iter_mut()
+            .find(|peer| peer.id == id)
+        {
+            if let Some(name) = desktop_name.filter(|n| !n.is_empty() && *n != peer.desktop_name) {
+                peer.desktop_name = name;
+                dirty = true;
+                notify = true;
+            }
+            if now.saturating_sub(peer.last_seen_at_ms) > LAST_SEEN_GRANULARITY_MS {
+                peer.last_seen_at_ms = now;
+                dirty = true;
+            }
+        }
+        if dirty {
+            let _ = persist(&mut inner, &paths);
+        }
+    }
+    if notify {
+        changed(app);
+    }
+}
+
+/// Silence from the peer. Repeated silence after the grace period restarts
+/// the forward: a tailcat client does not find its way back to a host that
+/// restarted its own tunnel.
+fn report_failure(app: &AppHandle, id: &str, message: Option<String>) {
+    let state = app.state::<PeerState>();
+    let mut notify = false;
+    {
+        let mut inner = lock(&state);
+        let Some(conn) = inner.conns.get_mut(id) else {
+            return;
+        };
+        conn.failures += 1;
+        if let Some(message) = message {
+            if conn.error.as_deref() != Some(message.as_str()) {
+                conn.error = Some(message);
+                notify = true;
+            }
+        }
+        if conn.failures >= 2 && conn.status == PeerStatus::Connected {
+            conn.status = PeerStatus::Connecting;
+            notify = true;
+        }
+        if conn.failures >= FAILURES_BEFORE_RESTART && conn.started_at.elapsed() >= STARTUP_GRACE {
+            log::info!("remote: restarting a silent forward to a desktop peer");
+            conn.forward = None;
+            conn.restart_at = Some(Instant::now());
+            conn.status = PeerStatus::Connecting;
+            notify = true;
+        }
+    }
+    if notify {
+        changed(app);
+    }
+}
+
+enum Tick {
+    Stop,
+    Idle,
+    Probe { port: u16, token: String },
+}
+
+fn supervise_once(app: &AppHandle, id: &str, stop: &AtomicBool) -> Tick {
+    if stop.load(Ordering::SeqCst) {
+        return Tick::Stop;
+    }
+    let Ok(paths) = resolve_paths(app) else {
+        return Tick::Stop;
+    };
+    let state = app.state::<PeerState>();
+    let mut inner = lock(&state);
+    let Some(peer) = store(&mut inner, &paths)
+        .peers
+        .iter()
+        .find(|peer| peer.id == id)
+        .cloned()
+    else {
+        return Tick::Stop;
+    };
+    let taken: Vec<u16> = inner
+        .conns
+        .iter()
+        .filter(|(key, _)| key.as_str() != id)
+        .map(|(_, c)| c.port)
+        .collect();
+    let Some(conn) = inner.conns.get_mut(id) else {
+        return Tick::Stop;
+    };
+    // A reconnect replaces the connection; its old supervisor stops here.
+    if !std::ptr::eq(Arc::as_ptr(&conn.stop), stop) || stop.load(Ordering::SeqCst) {
+        return Tick::Stop;
+    }
+    let mut notify = false;
+    let alive = conn.forward.as_ref().is_some_and(sidecar::Forward::alive);
+    if !alive {
+        if let Some(forward) = conn.forward.take() {
+            let diagnostics = forward.diagnostics();
+            if !diagnostics.is_empty() {
+                conn.error = Some(diagnostics);
+            }
+        }
+        match conn.restart_at {
+            None => {
+                conn.exits += 1;
+                conn.restart_at = Some(Instant::now() + backoff(conn.exits));
+                conn.status = PeerStatus::Connecting;
+                notify = true;
+            }
+            Some(at) if Instant::now() >= at => {
+                match start_forward(&paths, &peer.address, conn.port, &taken) {
+                    Ok(forward) => {
+                        conn.port = forward.port;
+                        conn.forward = Some(forward);
+                        conn.restart_at = None;
+                        conn.started_at = Instant::now();
+                        conn.failures = 0;
+                    }
+                    Err(err) => {
+                        conn.exits += 1;
+                        conn.restart_at = Some(Instant::now() + backoff(conn.exits));
+                        conn.error = Some(err.message);
+                        notify = true;
+                    }
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    let tick = match conn.forward.as_ref() {
+        Some(forward)
+            if forward.alive()
+                && !conn.probing
+                && conn.last_ok.is_none_or(|at| at.elapsed() >= HEALTHY_FOR) =>
+        {
+            conn.probing = true;
+            Tick::Probe {
+                port: conn.port,
+                token: peer.token.clone(),
+            }
+        }
+        _ => Tick::Idle,
+    };
+    drop(inner);
+    if notify {
+        changed(app);
+    }
+    tick
+}
+
+fn spawn_supervisor(app: AppHandle, id: String, stop: Arc<AtomicBool>) {
+    let spawned = thread::Builder::new()
+        .name("remote-peer-watch".to_string())
+        .spawn(move || loop {
+            match supervise_once(&app, &id, &stop) {
+                Tick::Stop => break,
+                Tick::Idle => {}
+                Tick::Probe { port, token } => {
+                    let result = peer_http::send(
+                        port,
+                        &HttpRequest {
+                            method: "GET",
+                            path: "/api/hello",
+                            token: Some(&token),
+                            json: None,
+                            read_timeout: HELLO_READ_TIMEOUT,
+                            max_body: peer_http::MAX_JSON_BODY,
+                        },
+                    );
+                    if let Some(conn) = lock(&app.state::<PeerState>()).conns.get_mut(&id) {
+                        conn.probing = false;
+                    }
+                    match result {
+                        Ok(response) if response.status == 200 => {
+                            let hello = serde_json::from_slice::<Value>(&response.body).ok();
+                            report_ok(&app, &id, hello.as_ref());
+                        }
+                        Ok(response) if response.status == 401 => {
+                            mark_revoked(&app, &id);
+                            break;
+                        }
+                        Ok(response) => {
+                            let (_, message) = peer_http::error_of(&response.body);
+                            report_failure(
+                                &app,
+                                &id,
+                                Some(message.unwrap_or_else(|| {
+                                    format!("The remote Terax answered with HTTP {}", response.status)
+                                })),
+                            );
+                        }
+                        Err(_) => report_failure(&app, &id, None),
+                    }
+                }
+            }
+            if sleep_unless(&stop, SUPERVISOR_TICK) {
+                break;
+            }
+        });
+    if let Err(err) = spawned {
+        log::warn!("remote: could not watch a desktop peer: {err}");
+    }
+}
+
+/// Sleeps in short slices; answers true when `stop` was raised meanwhile.
+fn sleep_unless(stop: &AtomicBool, total: Duration) -> bool {
+    let deadline = Instant::now() + total;
+    while Instant::now() < deadline {
+        if stop.load(Ordering::SeqCst) {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now())));
+    }
+    stop.load(Ordering::SeqCst)
+}
+
+/* ------------------------------ requests -------------------------------- */
+
+fn retryable(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::BrokenPipe
+    )
+}
+
+/// One request through the peer's forward, retried while the tunnel comes up.
+fn call(
+    app: &AppHandle,
+    id: &str,
+    method: &str,
+    path: &str,
+    json: Option<&[u8]>,
+    read_timeout: Duration,
+    window: Duration,
+) -> Result<HttpResponse, PeerError> {
+    let deadline = Instant::now() + window;
+    loop {
+        let failure = match endpoint(app, id)? {
+            Endpoint::Pending => "The tunnel to the remote Terax is restarting".to_string(),
+            Endpoint::Ready { port, token } => {
+                let request = HttpRequest {
+                    method,
+                    path,
+                    token: Some(&token),
+                    json,
+                    read_timeout,
+                    max_body: peer_http::MAX_JSON_BODY,
+                };
+                match peer_http::send(port, &request) {
+                    Ok(response) if response.status == 401 => {
+                        mark_revoked(app, id);
+                        return Err(revoked_error());
+                    }
+                    Ok(response) => {
+                        if response.status < 500 {
+                            report_ok(app, id, None);
+                        }
+                        return Ok(response);
+                    }
+                    Err(err) if retryable(&err) => {
+                        report_failure(app, id, None);
+                        format!("The remote Terax did not answer ({err})")
+                    }
+                    Err(err) => {
+                        return Err(PeerError::new(
+                            "protocol",
+                            format!("The remote Terax sent an answer this Terax does not understand ({err})"),
+                        ))
+                    }
+                }
+            }
+        };
+        if Instant::now() >= deadline {
+            return Err(PeerError::new("unreachable", failure));
+        }
+        thread::sleep(RETRY_PAUSE);
+    }
+}
+
+fn http_error(response: &HttpResponse) -> PeerError {
+    let (code, message) = peer_http::error_of(&response.body);
+    let code = match (response.status, code.as_deref()) {
+        (403, Some("read_only")) => "read_only".to_string(),
+        (_, Some(code)) => code.to_string(),
+        (status, None) => format!("http_{status}"),
+    };
+    PeerError::new(
+        &code,
+        message.unwrap_or_else(|| format!("The remote Terax answered with HTTP {}", response.status)),
+    )
+}
+
+fn valid_command(command: &str) -> bool {
+    (1..=64).contains(&command.len())
+        && command.as_bytes()[0].is_ascii_lowercase()
+        && command
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+}
+
+/// `POST /api/command`. Answers the host's `{ok, value}` or `{ok, error}` as
+/// it came, so the webview reads it like a local registry reply.
+pub fn command(app: &AppHandle, id: &str, command: &str, payload: Value) -> Result<Value, PeerError> {
+    if !valid_command(command) {
+        return Err(PeerError::new("invalid", "Invalid command name"));
+    }
+    let body = serde_json::to_vec(&json!({ "command": command, "payload": payload }))
+        .map_err(|e| PeerError::new("invalid", e.to_string()))?;
+    if body.len() > MAX_JSON_REQUEST {
+        return Err(PeerError::new("invalid", "The command payload is larger than 64 KiB"));
+    }
+    let response = call(
+        app,
+        id,
+        "POST",
+        "/api/command",
+        Some(&body),
+        COMMAND_READ_TIMEOUT,
+        COMMAND_RETRY_WINDOW,
+    )?;
+    if response.status != 200 {
+        return Err(http_error(&response));
+    }
+    serde_json::from_slice(&response.body)
+        .map_err(|_| PeerError::new("protocol", "The remote Terax sent a reply this Terax does not understand"))
+}
+
+/// `POST /api/terminal/<session>/input`: a batch of input events.
+pub fn input(app: &AppHandle, id: &str, session: u64, events: Value) -> Result<(), PeerError> {
+    let count = events.as_array().map(Vec::len).ok_or_else(|| {
+        PeerError::new("invalid", "Input events must be a list")
+    })?;
+    if count == 0 {
+        return Ok(());
+    }
+    if count > MAX_INPUT_EVENTS {
+        return Err(PeerError::new("invalid", "Too many input events in one batch"));
+    }
+    let body = serde_json::to_vec(&events).map_err(|e| PeerError::new("invalid", e.to_string()))?;
+    if body.len() > MAX_JSON_REQUEST {
+        return Err(PeerError::new("invalid", "The input batch is larger than 64 KiB"));
+    }
+    let path = format!("/api/terminal/{session}/input");
+    let response = call(
+        app,
+        id,
+        "POST",
+        &path,
+        Some(&body),
+        INPUT_READ_TIMEOUT,
+        INPUT_RETRY_WINDOW,
+    )?;
+    match response.status {
+        200..=299 => Ok(()),
+        410 => Err(PeerError::new("ended", "The remote terminal has ended")),
+        _ => Err(http_error(&response)),
+    }
+}
+
+/* --------------------------- frame streams ------------------------------ */
+
+/// What the frame stream tells the webview besides the frames themselves.
+fn status_event(kind: &str, message: Option<&str>) -> Value {
+    json!({ "kind": kind, "message": message })
+}
+
+enum Poll {
+    Frames { frames: Vec<Vec<u8>>, seq: Option<u64> },
+    Unchanged,
+    Ended,
+    Revoked,
+    Denied(String),
+    Retry(String),
+}
+
+fn poll_frames(
+    sub: &Subscription,
+    port: u16,
+    token: &str,
+    session: u64,
+    after: u64,
+) -> Poll {
+    let path = format!("/api/terminal/{session}/frames?after={after}&wait={FRAMES_WAIT_MS}");
+    let stream = match peer_http::connect(port, FRAMES_READ_TIMEOUT) {
+        Ok(stream) => stream,
+        Err(err) => return Poll::Retry(format!("The remote Terax did not answer ({err})")),
+    };
+    if let Ok(mut slot) = sub.stream.lock() {
+        *slot = stream.try_clone().ok();
+    }
+    if sub.stop.load(Ordering::SeqCst) || sub.reset.load(Ordering::SeqCst) {
+        return Poll::Retry(String::new());
+    }
+    let result = peer_http::exchange(
+        stream,
+        port,
+        &HttpRequest {
+            method: "GET",
+            path: &path,
+            token: Some(token),
+            json: None,
+            read_timeout: FRAMES_READ_TIMEOUT,
+            max_body: peer_http::MAX_FRAMES_BODY,
+        },
+    );
+    if let Ok(mut slot) = sub.stream.lock() {
+        *slot = None;
+    }
+    let response = match result {
+        Ok(response) => response,
+        Err(err) => return Poll::Retry(format!("The remote Terax did not answer ({err})")),
+    };
+    match response.status {
+        200 => {
+            match peer_http::split_frames(&response.body) {
+                Ok(frames) => Poll::Frames {
+                    seq: last_frame_seq(&frames).or_else(|| {
+                        response
+                            .header("x-terax-seq")
+                            .and_then(|value| value.trim().parse::<u64>().ok())
+                    }),
+                    frames: frames.into_iter().map(<[u8]>::to_vec).collect(),
+                },
+                Err(message) => Poll::Retry(format!("The remote Terax sent broken frames: {message}")),
+            }
+        }
+        204 => Poll::Unchanged,
+        410 => Poll::Ended,
+        401 => Poll::Revoked,
+        400 | 403 | 404 => Poll::Denied(http_error(&response).message),
+        _ => Poll::Retry(http_error(&response).message),
+    }
+}
+
+/// The mirror's own seq, in bytes 4..8 of a frame header (after the magic),
+/// of the last frame of a batch: what the next poll passes as `after`.
+fn last_frame_seq(frames: &[&[u8]]) -> Option<u64> {
+    let frame = frames.last()?;
+    let bytes: [u8; 4] = frame.get(4..8)?.try_into().ok()?;
+    Some(u64::from(u32::from_le_bytes(bytes)))
+}
+
+fn run_frames(
+    app: AppHandle,
+    id: String,
+    session: u64,
+    mut after: u64,
+    sub: Arc<Subscription>,
+    frames: Channel<Response>,
+    status: Channel<Value>,
+) {
+    let mut failures: u32 = 0;
+    let mut live = false;
+    loop {
+        if sub.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        if sub.reset.swap(false, Ordering::SeqCst) {
+            after = 0;
+        }
+        let endpoint = match endpoint(&app, &id) {
+            Ok(endpoint) => endpoint,
+            Err(err) if err.code == "revoked" => {
+                let _ = status.send(status_event("revoked", Some(&err.message)));
+                break;
+            }
+            Err(err) => {
+                let _ = status.send(status_event("offline", Some(&err.message)));
+                break;
+            }
+        };
+        let poll = match endpoint {
+            Endpoint::Pending => Poll::Retry("The tunnel to the remote Terax is restarting".to_string()),
+            Endpoint::Ready { port, token } => poll_frames(&sub, port, &token, session, after),
+        };
+        if sub.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        match poll {
+            Poll::Frames { frames: batch, seq } => {
+                failures = 0;
+                report_ok(&app, &id, None);
+                if !live {
+                    live = true;
+                    let _ = status.send(status_event("live", None));
+                }
+                for frame in batch {
+                    if frames.send(Response::new(frame)).is_err() {
+                        sub.stop.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                }
+                if let Some(seq) = seq {
+                    after = seq;
+                }
+            }
+            Poll::Unchanged => {
+                failures = 0;
+                report_ok(&app, &id, None);
+                if !live {
+                    live = true;
+                    let _ = status.send(status_event("live", None));
+                }
+            }
+            Poll::Ended => {
+                let _ = status.send(status_event("ended", None));
+                break;
+            }
+            Poll::Revoked => {
+                mark_revoked(&app, &id);
+                let _ = status.send(status_event("revoked", Some(&revoked_error().message)));
+                break;
+            }
+            Poll::Denied(message) => {
+                let _ = status.send(status_event("denied", Some(&message)));
+                break;
+            }
+            Poll::Retry(message) => {
+                if sub.reset.load(Ordering::SeqCst) {
+                    continue;
+                }
+                failures += 1;
+                if !message.is_empty() {
+                    report_failure(&app, &id, None);
+                    if live || failures == 1 {
+                        live = false;
+                        let _ = status.send(status_event("retrying", Some(&message)));
+                    }
+                }
+                let shift = failures.saturating_sub(1).min(4);
+                let pause = Duration::from_millis((500_u64 << shift).min(8_000));
+                let deadline = Instant::now() + pause;
+                while Instant::now() < deadline
+                    && !sub.stop.load(Ordering::SeqCst)
+                    && !sub.reset.load(Ordering::SeqCst)
+                {
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+    }
+    let state = app.state::<PeerState>();
+    lock(&state).subs.retain(|_, other| !Arc::ptr_eq(other, &sub));
+}
+
+/// Streams the frames of an attached host session into `frames`, each as the
+/// raw bytes a local engine channel delivers. Answers the subscription id.
+pub fn frames_subscribe(
+    app: &AppHandle,
+    id: &str,
+    session: u64,
+    after: u64,
+    frames: Channel<Response>,
+    status: Channel<Value>,
+) -> Result<u64, PeerError> {
+    // Fails early for a peer that is unknown, revoked or not connected.
+    endpoint(app, id)?;
+    let sub = Arc::new(Subscription {
+        peer: id.to_string(),
+        stop: AtomicBool::new(false),
+        reset: AtomicBool::new(false),
+        stream: Mutex::new(None),
+    });
+    let handle = {
+        let state = app.state::<PeerState>();
+        let mut inner = lock(&state);
+        inner.next_sub += 1;
+        let handle = inner.next_sub;
+        inner.subs.insert(handle, Arc::clone(&sub));
+        handle
+    };
+    let app = app.clone();
+    let id = id.to_string();
+    let worker = Arc::clone(&sub);
+    thread::Builder::new()
+        .name("remote-peer-frames".to_string())
+        .spawn(move || run_frames(app, id, session, after, worker, frames, status))
+        .map_err(|e| {
+            sub.halt();
+            PeerError::new("internal", format!("Could not start the frame stream: {e}"))
+        })?;
+    Ok(handle)
+}
+
+pub fn frames_unsubscribe(app: &AppHandle, handle: u64) {
+    let state = app.state::<PeerState>();
+    let sub = lock(&state).subs.remove(&handle);
+    if let Some(sub) = sub {
+        sub.halt();
+    }
+}
+
+/// The next poll starts over (`after=0`), so the host sends a full frame.
+pub fn frames_reset(app: &AppHandle, handle: u64) {
+    let state = app.state::<PeerState>();
+    let sub = lock(&state).subs.get(&handle).cloned();
+    if let Some(sub) = sub {
+        sub.reset.store(true, Ordering::SeqCst);
+        sub.interrupt();
+    }
+}
+
+/* ------------------------------- pairing -------------------------------- */
+
+/// The machine's own name, which the host lists the new device under.
+fn device_name() -> String {
+    let mut buf = [0_u8; 256];
+    // SAFETY: the pointer and length describe `buf`, which outlives the call.
+    let status = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+    if status != 0 {
+        return "Terax".to_string();
+    }
+    let end = buf.iter().position(|byte| *byte == 0).unwrap_or(buf.len());
+    let name = String::from_utf8_lossy(&buf[..end]);
+    let name = name.trim_end_matches(".local").trim();
+    devices::sanitize_name(name, "Terax")
+}
+
+fn ensure_client_key(app: &AppHandle, tailcat: &Path, paths: &Paths) -> Result<String, PeerError> {
+    let state = app.state::<PeerState>();
+    let known = {
+        let mut inner = lock(&state);
+        store(&mut inner, paths).client_key.clone()
+    };
+    if let Some(key) = known.filter(|_| paths.key.is_file()) {
+        return Ok(key);
+    }
+    let key = sidecar::generate_client_key(tailcat, &paths.key)
+        .map_err(|e| PeerError::new("tunnel", e))?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&paths.key, fs::Permissions::from_mode(0o600));
+    }
+    let mut inner = lock(&state);
+    if !store(&mut inner, paths).peers.is_empty() {
+        log::warn!("remote: created a new client key; earlier desktop peers must be paired again");
+    }
+    store(&mut inner, paths).client_key = Some(key.clone());
+    persist(&mut inner, paths)?;
+    Ok(key)
+}
+
+struct PairAnswer {
+    device_id: String,
+    token: String,
+    address: String,
+    desktop_name: String,
+}
+
+fn parse_pair_answer(body: &[u8]) -> Option<PairAnswer> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default();
+    let answer = PairAnswer {
+        device_id: text("deviceId").to_string(),
+        token: text("token").to_string(),
+        address: text("address").to_string(),
+        desktop_name: devices::sanitize_name(text("desktopName"), ""),
+    };
+    (!answer.device_id.is_empty()
+        && answer.device_id.len() <= 128
+        && header_safe(&answer.token)
+        && sidecar::valid_address(&answer.address))
+    .then_some(answer)
+}
+
+/// Pairs with a host from its pairing text, stores it and connects to it.
+pub fn pair(app: &AppHandle, text: &str, name: &str) -> Result<PeerView, PeerError> {
+    let link = parse_pairing_link(text).map_err(|message| PeerError::new("invalid_link", message))?;
+    let state = app.state::<PeerState>();
+    let _pairing = state.pairing.lock().unwrap_or_else(|p| p.into_inner());
+    let paths = resolve_paths(app)?;
+    create_private_dir(&paths.dir)?;
+    {
+        let mut inner = lock(&state);
+        if store(&mut inner, &paths).peers.len() >= MAX_PEERS {
+            return Err(PeerError::new("limit", "Remove a remote Terax before pairing another"));
+        }
+    }
+    let tailcat = sidecar::resolve_tailcat().ok_or_else(no_tailcat)?;
+    sidecar::reap_forward_orphans_once(&paths.pids);
+    let client_key = ensure_client_key(app, &tailcat, &paths)?;
+    let port = free_port()?;
+    let forward = sidecar::forward(&tailcat, &paths.key, &link.address, port, &paths.pids)
+        .map_err(|e| PeerError::new("tunnel", e))?;
+    let body = serde_json::to_vec(&json!({
+        "code": link.code,
+        "name": device_name(),
+        "clientKey": client_key,
+        "kind": "desktop",
+    }))
+    .map_err(|e| PeerError::new("internal", e.to_string()))?;
+    let deadline = Instant::now() + PAIR_WINDOW;
+    let response = loop {
+        if !forward.alive() {
+            let detail = forward.diagnostics();
+            return Err(PeerError::new(
+                "unreachable",
+                if detail.is_empty() {
+                    "The tailcat tunnel stopped before the remote Terax answered".to_string()
+                } else {
+                    format!("The tailcat tunnel stopped: {detail}")
+                },
+            ));
+        }
+        let request = HttpRequest {
+            method: "POST",
+            path: "/api/pair",
+            token: None,
+            json: Some(&body),
+            read_timeout: PAIR_READ_TIMEOUT,
+            max_body: peer_http::MAX_JSON_BODY,
+        };
+        match peer_http::send(port, &request) {
+            Ok(response) => break response,
+            Err(err) if Instant::now() < deadline && retryable(&err) => thread::sleep(Duration::from_secs(1)),
+            Err(err) => {
+                return Err(PeerError::new(
+                    "unreachable",
+                    format!("The remote Terax did not answer through the tunnel ({err})"),
+                ))
+            }
+        }
+    };
+    drop(forward);
+    if response.status != 200 {
+        return Err(http_error(&response));
+    }
+    let answer = parse_pair_answer(&response.body).ok_or_else(|| {
+        PeerError::new("protocol", "The remote Terax sent a pairing answer this Terax does not understand")
+    })?;
+    let desktop_name = if answer.desktop_name.is_empty() {
+        link.desktop_name.clone()
+    } else {
+        answer.desktop_name.clone()
+    };
+    let fallback = if desktop_name.is_empty() {
+        DEFAULT_PEER_NAME
+    } else {
+        desktop_name.as_str()
+    };
+    let label: String = devices::sanitize_name(name, fallback)
+        .chars()
+        .take(MAX_NAME_CHARS)
+        .collect();
+    let now = now_ms();
+    let peer = StoredPeer {
+        id: devices::random_hex(16).map_err(|e| PeerError::new("internal", e))?,
+        name: label,
+        desktop_name,
+        device_id: answer.device_id,
+        address: answer.address,
+        token: answer.token,
+        color: None,
+        created_at_ms: now,
+        last_seen_at_ms: now,
+        revoked: false,
+    };
+    let id = peer.id.clone();
+    {
+        let mut inner = lock(&state);
+        let peers = &mut store(&mut inner, &paths).peers;
+        // Pairing the same host again replaces its old entry, whose token the
+        // host just dropped.
+        let replaced: Vec<String> = peers
+            .iter()
+            .filter(|old| !old.device_id.is_empty() && old.device_id == peer.device_id)
+            .map(|old| old.id.clone())
+            .collect();
+        for old in &replaced {
+            drop_connection(&mut inner, old);
+        }
+        let peers = &mut store(&mut inner, &paths).peers;
+        peers.retain(|old| !replaced.contains(&old.id));
+        peers.push(peer);
+        persist(&mut inner, &paths)?;
+    }
+    changed(app);
+    // The host keeps the pairing tunnel a little and then restarts its own
+    // with this device allowed; the supervisor retries until it answers.
+    connect(app, &id)
+}
+
+pub fn shutdown_peers(app: &AppHandle) {
+    let Some(state) = app.try_state::<PeerState>() else {
+        return;
+    };
+    let mut inner = lock(&state);
+    for sub in inner.subs.values() {
+        sub.halt();
+    }
+    inner.subs.clear();
+    inner.conns.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ADDRESS: &str = "tcomFwWCCcjS5nKNqAod034nWoJZW0LZqDhhC8U_dKdnDRYQ8uNGFpGQEu";
+    const CODE: &str = "0123456789abcdef0123456789abcdef";
+
+    fn peer(id: &str) -> StoredPeer {
+        StoredPeer {
+            id: id.to_string(),
+            name: "Studio".to_string(),
+            desktop_name: "studio-mac".to_string(),
+            device_id: "dev1".to_string(),
+            address: ADDRESS.to_string(),
+            token: "a".repeat(64),
+            color: Some("#3b82f6".to_string()),
+            created_at_ms: 1,
+            last_seen_at_ms: 2,
+            revoked: false,
+        }
+    }
+
+    #[test]
+    fn parses_the_pairing_text_the_host_copies() {
+        let text = format!("  terax://pair?v=1&a={ADDRESS}&c={CODE}&n=Andr%C3%A9s%27%20Mac%20%26%20co%2F1\n");
+        let link = parse_pairing_link(&text).expect("valid");
+        assert_eq!(link.address, ADDRESS);
+        assert_eq!(link.code, CODE);
+        assert_eq!(link.desktop_name, "Andrés' Mac & co/1");
+        let upper = format!("TERAX://PAIR/?v=1&a={ADDRESS}&c={CODE}");
+        assert_eq!(parse_pairing_link(&upper).expect("valid").desktop_name, "");
+    }
+
+    #[test]
+    fn refuses_pairing_texts_that_are_not_valid() {
+        for text in [
+            String::new(),
+            "https://example.com".to_string(),
+            format!("terax://other?v=1&a={ADDRESS}&c={CODE}"),
+            format!("terax://pair?v=2&a={ADDRESS}&c={CODE}"),
+            format!("terax://pair?a={ADDRESS}&c={CODE}"),
+            format!("terax://pair?v=1&a=tcshort&c={CODE}"),
+            format!("terax://pair?v=1&a={ADDRESS}&c=XYZ"),
+            format!("terax://pair?v=1&a={ADDRESS}&c={}", CODE.to_uppercase()),
+            format!("terax://pair?v=1&a={ADDRESS}&c={CODE}&n=%ZZ"),
+        ] {
+            assert!(parse_pairing_link(&text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_first_value_of_a_repeated_field_wins() {
+        let text = format!("terax://pair?v=1&a={ADDRESS}&c={CODE}&c=ffffffffffffffffffffffffffffffff");
+        assert_eq!(parse_pairing_link(&text).expect("valid").code, CODE);
+    }
+
+    #[test]
+    fn the_store_survives_a_round_trip_with_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("peers.json");
+        let id = "0123456789abcdef0123456789abcdef";
+        let mut bad = peer("not-hex");
+        bad.address = "nope".to_string();
+        let store = PeerStore {
+            version: STORE_VERSION,
+            client_key: Some(format!("nodekey:{}", "ab".repeat(32))),
+            peers: vec![peer(id), bad],
+        };
+        save_store(&path, &store).expect("save");
+        let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let loaded = load_store(&path);
+        assert_eq!(loaded.peers.len(), 1);
+        assert_eq!(loaded.peers[0].id, id);
+        assert_eq!(loaded.peers[0].token, "a".repeat(64));
+        assert_eq!(loaded.peers[0].color.as_deref(), Some("#3b82f6"));
+        assert_eq!(loaded.client_key, store.client_key);
+        save_store(&path, &loaded).expect("save again");
+        assert!(!dir.path().read_dir().expect("dir").any(|e| {
+            e.expect("entry").file_name().to_string_lossy().contains(".tmp.")
+        }));
+    }
+
+    #[test]
+    fn an_unreadable_store_is_empty() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("peers.json");
+        fs::write(&path, b"{not json").expect("write");
+        assert!(load_store(&path).peers.is_empty());
+        assert!(load_store(&dir.path().join("missing.json")).peers.is_empty());
+    }
+
+    #[test]
+    fn reads_only_a_complete_pair_answer() {
+        let good = format!(
+            r#"{{"deviceId":"d1","token":"{}","address":"{ADDRESS}","desktopName":"Studio\u0007","protocol":1}}"#,
+            "f".repeat(64)
+        );
+        let answer = parse_pair_answer(good.as_bytes()).expect("valid");
+        assert_eq!(answer.desktop_name, "Studio");
+        for bad in [
+            format!(r#"{{"deviceId":"","token":"t","address":"{ADDRESS}"}}"#),
+            format!(r#"{{"deviceId":"d","token":"two words","address":"{ADDRESS}"}}"#),
+            r#"{"deviceId":"d","token":"t","address":"tcshort"}"#.to_string(),
+            "[]".to_string(),
+        ] {
+            assert!(parse_pair_answer(bad.as_bytes()).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_view_says_revoked_before_anything_else() {
+        let mut stored = peer("0123456789abcdef0123456789abcdef");
+        assert_eq!(view(&stored, None).status, PeerStatus::Offline);
+        stored.revoked = true;
+        assert_eq!(view(&stored, None).status, PeerStatus::Revoked);
+    }
+
+    #[test]
+    fn the_restart_backoff_doubles_up_to_a_minute() {
+        assert_eq!(backoff(1), Duration::from_secs(2));
+        assert_eq!(backoff(2), Duration::from_secs(4));
+        assert_eq!(backoff(6), Duration::from_secs(60));
+        assert_eq!(backoff(40), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn command_names_are_plain_registry_ids() {
+        assert!(valid_command("remote.terminal.attach"));
+        assert!(valid_command("tab.setColor"));
+        for bad in ["", "Remote.tabs", "tab close", "../x", &"a".repeat(65)] {
+            assert!(!valid_command(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_next_after_is_the_seq_of_the_last_frame() {
+        let mut first = vec![0_u8; 36];
+        first[4..8].copy_from_slice(&7_u32.to_le_bytes());
+        let mut last = vec![0_u8; 36];
+        last[4..8].copy_from_slice(&9_u32.to_le_bytes());
+        assert_eq!(last_frame_seq(&[&first, &last]), Some(9));
+        assert_eq!(last_frame_seq(&[]), None);
+        assert_eq!(last_frame_seq(&[&[1, 2, 3][..]]), None);
+    }
+
+    #[test]
+    fn colours_are_hex_triplets() {
+        assert!(valid_color("#3B82f6"));
+        for bad in ["", "3b82f6", "#3b82f", "#3b82fg", "#3b82f6ff"] {
+            assert!(!valid_color(bad), "{bad}");
+        }
+    }
+}

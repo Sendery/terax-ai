@@ -296,6 +296,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(pi::PiBridgeState::default())
         .manage(remote::RemoteState::default())
+        .manage(remote::PeerState::default())
         .setup(move |_app| {
             // Before any store is read: stores load lazily from the webview, and
             // the webview has not started yet.
@@ -500,6 +501,17 @@ pub fn run() {
             remote::remote_device_set_write,
             remote::remote_upload_read,
             remote::remote_media_put,
+            remote::remote_peer_pair,
+            remote::remote_peer_list,
+            remote::remote_peer_update,
+            remote::remote_peer_remove,
+            remote::remote_peer_connect,
+            remote::remote_peer_disconnect,
+            remote::remote_peer_command,
+            remote::remote_peer_input,
+            remote::remote_peer_frames,
+            remote::remote_peer_frames_stop,
+            remote::remote_peer_frames_reset,
             agent::agent_enable_claude_hooks,
             agent::agent_claude_hooks_status,
             agent_cli::agent_cli_which,
