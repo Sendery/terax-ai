@@ -422,6 +422,17 @@ impl ReaderStore {
         Ok(present)
     }
 
+    /// Where a cached clip lives, once it exists and is within the size cap,
+    /// for callers that stream it rather than read it whole.
+    pub fn chunk_file(&self, id: &str, voice_key: &str, key: &str) -> Result<PathBuf, String> {
+        let path = self.chunk_path(id, voice_key, key)?;
+        let meta = fs::metadata(&path).map_err(|_| format!("chunk {key} is not cached"))?;
+        if !meta.is_file() || meta.len() > MAX_CHUNK_BYTES as u64 {
+            return Err(format!("chunk {key} is not cached"));
+        }
+        Ok(path)
+    }
+
     pub fn chunk_get(&self, id: &str, voice_key: &str, key: &str) -> Result<Vec<u8>, String> {
         let path = self.chunk_path(id, voice_key, key)?;
         let meta = fs::metadata(&path).map_err(|_| format!("chunk {key} is not cached"))?;
@@ -863,6 +874,12 @@ mod tests {
         store.chunk_put(&doc.id, "v1", "k1", &bytes).unwrap();
         assert_eq!(store.chunk_get(&doc.id, "v1", "k1").unwrap(), bytes);
         assert!(store.chunk_get(&doc.id, "v1", "k2").is_err());
+        assert_eq!(
+            fs::read(store.chunk_file(&doc.id, "v1", "k1").unwrap()).unwrap(),
+            bytes
+        );
+        assert!(store.chunk_file(&doc.id, "v1", "k2").is_err());
+        assert!(store.chunk_file(&doc.id, "V1", "k1").is_err());
         let keys = vec!["k1".to_string(), "k2".to_string()];
         assert_eq!(
             store.chunks_present(&doc.id, "v1", &keys).unwrap(),

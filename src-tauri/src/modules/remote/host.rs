@@ -2,7 +2,7 @@
 //! and the pairing in progress. The lock is never held across a tailcat spawn
 //! or a wait on the webview.
 
-use super::{devices, server, sidecar, DeviceView, PairingView, RemoteStatus};
+use super::{devices, files, server, sidecar, DeviceView, PairingView, RemoteStatus};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -313,6 +313,7 @@ fn bring_up(app: &AppHandle, paths: &Paths) -> Result<Running, String> {
         "tailcat was not found. Install it (for example with `brew install tailcat`) and turn remote access on again.".to_string()
     })?;
     create_private_dir(&paths.dir)?;
+    files::prune_all(&paths.dir);
     sidecar::ensure_server_key(&tailcat, &paths.key)?;
     let allow = {
         let state = app.state::<RemoteState>();
@@ -591,6 +592,23 @@ pub(super) fn authenticate(app: &AppHandle, token: &str) -> Option<devices::Devi
         let _ = devices::save(&paths.config, config);
     }
     Some(config.devices[index].clone())
+}
+
+/// The bridge's private directory, which holds uploads and rendered media.
+pub(super) fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    resolve_paths(app).map(|paths| paths.dir)
+}
+
+/// Bytes of a file a phone uploaded, for the webview to attach or transcribe.
+pub fn upload_read(app: &AppHandle, id: &str) -> Result<Vec<u8>, String> {
+    files::read_upload(&data_dir(app)?, id)
+}
+
+/// Keeps audio the webview rendered for a phone, served at `/api/media/<id>`.
+pub fn media_put(app: &AppHandle, bytes: &[u8]) -> Result<String, String> {
+    let dir = data_dir(app)?;
+    create_private_dir(&dir)?;
+    files::store_media(&dir, bytes)
 }
 
 pub(super) fn desktop_name(app: &AppHandle) -> String {

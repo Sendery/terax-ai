@@ -498,6 +498,8 @@ pub fn run() {
             remote::remote_pair_cancel,
             remote::remote_device_revoke,
             remote::remote_device_set_write,
+            remote::remote_upload_read,
+            remote::remote_media_put,
             agent::agent_enable_claude_hooks,
             agent::agent_claude_hooks_status,
             agent_cli::agent_cli_which,

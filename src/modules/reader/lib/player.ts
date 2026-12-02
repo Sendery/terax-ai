@@ -900,6 +900,45 @@ export async function prepareReaderAudio(docId: string, current: () => boolean):
   }
 }
 
+/** The cache folder of the document's voice, with its known clips refreshed. */
+export async function readerVoiceKey(docId: string): Promise<string> {
+  return (await bindVoice(docId, false)).voiceKey;
+}
+
+/**
+ * Renders and caches these segments with the document's voice, without
+ * playing them, for a player elsewhere (the phone) that streams the cache.
+ * Answers the ones now on disk.
+ */
+export async function prepareReaderSegments(
+  docId: string,
+  indexes: readonly number[],
+): Promise<{ voiceKey: string; ready: number[] }> {
+  const ctx = await bindVoice(docId, false);
+  const ready: number[] = [];
+  try {
+    for (const index of indexes) {
+      const entry = entryOf(docId);
+      if (!entry) break;
+      const segment = entry.doc.segments[index];
+      if (!segment || isSilentSegment(segment)) continue;
+      if (!entry.cached.has(segment.key)) {
+        clearIdleTimer();
+        const bytes = await clipBytes(ctx, segment);
+        const ms = wavDurationMs(bytes);
+        if (ms !== null) recordDuration(ctx, segment.key, ms);
+      }
+      if (entryOf(docId)?.cached.has(segment.key)) ready.push(index);
+    }
+  } finally {
+    const activeDocId = store().playback.docId;
+    if ((!activeDocId || !isLive(activeDocId)) && !useTtsStore.getState().speaking) {
+      armIdleTimer();
+    }
+  }
+  return { voiceKey: ctx.voiceKey, ready };
+}
+
 /** Plays from a word, or from where the document was left. */
 export async function playReader(
   docId: string,

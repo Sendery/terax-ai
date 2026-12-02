@@ -16,6 +16,8 @@ import {
   flowTraceAllowed,
   requestFlowFeed,
 } from "./flow/flowFeed";
+import { runRemoteHandler } from "./lib/commandKit";
+import { createCompanionHandlers } from "./lib/companionHandlers";
 import { REMOTE_COMMAND_EVENT } from "./lib/protocol";
 import { createRemoteCommands } from "./lib/remoteCommands";
 
@@ -27,6 +29,7 @@ type RemoteCommandEvent = {
 
 type Params = {
   tabsRef: RefObject<Tab[]>;
+  activeIdRef: RefObject<number | null>;
   terminalRefs: RefObject<Map<number, TerminalPaneHandle>>;
 };
 
@@ -37,6 +40,7 @@ type Params = {
  */
 export function useRemoteCommandBridge({
   tabsRef,
+  activeIdRef,
   terminalRefs,
 }: Params): void {
   useEffect(() => {
@@ -64,12 +68,17 @@ export function useRemoteCommandBridge({
       readTrace: (provider, id, offset) =>
         invoke("agent_flow_trace", { provider, id, offset }),
     });
+    const companion = createCompanionHandlers({
+      getTabs: () => tabsRef.current,
+      activeTabId: () => activeIdRef.current,
+      isMounted: (leafId) => terminalRefs.current.has(leafId),
+    });
     let disposed = false;
     const unsub = listen<RemoteCommandEvent>(REMOTE_COMMAND_EVENT, (event) => {
       if (disposed) return;
       const { requestId, command, payload } = event.payload;
-      void commands
-        .call(command, payload)
+      void runRemoteHandler(companion, command, payload)
+        .then((result) => result ?? commands.call(command, payload))
         .then((result) =>
           invoke("external_command_respond", { requestId, result }),
         )
@@ -79,5 +88,5 @@ export function useRemoteCommandBridge({
       disposed = true;
       void unsub.then((stop) => stop());
     };
-  }, [tabsRef, terminalRefs]);
+  }, [tabsRef, activeIdRef, terminalRefs]);
 }

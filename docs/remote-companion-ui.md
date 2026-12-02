@@ -1,0 +1,44 @@
+# Companion UI: the definitive line
+
+The design lives in the canvas artifact (row "Z · Línea definitiva"):
+https://claude.ai/artifact/DiV3JAhKKB1MBVs77SxtXp. Each board has a note with
+its behaviour; this file records how the pieces talk to each other.
+
+## Who draws what
+
+| Screen | Drawn by |
+| --- | --- |
+| Conexiones, Personalizar conexión, Apariencia | Android app, local page `assets/home/` |
+| Everything inside one desktop (Pi-Terax, Flow, Pestañas, terminals, Reader) | `remote.html`, served by that desktop |
+| Reader with the screen off | Android foreground service (MediaSession) |
+
+## Desktop ↔ phone page
+
+The JSON command route and its allowlist are in
+`src/modules/remote/lib/protocol.ts`, together with the binary routes
+(`/api/upload`, `/api/media/<id>`, `/api/reader/<doc>/<voice>/<segment>.wav`).
+Rust (`src-tauri/src/modules/remote/server.rs`) checks the device, the
+command and write permission; the frontend (`useRemoteCommandBridge.ts`)
+answers `remote.*` commands.
+
+## Phone page ↔ Android shell
+
+The page is opened as `http://127.0.0.1:<port>/#t=<token>&d=<desktopId>`.
+The shell injects `window.TeraxCompanion` (a `@JavascriptInterface`); every
+method is optional for the page, which must keep working in a plain browser.
+
+| Method | Purpose |
+| --- | --- |
+| `appearance(): string` | JSON `{mode: "dark"\|"light"\|"system", followDesktop: boolean, theme: string, accent: string\|null, uiFont: string, monoFont: string, textScale: number}` |
+| `desktop(): string` | JSON `{id, name, color, icon}` of the connection as the user customised it |
+| `readerPlay(json)` | Hands a reading to the native player: `{docId, title, voiceKey, speed, start, segments: [{index, key, text}]}`. URLs are built by the shell from its forward port and token. |
+| `readerControl(op)` | `"pause"`, `"resume"`, `"next"`, `"previous"`, `"stop"`, or `"speed:<percent>"` |
+| `openHome()` | Back to the connections screen |
+
+The shell calls back into the page with
+`window.teraxReaderEvent({segmentIndex, playing, positionMs, mark?})`; `mark`
+is set when the user marked the spot from the headset or the lock screen.
+
+Microphone (`getUserMedia`) and the file chooser (`<input type=file
+accept="image/*" capture>`) work through the WebView: the shell grants
+`RECORD_AUDIO` and opens the camera or gallery.

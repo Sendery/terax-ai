@@ -3062,7 +3062,7 @@ export default function App() {
   );
 
   useExternalCommandBridge(externalCommandHandlers);
-  useRemoteCommandBridge({ tabsRef, terminalRefs });
+  useRemoteCommandBridge({ tabsRef, activeIdRef, terminalRefs });
 
   const openContentHit = useCallback(
     (path: string, line: number) => handleOpenTerminalFileLink(path, { line }),

@@ -42,7 +42,12 @@ A paired device can:
 - read the last lines of a pane (the same redacted text `terminal.read` gives an agent);
 - see the agent sessions in those panes: state, pending question, recap, running tasks and pull requests;
 - open the desktop's Agent Flow (canvas, nodes, timeline and replay, source filters, layout and zoom settings, the agent inspector), the same component as the detached window, and jump from an agent to its terminal;
-- with **Can type**: type text, press Enter, and send the keys a phone keyboard lacks (Esc, Tab, arrows, Ctrl-C and others), and start a pane that has not been started yet by focusing it on the desktop.
+- see the tabs and spaces with each tab's split layout, colour and the agent in every pane;
+- read the Terax AI chat: its sessions, the newest messages, its state, the agents and the models on offer;
+- have a short text rendered with the desktop's voice and play it on the phone (nothing plays on the desktop);
+- list the Reader library and stream a document's audio that is already rendered;
+- with **Can type**: type text, press Enter, and send the keys a phone keyboard lacks (Esc, Tab, arrows, Ctrl-C and others), and start a pane that has not been started yet by focusing it on the desktop;
+- with **Can type**: write to the Terax AI chat (with photos), start a new chat, change its agent or model, stop it and answer its approvals; dictate with the desktop's local dictation; open text in the Reader, render its next segments and save the reading position and bookmarks.
 
 A paired device cannot open, split or close terminals, cannot reach private terminals at all, and cannot call any other Terax command.
 
@@ -56,6 +61,15 @@ The bridge speaks a small subset of HTTP/1.1. Requests carry a sized body or non
 | `POST /api/pair` | pairing code | Body `{code, name, clientKey}`. Answers `{deviceId, token, address, desktopName, protocol}` once. |
 | `GET /api/hello` | device token | Desktop name, version, and what this device may do. `401` means the device was removed. |
 | `POST /api/command` | device token | Body `{command, payload}`. Answers the command registry's `{ok, value}` or `{ok, error}`. |
+| `POST /api/upload` | device token, **Can type** | Raw body with `Content-Type` `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `audio/wav`, at most 16 MiB. The bytes must match the type. Answers `{uploadId, mime, bytes}`. |
+| `GET /api/media/<id>` | device token | `audio/wav` the desktop rendered for this phone (`remote.voice.speak`). |
+| `GET /api/reader/<docId>/<voiceKey>/<segmentKey>.wav` | device token | One rendered Reader segment, straight from the Reader store. `404` until it is rendered. |
+
+Every `/api` request body is capped at 64 KiB except `/api/upload`. The parser reads the head first and allows the larger body only when the token in that head belongs to a device with **Can type**, so an unpaired client cannot make the bridge buffer 16 MiB. Chunked bodies stay refused on every route.
+
+Both audio routes honour a single `Range: bytes=` range (`206` with `Content-Range`, `416` past the end), which Android's media player relies on. Upload and media ids are 32 lowercase hex characters; Reader path parts must match `[A-Za-z0-9_-]{1,96}` before any path is built, and the Reader store checks them again against its own, stricter shapes.
+
+Uploads live in `<app data>/remote/uploads/`, rendered audio in `<app data>/remote/media/`, both mode 0700 with 0600 files. Anything older than 24 hours is deleted when the bridge starts and on every new file; the directories keep at most 200 uploads and 100 clips. Only the main window can read an upload (`remote_upload_read`) or store a clip (`remote_media_put`).
 
 The device token travels as `Authorization: Bearer <token>`. The companion app hands it to the page in the URL fragment, which is never sent to a server.
 
@@ -68,10 +82,28 @@ Commands a device may send:
 | `remote.agents` | no | the remote bridge |
 | `remote.flow.snapshot`, `remote.flow.trace` | no | the remote bridge |
 | `remote.terminal.input` | yes | the remote bridge |
+| `remote.tabs` | no | `lib/tabsCommands.ts` |
+| `remote.chat.state` | no | `lib/chatCommands.ts` |
+| `remote.chat.send`, `remote.chat.configure`, `remote.chat.approve`, `remote.chat.stop`, `remote.chat.new` | yes | `lib/chatCommands.ts` |
+| `remote.voice.speak` | no | `lib/voiceCommands.ts` |
+| `remote.voice.transcribe` | yes | `lib/voiceCommands.ts` |
+| `remote.reader.list`, `remote.reader.document` | no | `lib/readerCommands.ts` |
+| `remote.reader.open`, `remote.reader.prepare`, `remote.reader.progress` | yes | `lib/readerCommands.ts` |
+
+`remote.voice.speak`, `remote.voice.transcribe` and `remote.reader.prepare` may take up to 120 seconds to answer; every other command keeps the 15 second window.
 
 `remote.flow.snapshot` wakes an on-demand Agent Flow source in the main window (`RemoteFlowSource`), which runs only while a phone has asked in the last 20 seconds and returns the detached window's snapshot without any run of a private shell. `remote.flow.trace` reads one transcript, and only for a session that snapshot already shows. On the phone the Agent Flow module runs unchanged; a small stand-in for Tauri's internals carries its one `invoke` (`agent_flow_trace`) to `remote.flow.trace`.
 
 `remote.terminal.input` takes `{leafId, text, submit?}` or `{leafId, key}`. Text is one line without control characters; `key` is one of a closed set of names (`enter`, `escape`, `tab`, `up`, `ctrl-c`, and so on) that map to fixed byte sequences. It exists because the registry's `terminal.send` refuses control characters by design, and a person at a terminal needs Esc and the arrows.
+
+### Companion commands
+
+The payloads and answers are typed in `src/modules/remote/lib/protocol.ts`. Each domain keeps its validation and projections in a pure module with its dependencies injected; `lib/companionHandlers.ts` binds them to the stores, and loads the speech, dictation and Reader code only when a phone first asks for it.
+
+- **`remote.tabs`** lists terminal tabs with their pane layout, colour, focus, start state and agent. A private tab is left out whole, layout and directories included, and only counted in `privateTerminals`.
+- **`remote.chat.*`** works on the desktop's Terax AI chat. Messages are projected to text, an image marker (never its bytes) and tool calls with their one-line summary and, while one waits, its approval id. Sending to a session other than the active one first makes it active on the desktop, and the chat window opens so the desktop shows what the phone started. Images come from `/api/upload`; their type is taken from their bytes, not from what the phone said. A model is accepted only from the list offered (models whose provider needs no key or has one), and an agent only from the configured ones. Approvals are answered only while the desktop's active session is waiting on that id.
+- **`remote.voice.transcribe`** takes a WAV upload and runs it through the desktop's local dictation with its language, writing style and dictionary, starting the engine if it is installed but stopped. **`remote.voice.speak`** renders up to 4000 characters with the desktop's active voice (or `voiceId`), joins the pieces into one WAV and answers `{mediaId, durationMs}`; when rendering would outlast the answer window it stops early and adds `truncated: true`.
+- **`remote.reader.*`** reads and changes the Reader library through the Reader's own player code. `document` lists the segments that have something to say, with their cache key and whether they are rendered for the document's voice; `prepare` renders up to six of them; `progress` moves the reading position to the first word of a segment and can add a bookmark there.
 
 The allowlist is written twice, in `src-tauri/src/modules/remote/server.rs` and in `src/modules/remote/lib/protocol.ts`; `allowlistParity.test.ts` fails if they differ.
 
@@ -99,7 +131,7 @@ A remote terminal is a shell on the machine. Pair only devices you control, and 
 
 - **The terminal is plain text.** The phone shows the redacted tail of the buffer in a monospace font scaled to fit the screen width, refreshed about once a second. Colours, the cursor and exact cell alignment for box-drawing characters arrive when the page renders the terminal engine's frames instead.
 - **Agent Flow is read-only on the phone.** Detaching, opening a Git diff and the background shell list are desktop-only; the canvas pans with one finger and zooms with its buttons (no pinch yet).
-- **No Terax AI chat.** Conversations with the built-in agent are not exposed.
+- **Chat approvals follow the desktop's active session.** A session the phone reads but that is not active on the desktop shows its waiting approvals, but they are answered after sending to it (which makes it active) or from the desktop.
 - **Android only, arm64 only.** tailcat ships one Android binary. iOS needs a shell built on tailcat's Swift package.
 - **Foreground only.** The tunnel lives while the companion app is on screen. There are no push notifications.
 - **Unix only on the desktop.** The bridge is a Unix socket; on Windows the setting reports itself unavailable.
@@ -111,7 +143,8 @@ A remote terminal is a shell on the machine. Pair only devices you control, and 
 | Path | What |
 | --- | --- |
 | `src-tauri/src/modules/remote/` | Bridge: `http.rs` (parser), `server.rs` (socket and routes), `host.rs` (state, pairing, lifecycle), `devices.rs` (store and tokens), `sidecar.rs` (tailcat processes) |
-| `src/modules/remote/lib/` | Shared protocol table, the remote-only command handlers, settings bindings |
+| `src-tauri/src/modules/remote/files.rs` | Uploads and rendered media: validation, storage, pruning, ranged reads |
+| `src/modules/remote/lib/` | Shared protocol table, the remote-only command handlers (`remoteCommands.ts` for terminals, `tabsCommands.ts`, `chatCommands.ts`, `voiceCommands.ts`, `readerCommands.ts`, wired by `companionHandlers.ts`), settings bindings |
 | `src/modules/remote/web/`, `remote.html` | The page the phone loads |
 | `src/settings/sections/RemoteSection.tsx` | Settings > Remote |
 | `apps/companion-android/` | The Android shell app |

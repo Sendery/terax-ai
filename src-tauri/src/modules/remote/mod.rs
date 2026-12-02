@@ -8,6 +8,8 @@ use tauri::{AppHandle, WebviewWindow};
 #[cfg(unix)]
 mod devices;
 #[cfg(unix)]
+mod files;
+#[cfg(unix)]
 mod host;
 #[cfg(unix)]
 mod http;
@@ -64,6 +66,18 @@ fn require_app_window(window: &WebviewWindow) -> Result<(), String> {
         _ => Err("Remote access can only be changed from Settings".to_string()),
     }
 }
+
+/// Uploads and rendered audio serve the main window's remote handlers only.
+fn require_main_window(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("Remote files are only available to the main window".to_string())
+    }
+}
+
+/// Largest clip the webview may hand over for a phone to play.
+const MEDIA_PUT_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
@@ -148,6 +162,37 @@ pub async fn remote_device_set_write(
         Ok(platform::status(&app))
     })
     .await?
+}
+
+/// Raw bytes of an upload, so the webview receives an ArrayBuffer.
+#[tauri::command]
+pub async fn remote_upload_read(
+    app: AppHandle,
+    window: WebviewWindow,
+    upload_id: String,
+) -> Result<tauri::ipc::Response, String> {
+    require_main_window(&window)?;
+    let bytes = blocking(move || platform::upload_read(&app, &upload_id)).await??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// `invoke("remote_media_put", wavBytes)`: keeps a rendered WAV for a phone
+/// and answers its media id.
+#[tauri::command]
+pub async fn remote_media_put(
+    app: AppHandle,
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
+    require_main_window(&window)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("remote_media_put: expected a raw byte body".to_string());
+    };
+    if bytes.len() > MEDIA_PUT_MAX_BYTES {
+        return Err("The audio is larger than 64 MiB".to_string());
+    }
+    let bytes = bytes.clone();
+    blocking(move || platform::media_put(&app, &bytes)).await?
 }
 
 pub fn autostart(app: &AppHandle) {

@@ -33,7 +33,7 @@ pub enum ParseError {
     Unsupported,
 }
 
-fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     headers
         .iter()
         .find(|(key, _)| key == name)
@@ -65,7 +65,7 @@ fn read_line<R: BufRead>(reader: &mut R, budget: &mut usize) -> Result<Option<St
         .map_err(|_| ParseError::Malformed)
 }
 
-fn content_length(headers: &[(String, String)]) -> Result<usize, ParseError> {
+fn content_length(headers: &[(String, String)], limit: usize) -> Result<usize, ParseError> {
     let mut values = headers.iter().filter(|(key, _)| key == "content-length");
     let Some((_, value)) = values.next() else {
         return Ok(0);
@@ -74,13 +74,24 @@ fn content_length(headers: &[(String, String)]) -> Result<usize, ParseError> {
         return Err(ParseError::Malformed);
     }
     let length = value.parse::<usize>().map_err(|_| ParseError::BodyTooLarge)?;
-    if length > MAX_BODY_BYTES {
+    if length > limit {
         return Err(ParseError::BodyTooLarge);
     }
     Ok(length)
 }
 
+#[cfg(test)]
 pub fn read_request<R: BufRead>(reader: &mut R) -> Result<Request, ParseError> {
+    read_request_with(reader, |_, _, _| MAX_BODY_BYTES)
+}
+
+/// Like `read_request`, with the body cap chosen from the head, so one route
+/// can take a larger sized body without raising the cap for every other one.
+pub fn read_request_with<R, F>(reader: &mut R, body_limit: F) -> Result<Request, ParseError>
+where
+    R: BufRead,
+    F: FnOnce(&str, &str, &[(String, String)]) -> usize,
+{
     let mut budget = MAX_HEAD_BYTES;
     let Some(request_line) = read_line(reader, &mut budget)? else {
         return Err(ParseError::Closed);
@@ -124,7 +135,8 @@ pub fn read_request<R: BufRead>(reader: &mut R) -> Result<Request, ParseError> {
     if find_header(&headers, "transfer-encoding").is_some() {
         return Err(ParseError::Unsupported);
     }
-    let mut body = vec![0_u8; content_length(&headers)?];
+    let limit = body_limit(method, path.as_str(), headers.as_slice());
+    let mut body = vec![0_u8; content_length(&headers, limit)?];
     reader
         .read_exact(&mut body)
         .map_err(|e| ParseError::Io(e.to_string()))?;
@@ -149,6 +161,8 @@ pub struct Response {
     pub content_type: String,
     pub cache_control: &'static str,
     pub csp: Option<&'static str>,
+    /// Further headers, such as `Content-Range` on a partial answer.
+    pub extra_headers: Vec<(&'static str, String)>,
     pub body: Vec<u8>,
 }
 
@@ -159,6 +173,7 @@ impl Response {
             content_type: "application/json".to_string(),
             cache_control: "no-store",
             csp: None,
+            extra_headers: Vec::new(),
             body: serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec()),
         }
     }
@@ -185,6 +200,12 @@ impl Response {
             head.push_str(csp);
             head.push_str("\r\n");
         }
+        for (name, value) in &self.extra_headers {
+            head.push_str(name);
+            head.push_str(": ");
+            head.push_str(value);
+            head.push_str("\r\n");
+        }
         head.push_str("\r\n");
         out.write_all(head.as_bytes())?;
         out.write_all(&self.body)?;
@@ -195,6 +216,7 @@ impl Response {
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        206 => "Partial Content",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -203,6 +225,8 @@ fn reason(status: u16) -> &'static str {
         409 => "Conflict",
         410 => "Gone",
         413 => "Content Too Large",
+        415 => "Unsupported Media Type",
+        416 => "Range Not Satisfiable",
         421 => "Misdirected Request",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
@@ -211,6 +235,65 @@ fn reason(status: u16) -> &'static str {
         503 => "Service Unavailable",
         504 => "Gateway Timeout",
         _ => "Error",
+    }
+}
+
+/// What a `Range` header asks of a body of `total` bytes. Only one
+/// `bytes=` range is honoured, which is all a media player sends.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum ByteRange {
+    /// No range, or one in a unit or shape this server does not serve: the
+    /// whole body, as RFC 9110 allows.
+    Full,
+    /// First and last byte, inclusive.
+    Partial(u64, u64),
+    Unsatisfiable,
+}
+
+pub fn parse_range(header: Option<&str>, total: u64) -> ByteRange {
+    let Some(spec) = header.and_then(|value| value.trim().strip_prefix("bytes=")) else {
+        return ByteRange::Full;
+    };
+    if spec.contains(',') {
+        return ByteRange::Full;
+    }
+    let Some((first, last)) = spec.trim().split_once('-') else {
+        return ByteRange::Full;
+    };
+    let number = |text: &str| -> Option<u64> {
+        let text = text.trim();
+        if text.is_empty() || text.len() > 19 || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        text.parse().ok()
+    };
+    match (first.trim().is_empty(), last.trim().is_empty()) {
+        (true, true) => ByteRange::Full,
+        // `bytes=-N`: the last N bytes.
+        (true, false) => match number(last) {
+            None => ByteRange::Full,
+            Some(0) => ByteRange::Unsatisfiable,
+            Some(_) if total == 0 => ByteRange::Unsatisfiable,
+            Some(n) => ByteRange::Partial(total.saturating_sub(n), total - 1),
+        },
+        (false, open_end) => {
+            let Some(start) = number(first) else {
+                return ByteRange::Full;
+            };
+            let end = if open_end {
+                total.saturating_sub(1)
+            } else {
+                match number(last) {
+                    Some(end) if end >= start => end.min(total.saturating_sub(1)),
+                    _ => return ByteRange::Full,
+                }
+            };
+            if start >= total {
+                ByteRange::Unsatisfiable
+            } else {
+                ByteRange::Partial(start, end)
+            }
+        }
     }
 }
 
@@ -298,6 +381,82 @@ mod tests {
             MAX_BODY_BYTES + 1
         );
         assert_eq!(parse(raw.as_bytes()), Err(ParseError::BodyTooLarge));
+    }
+
+    #[test]
+    fn a_route_may_take_a_larger_body_and_still_refuses_chunked() {
+        let big = MAX_BODY_BYTES + 10;
+        let mut raw = format!(
+            "POST /api/upload HTTP/1.1\r\nContent-Length: {big}\r\n\r\n"
+        )
+        .into_bytes();
+        raw.resize(raw.len() + big, b'x');
+        let allow = |method: &str, path: &str, _: &[(String, String)]| {
+            if method == "POST" && path == "/api/upload" {
+                big
+            } else {
+                MAX_BODY_BYTES
+            }
+        };
+        let request =
+            read_request_with(&mut BufReader::new(&raw[..]), allow).expect("allowed");
+        assert_eq!(request.body.len(), big);
+
+        let other = format!("POST /api/command HTTP/1.1\r\nContent-Length: {big}\r\n\r\n");
+        assert_eq!(
+            read_request_with(&mut BufReader::new(other.as_bytes()), allow),
+            Err(ParseError::BodyTooLarge)
+        );
+        let chunked = b"POST /api/upload HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+        assert_eq!(
+            read_request_with(&mut BufReader::new(&chunked[..]), allow),
+            Err(ParseError::Unsupported)
+        );
+    }
+
+    #[test]
+    fn parses_single_byte_ranges() {
+        assert_eq!(parse_range(None, 100), ByteRange::Full);
+        assert_eq!(parse_range(Some("bytes=0-"), 100), ByteRange::Partial(0, 99));
+        assert_eq!(parse_range(Some("bytes=10-19"), 100), ByteRange::Partial(10, 19));
+        assert_eq!(parse_range(Some("bytes=90-500"), 100), ByteRange::Partial(90, 99));
+        assert_eq!(parse_range(Some("bytes=-10"), 100), ByteRange::Partial(90, 99));
+        assert_eq!(parse_range(Some("bytes=-500"), 100), ByteRange::Partial(0, 99));
+        assert_eq!(parse_range(Some(" bytes=5-5 "), 100), ByteRange::Partial(5, 5));
+    }
+
+    #[test]
+    fn ranges_past_the_end_are_unsatisfiable() {
+        assert_eq!(parse_range(Some("bytes=100-"), 100), ByteRange::Unsatisfiable);
+        assert_eq!(parse_range(Some("bytes=0-"), 0), ByteRange::Unsatisfiable);
+        assert_eq!(parse_range(Some("bytes=-0"), 100), ByteRange::Unsatisfiable);
+    }
+
+    #[test]
+    fn odd_ranges_fall_back_to_the_whole_body() {
+        for header in [
+            "items=0-1",
+            "bytes=",
+            "bytes=-",
+            "bytes=5-2",
+            "bytes=a-b",
+            "bytes=0-1,4-5",
+            "bytes=+1-2",
+            "bytes=99999999999999999999-",
+        ] {
+            assert_eq!(parse_range(Some(header), 100), ByteRange::Full, "{header}");
+        }
+    }
+
+    #[test]
+    fn writes_extra_headers() {
+        let mut response = Response::json(206, &json!({}));
+        response.extra_headers.push(("Content-Range", "bytes 0-1/2".to_string()));
+        let mut out = Vec::new();
+        response.write_to(&mut out, true).expect("write");
+        let text = String::from_utf8(out).expect("utf8");
+        assert!(text.starts_with("HTTP/1.1 206 Partial Content\r\n"));
+        assert!(text.contains("Content-Range: bytes 0-1/2\r\n"));
     }
 
     #[test]

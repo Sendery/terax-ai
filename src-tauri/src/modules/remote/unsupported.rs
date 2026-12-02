@@ -34,6 +34,14 @@ pub fn set_write(_app: &AppHandle, _id: &str, _write: bool) -> Result<(), String
     Err(UNSUPPORTED.to_string())
 }
 
+pub fn upload_read(_app: &AppHandle, _id: &str) -> Result<Vec<u8>, String> {
+    Err(UNSUPPORTED.to_string())
+}
+
+pub fn media_put(_app: &AppHandle, _bytes: &[u8]) -> Result<String, String> {
+    Err(UNSUPPORTED.to_string())
+}
+
 pub fn autostart(_app: &AppHandle) {}
 
 pub fn shutdown(_app: &AppHandle) {}

@@ -3,8 +3,8 @@
 //! `/api` route but pairing needs a device token, and pairing needs the code.
 
 use super::{
-    devices, host,
-    http::{self, ParseError, Request, Response},
+    devices, files, host,
+    http::{self, ByteRange, ParseError, Request, Response},
 };
 use crate::modules::pi;
 use serde::Deserialize;
@@ -32,6 +32,8 @@ const MAX_CONNECTIONS: usize = 48;
 const MAX_REQUESTS_PER_CONNECTION: usize = 1000;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Speech and generation run in the webview before it can answer.
+const SLOW_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_ASSET_NAME_BYTES: usize = 160;
 /// Tauri answers an unknown asset with the main window's `index.html`; the
 /// remote page carries this marker so that fallback is never served for it.
@@ -65,10 +67,29 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
         | "remote.terminal.read" => {
             (EVENT_REMOTE_COMMAND, false)
         }
+        "remote.tabs" | "remote.chat.state" => (EVENT_REMOTE_COMMAND, false),
+        // Speaking renders audio for the phone; nothing plays on the desktop.
+        "remote.voice.speak" => (EVENT_REMOTE_COMMAND, false),
+        "remote.reader.list" | "remote.reader.document" => (EVENT_REMOTE_COMMAND, false),
         "remote.terminal.input" => (EVENT_REMOTE_COMMAND, true),
+        "remote.chat.send" | "remote.chat.configure" => (EVENT_REMOTE_COMMAND, true),
+        "remote.chat.approve" | "remote.chat.stop" => (EVENT_REMOTE_COMMAND, true),
+        "remote.chat.new" => (EVENT_REMOTE_COMMAND, true),
+        "remote.voice.transcribe" => (EVENT_REMOTE_COMMAND, true),
+        "remote.reader.open" | "remote.reader.prepare" => (EVENT_REMOTE_COMMAND, true),
+        "remote.reader.progress" => (EVENT_REMOTE_COMMAND, true),
         _ => return None,
     };
     Some(CommandRoute { event, write })
+}
+
+/// How long the bridge waits for the webview's answer to `command`.
+fn ui_timeout(command: &str) -> Option<Duration> {
+    matches!(
+        command,
+        "remote.voice.transcribe" | "remote.voice.speak" | "remote.reader.prepare"
+    )
+    .then_some(SLOW_COMMAND_TIMEOUT)
 }
 
 #[derive(Deserialize)]
@@ -153,7 +174,9 @@ fn serve_connection(app: &AppHandle, stream: UnixStream, stop: &AtomicBool) {
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        let request = match http::read_request(&mut reader) {
+        let request = match http::read_request_with(&mut reader, |method, path, headers| {
+            body_limit(app, method, path, headers)
+        }) {
             Ok(request) => request,
             Err(ParseError::Closed | ParseError::Io(_)) => break,
             Err(err) => {
@@ -166,6 +189,23 @@ fn serve_connection(app: &AppHandle, stream: UnixStream, stop: &AtomicBool) {
         if response.write_to(&mut writer, keep_alive).is_err() || !keep_alive {
             break;
         }
+    }
+}
+
+/// Only an upload from a device that may write gets past the small JSON cap,
+/// and the token is checked before a byte of that body is read.
+fn body_limit(app: &AppHandle, method: &str, path: &str, headers: &[(String, String)]) -> usize {
+    let upload = method == "POST" && path == "/api/upload";
+    let writer = || {
+        http::find_header(headers, "authorization")
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .and_then(|token| host::authenticate(app, token))
+            .is_some_and(|device| device.write)
+    };
+    if upload && writer() {
+        files::UPLOAD_MAX_BYTES
+    } else {
+        http::MAX_BODY_BYTES
     }
 }
 
@@ -211,10 +251,25 @@ fn route(app: &AppHandle, request: &Request) -> Response {
             Ok(device) => command(app, &device, request),
             Err(response) => response,
         },
+        ("POST", "/api/upload") => match authenticated(app, request) {
+            Ok(device) => upload(app, &device, request),
+            Err(response) => response,
+        },
+        ("GET", path) if path.starts_with("/api/media/") => match authenticated(app, request) {
+            Ok(_) => media(app, &path["/api/media/".len()..], request),
+            Err(response) => response,
+        },
+        ("GET", path) if path.starts_with("/api/reader/") => match authenticated(app, request) {
+            Ok(_) => reader_audio(app, &path["/api/reader/".len()..], request),
+            Err(response) => response,
+        },
         ("POST", "/api/pair" | "/api/command") => {
             Response::error(400, "bad_request", "Expected an application/json body")
         }
-        (_, "/" | "/remote.html" | "/api/pair" | "/api/hello" | "/api/command") => {
+        (
+            _,
+            "/" | "/remote.html" | "/api/pair" | "/api/hello" | "/api/command" | "/api/upload",
+        ) => {
             Response::error(405, "method_not_allowed", "Method not allowed")
         }
         _ => not_found(),
@@ -238,6 +293,7 @@ fn page(app: &AppHandle) -> Response {
             content_type: "text/html; charset=utf-8".to_string(),
             cache_control: "no-cache",
             csp: Some(PAGE_CSP),
+            extra_headers: Vec::new(),
             body: asset.bytes,
         },
         _ => Response::error(
@@ -270,6 +326,7 @@ fn asset(app: &AppHandle, name: &str) -> Response {
             content_type: asset.mime_type,
             cache_control: "public, max-age=31536000, immutable",
             csp: None,
+            extra_headers: Vec::new(),
             body: asset.bytes,
         },
         _ => not_found(),
@@ -325,7 +382,13 @@ fn command(app: &AppHandle, device: &devices::Device, request: &Request) -> Resp
     if route.write && !device.write {
         return Response::error(403, "read_only", "This device is paired as read-only");
     }
-    match pi::dispatch_to_ui(app, route.event, body.command, body.payload) {
+    let dispatched = match ui_timeout(&body.command) {
+        Some(timeout) => {
+            pi::dispatch_to_ui_within(app, route.event, body.command, body.payload, timeout)
+        }
+        None => pi::dispatch_to_ui(app, route.event, body.command, body.payload),
+    };
+    match dispatched {
         Ok(result) => Response::json(
             200,
             &serde_json::to_value(result).unwrap_or_else(|_| json!({ "ok": false })),
@@ -338,6 +401,91 @@ fn command(app: &AppHandle, device: &devices::Device, request: &Request) -> Resp
             };
             Response::error(status, err.code(), &err.message())
         }
+    }
+}
+
+fn upload(app: &AppHandle, device: &devices::Device, request: &Request) -> Response {
+    if !device.write {
+        return Response::error(403, "read_only", "This device is paired as read-only");
+    }
+    let ext = match files::validate_upload(request.header("content-type"), &request.body) {
+        Ok(ext) => ext,
+        Err(err) => {
+            let (status, code, message) = err.describe();
+            return Response::error(status, code, message);
+        }
+    };
+    let stored = host::data_dir(app).and_then(|dir| files::store_upload(&dir, ext, &request.body));
+    match stored {
+        Ok(id) => Response::json(
+            200,
+            &json!({ "uploadId": id, "mime": files::mime_of(ext), "bytes": request.body.len() }),
+        ),
+        Err(err) => {
+            log::warn!("remote: could not store an upload: {err}");
+            Response::error(500, "storage_error", "Could not store the upload")
+        }
+    }
+}
+
+fn media(app: &AppHandle, id: &str, request: &Request) -> Response {
+    match host::data_dir(app)
+        .ok()
+        .and_then(|dir| files::media_path(&dir, id))
+    {
+        Some(path) => serve_file(&path, request),
+        None => not_found(),
+    }
+}
+
+fn reader_audio(app: &AppHandle, rest: &str, request: &Request) -> Response {
+    let Some((doc, voice, segment)) = files::reader_parts(rest) else {
+        return not_found();
+    };
+    let path = crate::modules::reader::reader_store(app)
+        .and_then(|store| store.chunk_file(doc, voice, segment));
+    match path {
+        Ok(path) => serve_file(&path, request),
+        Err(_) => not_found(),
+    }
+}
+
+/// A WAV file whole or, for a `Range` request, the part asked for.
+fn serve_file(path: &Path, request: &Request) -> Response {
+    let Ok(total) = fs::metadata(path).map(|meta| meta.len()) else {
+        return not_found();
+    };
+    let (status, start, end) = match http::parse_range(request.header("range"), total) {
+        ByteRange::Unsatisfiable => {
+            let mut response = Response::error(416, "range_not_satisfiable", "Range not satisfiable");
+            response
+                .extra_headers
+                .push(("Content-Range", format!("bytes */{total}")));
+            return response;
+        }
+        ByteRange::Partial(start, end) => (206, start, end),
+        ByteRange::Full if total == 0 => (200, 0, 0),
+        ByteRange::Full => (200, 0, total - 1),
+    };
+    let body = if total == 0 {
+        Ok(Vec::new())
+    } else {
+        files::read_slice(path, start, end)
+    };
+    let Ok(body) = body else {
+        return not_found();
+    };
+    let mut extra_headers = vec![("Accept-Ranges", "bytes".to_string())];
+    if status == 206 {
+        extra_headers.push(("Content-Range", format!("bytes {start}-{end}/{total}")));
+    }
+    Response {
+        status,
+        content_type: "audio/wav".to_string(),
+        cache_control: "no-store",
+        csp: None,
+        extra_headers,
+        body,
     }
 }
 
@@ -359,6 +507,47 @@ mod tests {
             let route = classify_command(command).unwrap_or_else(|| panic!("{command} must be allowed"));
             assert!(!route.write, "{command}");
         }
+    }
+
+    #[test]
+    fn companion_reads_need_no_write_permission() {
+        for command in [
+            "remote.tabs",
+            "remote.chat.state",
+            "remote.voice.speak",
+            "remote.reader.list",
+            "remote.reader.document",
+        ] {
+            let route = classify_command(command).unwrap_or_else(|| panic!("{command} must be allowed"));
+            assert!(!route.write, "{command}");
+            assert_eq!(route.event, EVENT_REMOTE_COMMAND);
+        }
+    }
+
+    #[test]
+    fn companion_actions_need_write_permission() {
+        for command in [
+            "remote.chat.send",
+            "remote.chat.configure",
+            "remote.chat.approve",
+            "remote.chat.stop",
+            "remote.chat.new",
+            "remote.voice.transcribe",
+            "remote.reader.open",
+            "remote.reader.prepare",
+            "remote.reader.progress",
+        ] {
+            let route = classify_command(command).unwrap_or_else(|| panic!("{command} must be allowed"));
+            assert!(route.write, "{command}");
+        }
+    }
+
+    #[test]
+    fn only_speech_and_generation_wait_longer() {
+        assert_eq!(ui_timeout("remote.voice.speak"), Some(SLOW_COMMAND_TIMEOUT));
+        assert_eq!(ui_timeout("remote.reader.prepare"), Some(SLOW_COMMAND_TIMEOUT));
+        assert_eq!(ui_timeout("remote.chat.state"), None);
+        assert_eq!(ui_timeout("terminal.read"), None);
     }
 
     #[test]

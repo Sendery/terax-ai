@@ -20,6 +20,20 @@ export const REMOTE_ONLY_COMMANDS = [
   "remote.flow.snapshot",
   "remote.flow.trace",
   "remote.terminal.read",
+  "remote.tabs",
+  "remote.chat.state",
+  "remote.chat.send",
+  "remote.chat.configure",
+  "remote.chat.approve",
+  "remote.chat.stop",
+  "remote.chat.new",
+  "remote.voice.transcribe",
+  "remote.voice.speak",
+  "remote.reader.list",
+  "remote.reader.open",
+  "remote.reader.document",
+  "remote.reader.prepare",
+  "remote.reader.progress",
 ] as const;
 
 export const REMOTE_READ_DEFAULT_LINES = 200;
@@ -54,7 +68,183 @@ export type RemoteCommand =
 export const REMOTE_WRITE_COMMANDS: readonly RemoteCommand[] = [
   "terminal.focus",
   "remote.terminal.input",
+  "remote.chat.send",
+  "remote.chat.configure",
+  "remote.chat.approve",
+  "remote.chat.stop",
+  "remote.chat.new",
+  "remote.voice.transcribe",
+  "remote.reader.open",
+  "remote.reader.prepare",
+  "remote.reader.progress",
 ];
+
+/* ------------------------------------------------------------------------ */
+/* Binary transfers. The JSON command route stays capped at 64 KiB; images  */
+/* and audio travel on their own routes, with the same bearer token.        */
+/*                                                                          */
+/*   POST /api/upload            raw body, Content-Type image/png|jpeg|webp */
+/*                               |gif or audio/wav, at most 16 MiB; needs a  */
+/*                               write device. Answers RemoteUpload.        */
+/*   GET  /api/media/<mediaId>   audio/wav the desktop rendered for the     */
+/*                               phone (remote.voice.speak).                */
+/*   GET  /api/reader/<docId>/<voiceKey>/<segmentKey>.wav                   */
+/*                               one Reader segment, straight from the      */
+/*                               Reader store; 404 until it is generated.   */
+/*                                                                          */
+/* Ids are 32 lowercase hex chars; Reader ids and keys are checked by Rust  */
+/* against [A-Za-z0-9_-]{1,96} before any path is built.                    */
+/* ------------------------------------------------------------------------ */
+
+export const REMOTE_UPLOAD_MAX_BYTES = 16 * 1024 * 1024;
+
+export type RemoteUpload = {
+  uploadId: string;
+  mime: string;
+  bytes: number;
+};
+
+/* ----------------------------- Tabs (remote.tabs) ----------------------- */
+
+export type RemotePaneLayout =
+  | { kind: "leaf"; leafId: number }
+  | { kind: "split"; dir: "row" | "col"; children: RemotePaneLayout[] };
+
+export type RemoteTabPane = {
+  leafId: number;
+  title: string;
+  cwd: string | null;
+  started: boolean;
+  focused: boolean;
+  agent: {
+    agent: string;
+    harness: string;
+    status: "working" | "waiting";
+    reason: string | null;
+    pendingQuestion: string | null;
+  } | null;
+};
+
+export type RemoteTab = {
+  tabId: number;
+  spaceId: string;
+  title: string;
+  /** Hex colour of the tab, from TAB_COLOR_CSS, or null. */
+  color: string | null;
+  active: boolean;
+  layout: RemotePaneLayout;
+  panes: RemoteTabPane[];
+};
+
+export type RemoteTabsResult = {
+  spaces: { id: string; name: string; color: string | null; active: boolean }[];
+  tabs: RemoteTab[];
+  privateTerminals: number;
+};
+
+/* ------------------------- Pi-Terax chat (remote.chat.*) ---------------- */
+
+export type RemoteChatPart =
+  | { type: "text"; text: string }
+  | { type: "image"; mediaType: string }
+  | {
+      type: "tool";
+      name: string;
+      state: string;
+      /** Set while the tool waits for the user. */
+      approvalId: string | null;
+      summary: string | null;
+    };
+
+export type RemoteChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  parts: RemoteChatPart[];
+};
+
+export type RemoteChatState = {
+  sessions: { id: string; title: string; updatedAt: number }[];
+  sessionId: string | null;
+  /** The newest messages of the session, oldest first (at most 60). */
+  messages: RemoteChatMessage[];
+  status: "idle" | "thinking" | "streaming" | "awaiting-approval" | "error";
+  error: string | null;
+  agents: { id: string; name: string; description: string }[];
+  agentId: string | null;
+  models: { id: string; label: string; provider: string }[];
+  modelId: string;
+};
+
+/** remote.chat.state */
+export type RemoteChatStatePayload = { sessionId?: string };
+/** remote.chat.send: text plus images uploaded through /api/upload. */
+export type RemoteChatSendPayload = {
+  sessionId?: string;
+  text: string;
+  uploads?: string[];
+};
+/** remote.chat.configure */
+export type RemoteChatConfigurePayload = { agentId?: string; modelId?: string };
+/** remote.chat.approve */
+export type RemoteChatApprovePayload = { approvalId: string; approved: boolean };
+/** remote.chat.new answers { sessionId }; remote.chat.stop answers {}. */
+
+/* ------------------------------- Voice ---------------------------------- */
+
+/** remote.voice.transcribe: an audio/wav upload, transcribed on the desktop. */
+export type RemoteTranscribePayload = { uploadId: string; language?: string };
+export type RemoteTranscribeResult = { text: string; audioMs: number };
+
+/** remote.voice.speak: rendered with the desktop's voice, never played there. */
+export type RemoteSpeakPayload = { text: string; voiceId?: string };
+export type RemoteSpeakResult = {
+  mediaId: string;
+  durationMs: number;
+  /** Set when only the start of a long text was rendered in time. */
+  truncated?: boolean;
+};
+
+/* ------------------------------- Reader --------------------------------- */
+
+export type RemoteReaderSummary = {
+  docId: string;
+  title: string;
+  updatedAt: number;
+  /** Where the reader left off, by segment. */
+  segmentIndex: number;
+  segments: number;
+};
+
+export type RemoteReaderListResult = { documents: RemoteReaderSummary[] };
+
+/** remote.reader.open: a new reading from text (e.g. a chat reply). */
+export type RemoteReaderOpenPayload = { text: string; title?: string };
+export type RemoteReaderOpenResult = { docId: string };
+
+export type RemoteReaderDocument = {
+  docId: string;
+  title: string;
+  voiceKey: string;
+  speed: number;
+  segmentIndex: number;
+  segments: { index: number; text: string; key: string; ready: boolean }[];
+  marks: { segmentIndex: number; label: string | null }[];
+};
+
+/** remote.reader.prepare: render segments [from, from + count) ahead. */
+export type RemoteReaderPreparePayload = {
+  docId: string;
+  from: number;
+  count: number;
+};
+export type RemoteReaderPrepareResult = { ready: number[] };
+
+/** remote.reader.progress: remember the position, optionally add a mark. */
+export type RemoteReaderProgressPayload = {
+  docId: string;
+  segmentIndex: number;
+  mark?: { label?: string };
+};
 
 /**
  * Keys a phone keyboard cannot type, as the bytes a terminal expects. Arrows

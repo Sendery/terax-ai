@@ -469,6 +469,18 @@ pub(crate) fn dispatch_to_ui(
     command: String,
     payload: Value,
 ) -> Result<UiCommandResult, ProtocolError> {
+    dispatch_to_ui_within(app, event, command, payload, UI_RESPONSE_TIMEOUT)
+}
+
+/// `dispatch_to_ui` for commands whose answer takes longer than the default
+/// window, such as speech the webview renders before it can reply.
+pub(crate) fn dispatch_to_ui_within(
+    app: &AppHandle,
+    event: &str,
+    command: String,
+    payload: Value,
+    timeout: Duration,
+) -> Result<UiCommandResult, ProtocolError> {
     let bridge_id = next_request_id();
     let (tx, rx) = mpsc::channel();
     let state = app.state::<PiBridgeState>();
@@ -488,7 +500,7 @@ pub(crate) fn dispatch_to_ui(
         return Err(ProtocolError::UiUnavailable);
     }
 
-    match rx.recv_timeout(UI_RESPONSE_TIMEOUT) {
+    match rx.recv_timeout(timeout) {
         Ok(result) => Ok(result),
         Err(mpsc::RecvTimeoutError::Timeout) => {
             let _ = state.pending.lock().map(|mut p| p.remove(&bridge_id));
