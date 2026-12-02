@@ -218,6 +218,14 @@ import {
   useSpacePersistence,
   useSpacesBoot,
 } from "@/modules/spaces";
+import { cn } from "@/lib/utils";
+import {
+  RemoteTabStrip,
+  RemoteWorkspace,
+  remoteOwnsShortcut,
+  useRemotePeers,
+  useRemotePeersBoot,
+} from "@/modules/remote-peer";
 import { ThemeProvider, useThemeFileEditing } from "@/modules/theme";
 import {
   speakText,
@@ -498,6 +506,9 @@ export default function App() {
   ]);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  useRemotePeersBoot();
+  // A remote Terax shown in place of the local workspace (never persisted).
+  const remoteActive = useRemotePeers((s) => s.activePeerId !== null);
 
   const spaceTabs = useMemo(
     () => tabs.filter((t) => t.spaceId === (activeSpaceId ?? DEFAULT_SPACE_ID)),
@@ -1630,6 +1641,12 @@ export default function App() {
 
   const shortcutsDisabled = useCallback(
     (id: ShortcutId, e: KeyboardEvent) => {
+      // The remote workspace answers its own tab and pane shortcuts.
+      if (
+        useRemotePeers.getState().activePeerId !== null &&
+        remoteOwnsShortcut(id)
+      )
+        return true;
       if (id === "editor.undo" || id === "editor.redo") {
         return activeTab?.kind !== "editor" && activeTab?.kind !== "markdown";
       }
@@ -2309,6 +2326,7 @@ export default function App() {
       const t = tabsRef.current.find((x) => x.id === tabId);
       if (!t) return;
       setActiveId(tabId);
+      useRemotePeers.getState().leave();
       useSpaces.getState().setActive(t.spaceId);
       setSwitcherOpen(false);
     },
@@ -3139,6 +3157,7 @@ export default function App() {
               onActivateLocalAgent={onActivateLocalAgent}
               onOpenSettings={() => void openSettingsWindow()}
               spaceSwitcher={spaceSwitcher}
+              tabStrip={remoteActive ? <RemoteTabStrip /> : undefined}
               searchTarget={searchTarget}
               searchRef={searchInlineRef}
             />
@@ -3219,6 +3238,13 @@ export default function App() {
                   ) : null}
                   <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
                     <div className="relative min-h-0 flex-1">
+                      <div
+                        className={cn(
+                          "h-full min-h-0",
+                          remoteActive && "invisible pointer-events-none",
+                        )}
+                        aria-hidden={remoteActive || undefined}
+                      >
                       <WorkspaceSurface
                         onGraphUpdate={updateGraph}
                         onGraphPlace={placeGraphPanel}
@@ -3259,13 +3285,15 @@ export default function App() {
                         onActivateAgent={onFocusFlowTerminal}
                         onAgentFlowDetached={closeAgentFlowTab}
                       />
+                      </div>
+                      {remoteActive ? <RemoteWorkspace /> : null}
                     </div>
 
                     {showChat && chatLayout === "bottom" ? (
                       <AiChatBottomPane state={miniPresence.state} />
                     ) : null}
 
-                    <WorkspaceInputBar
+                    {remoteActive ? null : <WorkspaceInputBar
                       isBlockTab={isBlockTab}
                       isTerminalTab={isTerminalTab}
                       activeLeafId={activeLeafId}
@@ -3276,7 +3304,7 @@ export default function App() {
                       keysLoaded={keysLoaded}
                       onConnect={() => void openSettingsWindow("models")}
                       onDismiss={closePanel}
-                    />
+                    />}
                   </div>
                   {showChat && chatLayout === "right" ? (
                     <AiChatDock side="right" state={miniPresence.state} />

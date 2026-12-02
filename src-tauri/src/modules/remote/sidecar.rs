@@ -52,8 +52,48 @@ impl Drop for Tunnel {
     }
 }
 
+/// A `tailcat forward` to a desktop peer: a loopback port that reaches the
+/// peer's bridge. Dropping it stops the process, like a [`Tunnel`].
+pub struct Forward {
+    child: Arc<SharedChild>,
+    pids: PathBuf,
+    tail: Arc<Mutex<VecDeque<String>>>,
+    pub port: u16,
+}
+
+impl Forward {
+    pub fn alive(&self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// The last stderr lines, already redacted.
+    pub fn diagnostics(&self) -> String {
+        tail_text(&self.tail)
+            .trim_start_matches(": ")
+            .to_string()
+    }
+}
+
+impl Drop for Forward {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let child = Arc::clone(&self.child);
+        let pids = self.pids.clone();
+        let reaped = thread::Builder::new()
+            .name("remote-forward-reap".to_string())
+            .spawn(move || {
+                let _ = child.wait();
+                forget_pid(&pids, child.id());
+            });
+        if reaped.is_err() {
+            forget_pid(&self.pids, self.child.id());
+        }
+    }
+}
+
 static PID_REGISTRY: Mutex<()> = Mutex::new(());
 static REAPED: std::sync::Once = std::sync::Once::new();
+static REAPED_FORWARDS: std::sync::Once = std::sync::Once::new();
 
 /// Where the tunnels of this profile record their process ids. A Terax that
 /// dies without running its exit path (a crash, a SIGTERM) cannot stop its
@@ -119,6 +159,12 @@ pub fn reap_orphans_once(file: &Path) {
     REAPED.call_once(|| reap_orphans(file));
 }
 
+/// The same for the forwards to desktop peers, which keep their own registry
+/// so the bridge's reaping and theirs never stop each other's children.
+pub fn reap_forward_orphans_once(file: &Path) {
+    REAPED_FORWARDS.call_once(|| reap_orphans(file));
+}
+
 fn reap_orphans(file: &Path) {
     let _guard = PID_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     for pid in read_pids(file) {
@@ -171,7 +217,7 @@ pub fn valid_address(value: &str) -> bool {
 
 /// Blanks every long run of key material, wherever it sits in the line, so an
 /// address or a key never reaches a log or an error shown in the UI.
-fn redact(line: &str) -> String {
+pub fn redact(line: &str) -> String {
     fn flush(run: &mut String, out: &mut String) {
         if run.len() >= REDACT_RUN_CHARS {
             out.push_str("[redacted]");
@@ -367,6 +413,124 @@ pub fn serve(
             Err(format!("tailcat did not start{}", tail_text(&tail)))
         }
     }
+}
+
+/// `tailcat genkey --client --key=<file>`: a new client identity for the
+/// forwards to desktop peers. Answers the public key it prints, which a host
+/// puts in its `--allow` list. Any file already at `key` is replaced.
+pub fn generate_client_key(tailcat: &Path, key: &Path) -> Result<String, String> {
+    if key.exists() {
+        std::fs::remove_file(key).map_err(|e| format!("Could not replace the client key: {e}"))?;
+    }
+    let mut cmd = Command::new(tailcat);
+    cmd.arg("genkey")
+        .arg("--client")
+        .arg(key_arg(Some(key)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::modules::proc::hide_console(&mut cmd);
+    let child = SharedChild::spawn(&mut cmd).map_err(|e| format!("Could not start tailcat: {e}"))?;
+    let stdout = child.take_stdout();
+    let stderr = child.take_stderr();
+    let out_reader = thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(pipe) = stdout {
+            let _ = pipe.take(8 * 1024).read_to_string(&mut text);
+        }
+        text
+    });
+    let err_reader = thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(pipe) = stderr {
+            let _ = pipe.take(8 * 1024).read_to_string(&mut text);
+        }
+        text
+    });
+    match child.wait_timeout(GENKEY_TIMEOUT) {
+        Ok(Some(status)) if status.success() && key.is_file() => {
+            let text = out_reader.join().unwrap_or_default();
+            text.lines()
+                .map(str::trim)
+                .find(|line| super::devices::valid_client_key(line))
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    let _ = std::fs::remove_file(key);
+                    "tailcat did not print the client key".to_string()
+                })
+        }
+        Ok(Some(_)) => {
+            let _ = std::fs::remove_file(key);
+            let text = err_reader.join().unwrap_or_default();
+            let last = text.lines().last().unwrap_or("no output");
+            Err(format!("tailcat could not create the client key: {}", redact(last)))
+        }
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(key);
+            Err("tailcat timed out creating the client key".to_string())
+        }
+    }
+}
+
+/// Start `tailcat forward --key=<key> <address> <port>:80`. It does not wait
+/// for the tunnel: callers retry their first request while it comes up, as the
+/// Android client does.
+pub fn forward(
+    tailcat: &Path,
+    key: &Path,
+    address: &str,
+    port: u16,
+    pids: &Path,
+) -> Result<Forward, String> {
+    if !valid_address(address) {
+        return Err("The peer address is not a valid tailcat address".to_string());
+    }
+    if port == 0 {
+        return Err("No local port for the tunnel".to_string());
+    }
+    if !key.is_file() {
+        return Err("This Terax has no client key; pair the peer again".to_string());
+    }
+    let mut cmd = Command::new(tailcat);
+    cmd.arg("forward")
+        .arg(key_arg(Some(key)))
+        .arg(address)
+        .arg(format!("{port}:80"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    crate::modules::proc::hide_console(&mut cmd);
+    let child = Arc::new(
+        SharedChild::spawn(&mut cmd).map_err(|e| format!("Could not start tailcat: {e}"))?,
+    );
+    remember_pid(pids, child.id());
+    let tail = Arc::new(Mutex::new(VecDeque::<String>::new()));
+    if let Some(stderr) = child.take_stderr() {
+        let tail = Arc::clone(&tail);
+        let _ = thread::Builder::new()
+            .name("remote-forward-err".to_string())
+            .spawn(move || {
+                for_each_line(stderr, |line| {
+                    if line.is_empty() {
+                        return;
+                    }
+                    if let Ok(mut tail) = tail.lock() {
+                        if tail.len() == STDERR_TAIL_LINES {
+                            tail.pop_front();
+                        }
+                        tail.push_back(redact(line));
+                    }
+                });
+            });
+    }
+    Ok(Forward {
+        child,
+        pids: pids.to_path_buf(),
+        tail,
+        port,
+    })
 }
 
 #[cfg(test)]
