@@ -755,6 +755,8 @@ pub fn set_write(app: &AppHandle, id: &str, write: bool) -> Result<(), String> {
 /// Bring the bridge back for a user who left it on. A profile that never
 /// enabled it has no store, and then this does nothing at all.
 pub fn autostart(app: &AppHandle) {
+    #[cfg(debug_assertions)]
+    test_peer_from_file(app);
     let Ok(paths) = resolve_paths(app) else {
         return;
     };
@@ -797,35 +799,28 @@ pub fn autostart(app: &AppHandle) {
                 if let Err(err) = pair_start(&app, "") {
                     log::warn!("remote: test pairing could not start: {err}");
                 }
+                let payload = {
+                    let state = app.state::<RemoteState>();
+                    let guard = lock(&state);
+                    guard.pairing.as_ref().map(|p| p.payload.clone())
+                };
+                // TERAX_REMOTE_TEST_PAIR_FILE=<absolute path> leaves the
+                // pairing text there for another instance to pair with (see
+                // `test_peer_from_file`).
+                if let (Some(path), Some(payload)) =
+                    (std::env::var_os("TERAX_REMOTE_TEST_PAIR_FILE"), payload.as_ref())
+                {
+                    if let Err(err) = test_write_private(Path::new(&path), payload) {
+                        log::warn!("remote: test pairing text not written: {err}");
+                    }
+                }
                 // TERAX_REMOTE_TEST_SELF_PEER=1 pairs this instance with itself
                 // as a desktop peer and opens it, so the peer path runs end to
                 // end with nobody at the screen.
                 if std::env::var_os("TERAX_REMOTE_TEST_SELF_PEER").is_some() {
-                    let payload = {
-                        let state = app.state::<RemoteState>();
-                        let guard = lock(&state);
-                        guard.pairing.as_ref().map(|p| p.payload.clone())
-                    };
                     if let Some(payload) = payload {
                         match super::peers::pair(&app, &payload, "Self test") {
-                            Ok(peer) => {
-                                // TERAX_REMOTE_TEST_SELECT_DELAY=<seconds> leaves
-                                // time to fill a host pane before it is replicated.
-                                if let Some(delay) = std::env::var("TERAX_REMOTE_TEST_SELECT_DELAY")
-                                    .ok()
-                                    .and_then(|value| value.parse::<u64>().ok())
-                                {
-                                    thread::sleep(Duration::from_secs(delay.min(600)));
-                                }
-                                let _ = app.emit("terax:remote-peer-test-select", peer.id);
-                                // TERAX_REMOTE_TEST_TYPE=<text> then types that
-                                // line into the shown remote pane, through its
-                                // replica's encoder and input path.
-                                if let Ok(text) = std::env::var("TERAX_REMOTE_TEST_TYPE") {
-                                    thread::sleep(Duration::from_secs(10));
-                                    let _ = app.emit("terax:remote-peer-test-type", text);
-                                }
-                            }
+                            Ok(peer) => test_open_peer(&app, peer.id),
                             Err(err) => {
                                 log::warn!("remote: self peer failed: {}", err.message)
                             }
@@ -837,6 +832,78 @@ pub fn autostart(app: &AppHandle) {
         });
     if let Err(err) = spawned {
         log::warn!("remote: autostart thread could not start: {err}");
+    }
+}
+
+/// Opens a test peer once the webview can show it, then, with
+/// `TERAX_REMOTE_TEST_SELECT_DELAY=<seconds>`, after leaving time to fill a host
+/// pane, and with `TERAX_REMOTE_TEST_TYPE=<text>` types that line into the
+/// shown remote pane through its replica's encoder and input path.
+#[cfg(debug_assertions)]
+fn test_open_peer(app: &AppHandle, peer: String) {
+    if let Some(delay) = std::env::var("TERAX_REMOTE_TEST_SELECT_DELAY")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        thread::sleep(Duration::from_secs(delay.min(600)));
+    }
+    let _ = app.emit("terax:remote-peer-test-select", peer);
+    if let Ok(text) = std::env::var("TERAX_REMOTE_TEST_TYPE") {
+        thread::sleep(Duration::from_secs(10));
+        let _ = app.emit("terax:remote-peer-test-type", text);
+    }
+}
+
+#[cfg(debug_assertions)]
+fn test_write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension("tmp");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    options.open(&tmp)?.write_all(text.as_bytes())?;
+    fs::rename(&tmp, path)
+}
+
+/// Debug builds only: `TERAX_REMOTE_TEST_PEER_FILE=<absolute path>` waits for
+/// another instance to leave its pairing text there
+/// (`TERAX_REMOTE_TEST_PAIR_FILE`), pairs with it as a desktop peer and opens
+/// it, so two instances on one machine can drive each other with nobody at the
+/// screen. The file is removed once read, so a stale one from an earlier run
+/// is never paired with twice.
+#[cfg(debug_assertions)]
+fn test_peer_from_file(app: &AppHandle) {
+    const WAIT: Duration = Duration::from_secs(600);
+    let Some(path) = std::env::var_os("TERAX_REMOTE_TEST_PEER_FILE") else {
+        return;
+    };
+    let path = PathBuf::from(path);
+    let app = app.clone();
+    let spawned = thread::Builder::new()
+        .name("remote-test-peer".to_string())
+        .spawn(move || {
+            let deadline = Instant::now() + WAIT;
+            let payload = loop {
+                match fs::read_to_string(&path) {
+                    Ok(text) if !text.trim().is_empty() => break text.trim().to_string(),
+                    _ if Instant::now() >= deadline => {
+                        log::warn!("remote: no test pairing text appeared at {}", path.display());
+                        return;
+                    }
+                    _ => thread::sleep(Duration::from_secs(2)),
+                }
+            };
+            let _ = fs::remove_file(&path);
+            match super::peers::pair(&app, &payload, "Test host") {
+                Ok(peer) => test_open_peer(&app, peer.id),
+                Err(err) => log::warn!("remote: test peer failed: {}", err.message),
+            }
+        });
+    if let Err(err) = spawned {
+        log::warn!("remote: test peer thread could not start: {err}");
     }
 }
 

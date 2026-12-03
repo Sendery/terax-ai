@@ -220,6 +220,18 @@ types a line into the shown remote pane through its replica,
 `TERAX_REMOTE_TEST_STREAM_STATS=1` logs every stream answer on both sides,
 and `TERAX_REMOTE_TEST_STREAM_BASELINE=1` turns off deflate and coalescing.
 
+Two instances on one machine can drive each other the same way. Build a
+second sandbox with `TERAX_SANDBOX_NAME=peer` (identifier
+`app.crynta.terax.sandbox.peer`, its own data, cache, socket, Pi bridge and
+keychain items; see `scripts/sandbox.mjs`), launch the default sandbox with
+`TERAX_REMOTE_TEST_PAIR=1 TERAX_REMOTE_TEST_PAIR_FILE=<path>` so it leaves its
+pairing text in that file, and the named one with
+`TERAX_REMOTE_TEST_PEER_FILE=<path>`: it waits up to 10 minutes for the file,
+removes it, pairs with the host as a desktop peer and opens it. The select
+delay and the typed line above apply to it as well. The host needs remote
+access turned on (`remote/remote.json` in its local data dir with
+`"enabled": true`).
+
 ## Limits of the first version
 
 - The client shows the host's grid at the host's size; it never resizes the
