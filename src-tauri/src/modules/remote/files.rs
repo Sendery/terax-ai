@@ -1,7 +1,10 @@
 //! Binary files that cross the bridge: images and voice notes a phone uploads,
-//! and audio the desktop renders for it. Each lives under the bridge's private
-//! directory as `<32 hex>.<ext>`, is kept for a day at most, and the directory
-//! is capped, so an unused feature leaves nothing behind for long.
+//! files it hands to a terminal, and audio the desktop renders for it. Each
+//! lives under the bridge's private directory as `<32 hex>.<ext>` (a terminal
+//! file as `<32 hex>-<name>` under the cache, so its pasted path has no
+//! spaces and agent CLIs read an image path as an image), is kept
+//! for a day at most, and each directory is capped, so an unused feature
+//! leaves nothing behind for long.
 
 use super::devices;
 use std::{
@@ -14,6 +17,12 @@ use std::{
 
 pub const UPLOADS_DIR: &str = "uploads";
 pub const MEDIA_DIR: &str = "media";
+/// Files a phone hands to a terminal, kept under the name it gave them.
+pub const FILES_DIR: &str = "files";
+/// The header that turns an upload into a named file for a terminal; its
+/// value is the file name, percent-encoded.
+pub const FILE_NAME_HEADER: &str = "x-terax-file-name";
+const MAX_FILE_NAME_CHARS: usize = 96;
 pub const UPLOAD_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// About twenty minutes of 24 kHz mono speech.
 pub const MEDIA_MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -39,6 +48,8 @@ pub enum UploadError {
     UnsupportedType,
     /// The bytes are not what the declared type says.
     Mismatch,
+    /// The desktop could not keep the file.
+    Storage(String),
 }
 
 impl UploadError {
@@ -56,6 +67,7 @@ impl UploadError {
                 "type_mismatch",
                 "The file does not match its declared type",
             ),
+            Self::Storage(_) => (500, "storage_error", "Could not store the upload"),
         }
     }
 }
@@ -150,8 +162,18 @@ fn create_private_dir(dir: &Path) -> Result<(), String> {
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())
 }
 
+/// `<id>-<name>`: a terminal file.
+fn stored_file_name(name: &str) -> bool {
+    name.split_once('-')
+        .is_some_and(|(id, rest)| is_file_id(id) && !rest.is_empty())
+}
+
 /// Drops files older than `max_age`, then the oldest ones until `keep` remain.
 pub fn prune(dir: &Path, max_age: Duration, keep: usize) {
+    prune_where(dir, max_age, keep, stored_name);
+}
+
+fn prune_where(dir: &Path, max_age: Duration, keep: usize, ours: fn(&str) -> bool) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -162,7 +184,7 @@ pub fn prune(dir: &Path, max_age: Duration, keep: usize) {
         let Some(name) = name.to_str() else {
             continue;
         };
-        if !stored_name(name) {
+        if !ours(name) {
             continue;
         }
         let path = entry.path();
@@ -190,19 +212,123 @@ fn write_new(dir: &Path, ext: &str, bytes: &[u8], keep: usize) -> Result<String,
     // Room for the file about to be written.
     prune(dir, MAX_AGE, keep.saturating_sub(1));
     let id = devices::random_hex(ID_HEX_CHARS / 2)?;
-    let path = dir.join(format!("{id}.{ext}"));
+    write_private(&dir.join(format!("{id}.{ext}")), bytes)?;
+    Ok(id)
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&path)
+        .open(path)
         .map_err(|e| e.to_string())?;
     if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
         drop(file);
-        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path);
         return Err(err.to_string());
     }
-    Ok(id)
+    Ok(())
+}
+
+/// The name a terminal file is stored under: the last path component, with
+/// anything but letters, digits, `.`, `-` and `_` replaced by `_`, no leading
+/// dot, and at most 96 characters with the extension kept. No spaces, so the
+/// pasted path needs no quoting.
+pub fn sanitize_file_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_start_matches(['.', '_']);
+    if trimmed.is_empty() || trimmed.chars().all(|c| c == '.') {
+        return "file".to_string();
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= MAX_FILE_NAME_CHARS {
+        return trimmed.to_string();
+    }
+    let ext: Vec<char> = match trimmed.rfind('.') {
+        Some(dot) if trimmed.len() - dot <= 12 => trimmed[dot..].chars().collect(),
+        _ => Vec::new(),
+    };
+    let stem: String = chars[..MAX_FILE_NAME_CHARS - ext.len()].iter().collect();
+    format!("{stem}{}", ext.iter().collect::<String>())
+}
+
+/// The file name a phone sent in `FILE_NAME_HEADER`, decoded and sanitized.
+/// None when the value is not valid percent-encoded UTF-8.
+pub fn file_name_from_header(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = bytes.get(i + 1..i + 3)?;
+            let text = std::str::from_utf8(hex).ok()?;
+            out.push(u8::from_str_radix(text, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let name = String::from_utf8(out).ok()?;
+    Some(sanitize_file_name(&name))
+}
+
+/// Keeps a file for a terminal as `<files_root>/files/<id>-<name>` and
+/// answers its id.
+pub fn store_file(files_root: &Path, name: &str, bytes: &[u8]) -> Result<String, UploadError> {
+    if bytes.is_empty() {
+        return Err(UploadError::Empty);
+    }
+    if bytes.len() > UPLOAD_MAX_BYTES {
+        return Err(UploadError::TooLarge);
+    }
+    let dir = files_root.join(FILES_DIR);
+    let stored = (|| {
+        create_private_dir(&dir)?;
+        prune_where(&dir, MAX_AGE, MAX_UPLOADS.saturating_sub(1), stored_file_name);
+        let id = devices::random_hex(ID_HEX_CHARS / 2)?;
+        write_private(&dir.join(format!("{id}-{}", sanitize_file_name(name))), bytes)?;
+        Ok::<_, String>(id)
+    })();
+    stored.map_err(UploadError::Storage)
+}
+
+/// Where an upload or a terminal file lives, for pasting its path.
+pub fn upload_path(remote_dir: &Path, files_root: &Path, id: &str) -> Option<PathBuf> {
+    if !is_file_id(id) {
+        return None;
+    }
+    let uploads = remote_dir.join(UPLOADS_DIR);
+    if let Some(path) = UPLOAD_TYPES
+        .iter()
+        .map(|(_, ext)| uploads.join(format!("{id}.{ext}")))
+        .find(|path| path.is_file())
+    {
+        return Some(path);
+    }
+    let prefix = format!("{id}-");
+    fs::read_dir(files_root.join(FILES_DIR))
+        .ok()?
+        .flatten()
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(&prefix) && stored_file_name(name))
+        })
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
 }
 
 pub fn store_upload(remote_dir: &Path, ext: &str, bytes: &[u8]) -> Result<String, String> {
@@ -244,6 +370,11 @@ pub fn media_path(remote_dir: &Path, id: &str) -> Option<PathBuf> {
 pub fn prune_all(remote_dir: &Path) {
     prune(&remote_dir.join(UPLOADS_DIR), MAX_AGE, MAX_UPLOADS);
     prune(&remote_dir.join(MEDIA_DIR), MAX_AGE, MAX_MEDIA);
+}
+
+/// Clears terminal files that expired while the bridge was off.
+pub fn prune_files(files_root: &Path) {
+    prune_where(&files_root.join(FILES_DIR), MAX_AGE, MAX_UPLOADS, stored_file_name);
 }
 
 /// Bytes `start..=end` of a file, read without loading the rest.
@@ -333,6 +464,44 @@ mod tests {
         );
         big.truncate(UPLOAD_MAX_BYTES);
         assert_eq!(validate_upload(Some("image/png"), &big), Ok("png"));
+    }
+
+    #[test]
+    fn terminal_files_keep_a_safe_name_and_are_found_by_id() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cache = tempfile::tempdir().expect("tempdir");
+        let id = store_file(cache.path(), "../notes/Q3 plan (v2).pdf", b"%PDF-1.7").expect("stored");
+        let path = upload_path(tmp.path(), cache.path(), &id).expect("path");
+        assert_eq!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some(format!("{id}-Q3_plan__v2_.pdf").as_str())
+        );
+        assert_eq!(fs::read(&path).expect("read"), b"%PDF-1.7");
+        let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let image = store_upload(tmp.path(), "png", &png()).expect("stored");
+        assert!(upload_path(tmp.path(), cache.path(), &image)
+            .is_some_and(|p| p.ends_with(format!("{image}.png"))));
+        assert!(upload_path(tmp.path(), cache.path(), &"0".repeat(32)).is_none());
+        assert!(upload_path(tmp.path(), cache.path(), "../files").is_none());
+        assert_eq!(store_file(cache.path(), "a.txt", b""), Err(UploadError::Empty));
+    }
+
+    #[test]
+    fn file_names_are_decoded_and_sanitized() {
+        assert_eq!(file_name_from_header("photo%201.jpg").as_deref(), Some("photo_1.jpg"));
+        assert_eq!(file_name_from_header("%C3%B1and%C3%BA.txt").as_deref(), Some("ñandú.txt"));
+        assert_eq!(file_name_from_header("..%2F..%2Fetc%2Fpasswd").as_deref(), Some("passwd"));
+        assert_eq!(file_name_from_header(".env").as_deref(), Some("env"));
+        assert_eq!(file_name_from_header("a%2").as_deref(), None);
+        assert_eq!(file_name_from_header("%FF").as_deref(), None);
+        assert_eq!(sanitize_file_name("$(rm -rf ~);.sh"), "rm_-rf____.sh");
+        assert_eq!(sanitize_file_name("  "), "file");
+        assert_eq!(sanitize_file_name(".."), "file");
+        let long = format!("{}.tar.gz", "x".repeat(200));
+        let short = sanitize_file_name(&long);
+        assert_eq!(short.chars().count(), MAX_FILE_NAME_CHARS);
+        assert!(short.ends_with(".gz"));
     }
 
     #[test]

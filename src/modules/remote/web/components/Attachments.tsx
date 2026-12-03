@@ -155,9 +155,14 @@ const SOURCES: Source[] = [
 export function AttachSheet({
   onFiles,
   onClose,
+  anyFile = false,
+  note = "Images are scaled to 2000 px before they are sent.",
 }: {
   onFiles: (files: FileList | null) => void;
   onClose: () => void;
+  /** "File" picks any type, not only images. */
+  anyFile?: boolean;
+  note?: string;
 }) {
   return (
     <Overlay label="Attach" placement="bottom" onClose={onClose}>
@@ -168,7 +173,9 @@ export function AttachSheet({
             {source.label}
             <input
               type="file"
-              accept="image/*"
+              {...(anyFile && source.key === "file"
+                ? {}
+                : { accept: "image/*" })}
               multiple={!source.capture}
               {...(source.capture ? { capture: "environment" } : {})}
               className="r-visually-hidden"
@@ -181,9 +188,7 @@ export function AttachSheet({
           </label>
         ))}
       </div>
-      <p className="r-meta r-center">
-        Images are scaled to 2000 px before they are sent.
-      </p>
+      <p className="r-meta r-center">{note}</p>
     </Overlay>
   );
 }

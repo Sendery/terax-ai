@@ -39,6 +39,10 @@ pub fn upload_read(_app: &AppHandle, _id: &str) -> Result<Vec<u8>, String> {
     Err(UNSUPPORTED.to_string())
 }
 
+pub fn upload_path(_app: &AppHandle, _id: &str) -> Result<String, String> {
+    Err(UNSUPPORTED.to_string())
+}
+
 pub fn media_put(_app: &AppHandle, _bytes: &[u8]) -> Result<String, String> {
     Err(UNSUPPORTED.to_string())
 }

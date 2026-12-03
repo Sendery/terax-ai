@@ -2,14 +2,18 @@ import type { AgentSession, SessionDigest } from "@/modules/agents/lib/types";
 import type { CommandError, CommandResult } from "@/modules/commands";
 import type { Tab } from "@/modules/tabs";
 import { hasLeaf, leafIds } from "@/modules/terminal/lib/panes";
+import { formatDroppedPaths } from "@/modules/terminal/lib/quoteShellPath";
 import {
   isRemoteKey,
+  REMOTE_PASTE_MAX_FILES,
   REMOTE_INPUT_MAX_CHARS,
   REMOTE_KEYS,
   type RemoteAgent,
   type RemoteAgentsResult,
   type RemoteInputPayload,
   type RemoteInputResult,
+  type RemoteKey,
+  type RemotePastePayload,
   REMOTE_READ_DEFAULT_LINES,
   REMOTE_READ_MAX_CHARS,
   REMOTE_READ_MAX_LINES,
@@ -21,6 +25,13 @@ export type RemoteCommandDeps = {
   isMounted: (leafId: number) => boolean;
   whenReady: (leafId: number) => Promise<void>;
   write: (leafId: number, data: string) => boolean;
+  /** A key as the pane's own encoder writes it, or null to send the plain
+   *  bytes of REMOTE_KEYS. */
+  encodeKey: (leafId: number, key: RemoteKey) => Promise<string | null>;
+  /** Bracketed paste into the pane, as a file drop does. */
+  paste: (leafId: number, text: string) => boolean;
+  /** Absolute path of an upload or a terminal file on this desktop. */
+  uploadPath: (uploadId: string) => Promise<string>;
   getSessions: () => Record<number, AgentSession>;
   getDigests: () => Record<number, SessionDigest>;
   /** Keeps the Agent Flow feed warm and returns its latest picture. */
@@ -110,6 +121,27 @@ export function encodeRemoteInput(payload: unknown): {
   if (text.length === 0 && submit !== true)
     fail("invalid_payload", "text is empty");
   return { leafId, data: submit === true ? `${text}\r` : text };
+}
+
+const UPLOAD_ID = /^[0-9a-f]{32}$/;
+
+export function parsePastePayload(payload: unknown): RemotePastePayload {
+  if (typeof payload !== "object" || payload === null)
+    fail("invalid_payload", "Expected a paste payload");
+  const { leafId, uploads } = payload as Partial<RemotePastePayload>;
+  if (typeof leafId !== "number" || !Number.isInteger(leafId) || leafId < 0)
+    fail("invalid_payload", "leafId must be a pane id");
+  if (
+    !Array.isArray(uploads) ||
+    uploads.length === 0 ||
+    uploads.length > REMOTE_PASTE_MAX_FILES ||
+    !uploads.every((id) => typeof id === "string" && UPLOAD_ID.test(id))
+  )
+    fail(
+      "invalid_payload",
+      `uploads must be 1 to ${REMOTE_PASTE_MAX_FILES} upload ids`,
+    );
+  return { leafId, uploads };
 }
 
 type TerminalTab = Extract<Tab, { kind: "terminal" }>;
@@ -244,14 +276,34 @@ export function createRemoteCommands(deps: RemoteCommandDeps) {
   }
 
   async function input(payload: unknown): Promise<RemoteInputResult> {
-    const { leafId, data } = encodeRemoteInput(payload);
+    const { leafId, data: plain } = encodeRemoteInput(payload);
     const tab = publicTerminalOf(deps.getTabs(), leafId);
     if (tab.cold || !deps.isMounted(leafId))
       fail("command_failed", `Terminal pane ${leafId} has not started yet`);
     await deps.whenReady(leafId);
+    const key = (payload as RemoteInputPayload).key;
+    const data = key ? (await deps.encodeKey(leafId, key)) || plain : plain;
     // The pane can turn private or close while the session gets ready.
     const current = publicTerminalOf(deps.getTabs(), leafId);
     if (!deps.write(leafId, data))
+      fail("command_failed", `Terminal pane ${leafId} is not accepting input`);
+    return { leafId, tabId: current.id };
+  }
+
+  async function paste(payload: unknown): Promise<RemoteInputResult> {
+    const { leafId, uploads } = parsePastePayload(payload);
+    const tab = publicTerminalOf(deps.getTabs(), leafId);
+    if (tab.cold || !deps.isMounted(leafId))
+      fail("command_failed", `Terminal pane ${leafId} has not started yet`);
+    await deps.whenReady(leafId);
+    let paths: string[];
+    try {
+      paths = await Promise.all(uploads.map((id) => deps.uploadPath(id)));
+    } catch {
+      fail("command_failed", "That file is no longer on the desktop");
+    }
+    const current = publicTerminalOf(deps.getTabs(), leafId);
+    if (!deps.paste(leafId, formatDroppedPaths(paths)))
       fail("command_failed", `Terminal pane ${leafId} is not accepting input`);
     return { leafId, tabId: current.id };
   }
@@ -271,6 +323,8 @@ export function createRemoteCommands(deps: RemoteCommandDeps) {
       try {
         if (command === "remote.terminal.input")
           return { ok: true, value: await input(payload) };
+        if (command === "remote.terminal.paste")
+          return { ok: true, value: await paste(payload) };
         if (command === "remote.agents") return { ok: true, value: agents() };
         if (command === "remote.terminal.read")
           return { ok: true, value: await readScreen(payload) };

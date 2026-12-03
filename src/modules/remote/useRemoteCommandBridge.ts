@@ -3,9 +3,11 @@ import { callAppCommand } from "@/modules/commands";
 import type { Tab } from "@/modules/tabs";
 import { readTerminalContext } from "@/modules/ai/lib/terminalContext";
 import {
+  encodeLeafKey,
   hasLeaf,
   leafEngine,
   leafScreen,
+  pasteIntoLeaf,
   type TerminalPaneHandle,
   whenSessionReady,
   writeToSession,
@@ -22,6 +24,7 @@ import { runRemoteHandler } from "./lib/commandKit";
 import { createCompanionHandlers } from "./lib/companionHandlers";
 import { createPeerHandlers } from "./lib/peerCommands";
 import { REMOTE_COMMAND_EVENT } from "./lib/protocol";
+import { REMOTE_KEY_EVENTS } from "./lib/remoteKeys";
 import { createRemoteCommands } from "./lib/remoteCommands";
 
 type RemoteCommandEvent = {
@@ -52,6 +55,10 @@ export function useRemoteCommandBridge({
       isMounted: (leafId) => terminalRefs.current.has(leafId),
       whenReady: (leafId) => whenSessionReady(leafId),
       write: writeToSession,
+      encodeKey: (leafId, key) => encodeLeafKey(leafId, REMOTE_KEY_EVENTS[key]),
+      paste: pasteIntoLeaf,
+      uploadPath: (uploadId) =>
+        invoke<string>("remote_upload_path", { uploadId }),
       getSessions: () => useAgentStore.getState().sessions,
       getDigests: () => useAgentStore.getState().digests,
       requestFlow: (refresh) => requestFlowFeed(refresh),

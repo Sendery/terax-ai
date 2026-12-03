@@ -5,6 +5,7 @@ import { REMOTE_INPUT_MAX_CHARS, REMOTE_KEYS } from "./protocol";
 import {
   createRemoteCommands,
   encodeRemoteInput,
+  parsePastePayload,
   projectRemoteAgents,
   type RemoteCommandDeps,
 } from "./remoteCommands";
@@ -69,6 +70,11 @@ function setup(tabs: Tab[], overrides: Partial<RemoteCommandDeps> = {}) {
     isMounted: () => true,
     whenReady: vi.fn(async () => {}),
     write: vi.fn(() => true),
+    encodeKey: vi.fn(async () => null),
+    paste: vi.fn(() => true),
+    uploadPath: vi.fn(
+      async (id: string) => `/cache/remote/files/${id}-shot.png`,
+    ),
     getSessions: () => ({}),
     getDigests: () => ({}),
     requestFlow: vi.fn(() => null),
@@ -170,6 +176,41 @@ describe("remote.terminal.input", () => {
 
     expect(result).toEqual({ ok: true, value: { leafId: 10, tabId: 1 } });
     expect(deps.write).toHaveBeenCalledWith(10, "\x03");
+  });
+
+  it("sends a key as the pane's encoder writes it for the current modes", async () => {
+    const { commands, deps } = setup([terminal(1, 10)], {
+      encodeKey: vi.fn(async () => "\x1b[9;2u"),
+    });
+    await commands.call("remote.terminal.input", {
+      leafId: 10,
+      key: "shift-tab",
+    });
+
+    expect(deps.encodeKey).toHaveBeenCalledWith(10, "shift-tab");
+    expect(deps.write).toHaveBeenCalledWith(10, "\x1b[9;2u");
+  });
+
+  it("falls back to the plain bytes when the pane cannot encode keys", async () => {
+    const { commands, deps } = setup([terminal(1, 10)]);
+    await commands.call("remote.terminal.input", {
+      leafId: 10,
+      key: "shift-tab",
+    });
+
+    expect(deps.write).toHaveBeenCalledWith(10, "\x1b[Z");
+  });
+
+  it("never encodes typed text as keys", async () => {
+    const { commands, deps } = setup([terminal(1, 10)]);
+    await commands.call("remote.terminal.input", {
+      leafId: 10,
+      text: "ls",
+      submit: true,
+    });
+
+    expect(deps.encodeKey).not.toHaveBeenCalled();
+    expect(deps.write).toHaveBeenCalledWith(10, "ls\r");
   });
 
   it("never writes to a private pane", async () => {
@@ -490,5 +531,68 @@ describe("remote.terminal.read", () => {
         JSON.stringify(payload),
       ).toMatchObject({ ok: false, error: { code: "invalid_payload" } });
     }
+  });
+});
+
+describe("remote.terminal.paste", () => {
+  const id = "0123456789abcdef0123456789abcdef";
+
+  it("pastes the files' paths the way a drop on the desktop does", async () => {
+    const { commands, deps } = setup([terminal(1, 10)]);
+    const result = await commands.call("remote.terminal.paste", {
+      leafId: 10,
+      uploads: [id],
+    });
+
+    expect(result).toEqual({ ok: true, value: { leafId: 10, tabId: 1 } });
+    expect(deps.uploadPath).toHaveBeenCalledWith(id);
+    expect(deps.paste).toHaveBeenCalledWith(
+      10,
+      `/cache/remote/files/${id}-shot.png `,
+    );
+  });
+
+  it("never pastes into a private pane", async () => {
+    const { commands, deps } = setup([terminal(1, 10, { private: true })]);
+    const result = await commands.call("remote.terminal.paste", {
+      leafId: 10,
+      uploads: [id],
+    });
+
+    expect(result.ok).toBe(false);
+    expect(deps.paste).not.toHaveBeenCalled();
+  });
+
+  it("says so when a file is gone", async () => {
+    const { commands, deps } = setup([terminal(1, 10)], {
+      uploadPath: vi.fn(async () => {
+        throw new Error("expired");
+      }),
+    });
+    const result = await commands.call("remote.terminal.paste", {
+      leafId: 10,
+      uploads: [id],
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "command_failed" },
+    });
+    expect(deps.paste).not.toHaveBeenCalled();
+  });
+
+  it("takes only upload ids", () => {
+    for (const uploads of [
+      [],
+      ["../etc"],
+      [id.toUpperCase()],
+      Array(11).fill(id),
+      "x",
+    ])
+      expect(() => parsePastePayload({ leafId: 10, uploads })).toThrow();
+    expect(parsePastePayload({ leafId: 10, uploads: [id] })).toEqual({
+      leafId: 10,
+      uploads: [id],
+    });
   });
 });

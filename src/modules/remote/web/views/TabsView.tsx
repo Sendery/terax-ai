@@ -4,6 +4,7 @@ import {
   IconButton,
 } from "@/modules/remote/web/components/Header";
 import { Icon } from "@/modules/remote/web/components/Icon";
+import { PaneGlyph } from "@/modules/remote/web/components/PaneGlyph";
 import { readJson, writeJson } from "@/modules/remote/web/lib/storage";
 import {
   paneName,
@@ -340,6 +341,11 @@ function TreeMode({ groups }: { groups: SpaceGroup[] }) {
                               className="r-tree-pane"
                               onClick={() => shell.openTerminal(pane.leafId)}
                             >
+                              <PaneGlyph
+                                agent={pane.agent}
+                                color={tab.color}
+                                size="sm"
+                              />
                               <span
                                 className={`r-dot ${TONE_CLASS[paneTone(pane)]}`}
                                 aria-hidden="true"

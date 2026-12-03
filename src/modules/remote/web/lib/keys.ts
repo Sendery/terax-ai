@@ -6,6 +6,11 @@ export type KeyButton = { key: RemoteKey; label: string; name: string };
 export const MAIN_KEYS: readonly KeyButton[] = [
   { key: "escape", label: "esc", name: "Escape" },
   { key: "tab", label: "tab", name: "Tab" },
+  {
+    key: "shift-tab",
+    label: "⇧tab",
+    name: "Shift Tab. In Claude Code it switches the mode",
+  },
   { key: "up", label: "↑", name: "Up" },
   { key: "down", label: "↓", name: "Down" },
   { key: "enter", label: "⏎", name: "Enter" },
@@ -15,7 +20,6 @@ export const MAIN_KEYS: readonly KeyButton[] = [
 export const MORE_KEYS: readonly KeyButton[] = [
   { key: "left", label: "←", name: "Left" },
   { key: "right", label: "→", name: "Right" },
-  { key: "shift-tab", label: "S-tab", name: "Shift Tab" },
   { key: "backspace", label: "bksp", name: "Backspace" },
   { key: "home", label: "home", name: "Home" },
   { key: "end", label: "end", name: "End" },

@@ -247,6 +247,17 @@ pub async fn remote_upload_read(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Where an upload is on disk, so the webview can paste it into a terminal.
+#[tauri::command]
+pub async fn remote_upload_path(
+    app: AppHandle,
+    window: WebviewWindow,
+    upload_id: String,
+) -> Result<String, String> {
+    require_main_window(&window)?;
+    blocking(move || platform::upload_path(&app, &upload_id)).await?
+}
+
 /// `invoke("remote_media_put", wavBytes)`: keeps a rendered WAV for a phone
 /// and answers its media id.
 #[tauri::command]

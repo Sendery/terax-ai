@@ -1,4 +1,5 @@
 import { Icon } from "@/modules/remote/web/components/Icon";
+import { PaneGlyph } from "@/modules/remote/web/components/PaneGlyph";
 import type { DockState, ViewId } from "@/modules/remote/web/lib/dock";
 import { terminalView } from "@/modules/remote/web/lib/dock";
 import { findPane, paneLabel, paneTone } from "@/modules/remote/web/lib/tabs";
@@ -72,7 +73,11 @@ export function Dock({ state }: { state: DockState }) {
                 aria-current={active ? "page" : undefined}
                 onClick={() => shell.show(view)}
               >
-                <span className="r-chip-bar" aria-hidden="true" />
+                <PaneGlyph
+                  agent={ref?.pane.agent}
+                  color={ref?.tab.color}
+                  size="sm"
+                />
                 <span className="r-chip-label">{label}</span>
                 {ref ? (
                   <span

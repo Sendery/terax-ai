@@ -1,3 +1,4 @@
+import type { NativeKeyEvent } from "@/modules/terminal/gl/engineSession";
 import type { NativeBlockInput } from "@/modules/terminal/gl/nativeBlockInput";
 import {
   focusedNativeLeaf,
@@ -427,6 +428,24 @@ export function repaintLeaf(leafId: number | null): void {
 // Goes through the engine's paste path, so an app that enabled bracketed paste
 // (Claude Code) treats a dropped path as a real paste while a plain shell gets
 // the literal text.
+/**
+ * A key as the pane's terminal would get it from the keyboard: the encoder
+ * follows its modes (Kitty keyboard protocol, application cursor keys).
+ * Null when the pane cannot encode keys now.
+ */
+export async function encodeLeafKey(
+  leafId: number,
+  event: NativeKeyEvent,
+): Promise<string | null> {
+  const native = getNativeLeaf(leafId);
+  if (!native?.encodeKey || native.exited) return null;
+  try {
+    return await native.encodeKey(event);
+  } catch {
+    return null;
+  }
+}
+
 export function pasteIntoLeaf(leafId: number, text: string): boolean {
   const native = getNativeLeaf(leafId);
   if (!native || native.exited) return false;

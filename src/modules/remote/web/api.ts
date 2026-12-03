@@ -1,4 +1,5 @@
 import {
+  REMOTE_FILE_NAME_HEADER,
   REMOTE_UPLOAD_MAX_BYTES,
   type RemoteCommand,
   type RemoteHello,
@@ -23,8 +24,9 @@ export class RemoteApiError extends Error {
 export type RemoteApi = {
   hello: () => Promise<RemoteHello>;
   call: <T>(command: RemoteCommand, payload?: unknown) => Promise<T>;
-  /** Sends an image or a WAV to the desktop's upload store. */
-  upload: (body: Blob, mime: string) => Promise<RemoteUpload>;
+  /** Sends an image or a WAV to the desktop's upload store; with a name, any
+   *  file, kept under that name for a terminal. */
+  upload: (body: Blob, mime: string, name?: string) => Promise<RemoteUpload>;
   /** Fetches a binary route (media, Reader audio) with the device token. */
   blob: (path: string) => Promise<Blob>;
 };
@@ -113,7 +115,7 @@ export function createRemoteApi(
       if (body.ok !== true) throw failure(body, 200);
       return body.value as T;
     },
-    async upload(data: Blob, mime: string) {
+    async upload(data: Blob, mime: string, name?: string) {
       if (data.size > REMOTE_UPLOAD_MAX_BYTES)
         throw new RemoteApiError(
           "too_large",
@@ -124,7 +126,16 @@ export function createRemoteApi(
         fetchImpl,
         token,
         "/api/upload",
-        { method: "POST", headers: { "Content-Type": mime }, body: data },
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": mime,
+            ...(name !== undefined
+              ? { [REMOTE_FILE_NAME_HEADER]: encodeURIComponent(name) }
+              : {}),
+          },
+          body: data,
+        },
         TRANSFER_TIMEOUT_MS,
       );
       // The route answers RemoteUpload, possibly inside the command envelope.

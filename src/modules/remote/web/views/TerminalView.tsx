@@ -1,23 +1,29 @@
-import type {
-  RemoteInputPayload,
-  RemoteInputResult,
-  RemoteKey,
-  RemoteTerminalScreen,
+import {
+  REMOTE_PASTE_MAX_FILES,
+  type RemoteInputPayload,
+  type RemoteInputResult,
+  type RemoteKey,
+  type RemoteTerminalScreen,
 } from "@/modules/remote/lib/protocol";
 import { AskSheet } from "@/modules/remote/web/components/AskSheet";
+import { AttachSheet } from "@/modules/remote/web/components/Attachments";
 import { IconButton, ViewHeader } from "@/modules/remote/web/components/Header";
+import { Icon } from "@/modules/remote/web/components/Icon";
 import { KeyBar } from "@/modules/remote/web/components/KeyBar";
+import { PaneGlyph } from "@/modules/remote/web/components/PaneGlyph";
 import {
   RecorderControls,
   RecordingStrip,
 } from "@/modules/remote/web/components/RecorderBar";
 import { SendButton } from "@/modules/remote/web/components/SendButton";
+import { TabSheet } from "@/modules/remote/web/components/TabSheet";
 import {
   type AskOption,
   parsePicker,
 } from "@/modules/remote/web/lib/askOptions";
 import { ctrlKeyFor, typedChar } from "@/modules/remote/web/lib/keys";
 import { findPane, paneLabel } from "@/modules/remote/web/lib/tabs";
+import { uploadForTerminal } from "@/modules/remote/web/lib/terminalFiles";
 import { usePolling } from "@/modules/remote/web/lib/usePolling";
 import { useVoice } from "@/modules/remote/web/lib/useVoice";
 import {
@@ -66,6 +72,9 @@ export default function TerminalView({ leafId }: { leafId: number }) {
   const [sending, setSending] = useState(false);
   const [ctrl, setCtrl] = useState(false);
   const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
+  const [tabSheet, setTabSheet] = useState(false);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [attaching, setAttaching] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
 
@@ -166,6 +175,39 @@ export default function TerminalView({ leafId }: { leafId: number }) {
     setDraft(next);
   };
 
+  // Like dropping files on the desktop terminal: each one is copied to the
+  // desktop and its path is pasted where the cursor is.
+  const attach = async (files: FileList | null) => {
+    const picked = Array.from(files ?? []);
+    if (picked.length === 0) return;
+    const list = picked.slice(0, REMOTE_PASTE_MAX_FILES);
+    setAttaching(
+      list.length === 1
+        ? `Sending ${list[0].name || "the file"}…`
+        : `Sending ${list.length} files…`,
+    );
+    try {
+      const uploads: string[] = [];
+      for (const file of list)
+        uploads.push((await uploadForTerminal(api, file)).uploadId);
+      await api.call<RemoteInputResult>("remote.terminal.paste", {
+        leafId,
+        uploads,
+      });
+      setProblem(
+        picked.length > list.length
+          ? `Only the first ${REMOTE_PASTE_MAX_FILES} files were sent`
+          : null,
+      );
+      following.current = true;
+      setTimeout(refresh, 150);
+    } catch (error) {
+      setProblem(messageOf(error, "The file was not sent"));
+    } finally {
+      setAttaching(null);
+    }
+  };
+
   const start = async () => {
     try {
       await api.call("terminal.focus", { leafId });
@@ -221,7 +263,15 @@ export default function TerminalView({ leafId }: { leafId: number }) {
         subtitle={
           <span className="r-ellipsis">{sub || shell.desktop.name}</span>
         }
-        tile={<span className="r-tab-bar r-tab-bar-tall" aria-hidden="true" />}
+        tile={<PaneGlyph agent={agent} color={ref?.tab.color} />}
+        onHold={
+          ref
+            ? {
+                label: `${title}. Hold for the tab's settings: name, colour, close`,
+                run: () => setTabSheet(true),
+              }
+            : null
+        }
         back={{ label: "Back to Flow", run: () => shell.show("flow") }}
         actions={
           <>
@@ -266,6 +316,11 @@ export default function TerminalView({ leafId }: { leafId: number }) {
       {problem ? (
         <p className="r-problem" role="alert">
           {problem}
+        </p>
+      ) : null}
+      {attaching ? (
+        <p className="r-hint" role="status">
+          {attaching}
         </p>
       ) : null}
       {voice.error ? (
@@ -317,6 +372,16 @@ export default function TerminalView({ leafId }: { leafId: number }) {
             <RecorderControls voice={voice} />
           ) : (
             <form className="r-term-composer" onSubmit={submit}>
+              <button
+                type="button"
+                className="r-icon-btn r-term-attach"
+                aria-label="Attach files: their paths are pasted in the terminal"
+                aria-expanded={attachOpen}
+                disabled={!started || attaching !== null}
+                onClick={() => setAttachOpen(true)}
+              >
+                <Icon name="plus" size={20} />
+              </button>
               <input
                 type="text"
                 value={draft}
@@ -342,6 +407,23 @@ export default function TerminalView({ leafId }: { leafId: number }) {
           )}
         </div>
       )}
+
+      {attachOpen ? (
+        <AttachSheet
+          anyFile
+          note="Each file is copied to the desktop and its path pasted at the cursor, as when you drop it on the terminal."
+          onFiles={(files) => void attach(files)}
+          onClose={() => setAttachOpen(false)}
+        />
+      ) : null}
+      {tabSheet && ref ? (
+        <TabSheet
+          tab={ref.tab}
+          pane={ref.pane}
+          onClose={() => setTabSheet(false)}
+          onClosedTab={() => shell.closeTerminal(leafId)}
+        />
+      ) : null}
     </div>
   );
 }

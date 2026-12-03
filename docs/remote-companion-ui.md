@@ -49,6 +49,14 @@ Microphone (`getUserMedia`) and the file chooser (`<input type=file
 accept="image/*" capture>`) work through the WebView: the shell grants
 `RECORD_AUDIO` and opens the camera or gallery.
 
+A terminal shows its pane as Agent Flow draws it: the agent's mark (or a
+terminal for a shell) in a tilted tile of the tab's colour, in its header, in
+the dock and in the Tabs tree. Holding the header opens the desktop's tab
+menu: rename, colour and close, sent as `tab.rename`, `tab.setColor` and
+`tab.close`, so the change shows on the desktop and back. The `+` beside the
+terminal field copies files to the desktop and pastes their paths
+(`remote.terminal.paste`); `⇧tab` sits in the key bar.
+
 A tapped link to anything but the tunnel (http, https or mailto) opens in the
 phone's browser; the page stays where it was.
 

@@ -318,6 +318,9 @@ fn bring_up(app: &AppHandle, paths: &Paths) -> Result<Running, String> {
     })?;
     create_private_dir(&paths.dir)?;
     files::prune_all(&paths.dir);
+    if let Ok(root) = files_root() {
+        files::prune_files(&root);
+    }
     sidecar::ensure_server_key(&tailcat, &paths.key)?;
     let allow = {
         let state = app.state::<RemoteState>();
@@ -637,6 +640,21 @@ pub(super) fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// Bytes of a file a phone uploaded, for the webview to attach or transcribe.
 pub fn upload_read(app: &AppHandle, id: &str) -> Result<Vec<u8>, String> {
     files::read_upload(&data_dir(app)?, id)
+}
+
+/// Where files a phone hands to a terminal are kept: the profile's cache,
+/// whose path has no spaces.
+pub(super) fn files_root() -> Result<PathBuf, String> {
+    crate::modules::profile::cache_root()
+        .map(|dir| dir.join("remote"))
+        .ok_or_else(|| "Unable to resolve cache directory".to_string())
+}
+
+/// Absolute path of an upload or a terminal file, for pasting into a pane.
+pub fn upload_path(app: &AppHandle, id: &str) -> Result<String, String> {
+    files::upload_path(&data_dir(app)?, &files_root()?, id)
+        .map(|path| path.to_string_lossy().into_owned())
+        .ok_or_else(|| "That upload does not exist or has expired".to_string())
 }
 
 /// Keeps audio the webview rendered for a phone, served at `/api/media/<id>`.

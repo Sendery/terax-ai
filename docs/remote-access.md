@@ -61,7 +61,7 @@ The bridge speaks a small subset of HTTP/1.1. Requests carry a sized body or non
 | `POST /api/pair` | pairing code | Body `{code, name, clientKey, kind?, appVersion?}`, `kind` `"phone"` (default) or `"desktop"`, `appVersion` the pairing app's version. Answers `{deviceId, token, address, desktopName, protocol}` once. |
 | `GET /api/hello` | device token | Desktop name, `version`, `protocol`, and what this device may do (`device.write`, `device.kind`). The client sends `X-Terax-Client: <kind>/<version>`; see [Versions](#versions). `401` means the device was removed. |
 | `POST /api/command` | device token | Body `{command, payload}`. Answers the command registry's `{ok, value}` or `{ok, error}`. |
-| `POST /api/upload` | device token, **Can type** | Raw body with `Content-Type` `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `audio/wav`, at most 16 MiB. The bytes must match the type. Answers `{uploadId, mime, bytes}`. |
+| `POST /api/upload` | device token, **Can type** | Raw body with `Content-Type` `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `audio/wav`, at most 16 MiB. The bytes must match the type. Answers `{uploadId, mime, bytes}`. With `X-Terax-File-Name` (the file name, percent-encoded) any type is accepted and kept as `<cache>/remote/files/<id>-<name>`, the name reduced to letters, digits, `.`, `-` and `_`; the answer adds `name`. Files expire after a day, like uploads. |
 | `GET /api/media/<id>` | device token | `audio/wav` the desktop rendered for this phone (`remote.voice.speak`). |
 | `GET /api/reader/<docId>/<voiceKey>/<segmentKey>.wav` | device token | One rendered Reader segment, straight from the Reader store. `404` until it is rendered. |
 | `GET /api/terminal/<session>/stream?after=<offset>&wait=<ms>[&enc=deflate]` | device token, attach grant | Long poll (`wait` at most 25000) for the terminal stream of a pane this device attached, which a desktop peer replicates (`docs/remote-peers.md`). `200` with `X-Terax-Offset` (the next `after`) and zero or more records, each a `u8` type, a `u32` little-endian length and its payload: `1` snapshot (JSON header line `{cols, rows, offset, alt}`, `\n`, VT bytes), `2` output, `3` resize (`{cols, rows}`), `4` exit (`{code}`), and with `enc=deflate` `5` deflate (raw deflate of the other records, for answers of 1 KiB or more). `after` absent, 0 or older than the host's log starts with a snapshot. `204` when nothing changed; `403 not_attached`; `410` when the session ended. |
@@ -85,7 +85,7 @@ Commands a device may send:
 | `remote.terminal.attach` | yes (the stream is unredacted) | `lib/peerCommands.ts` |
 | `remote.agents` | no | the remote bridge |
 | `remote.flow.snapshot`, `remote.flow.trace` | no | the remote bridge |
-| `remote.terminal.input` | yes | the remote bridge |
+| `remote.terminal.input`, `remote.terminal.paste` | yes | the remote bridge |
 | `remote.tabs` | no | `lib/tabsCommands.ts` |
 | `remote.chat.state` | no | `lib/chatCommands.ts` |
 | `remote.chat.send`, `remote.chat.configure`, `remote.chat.approve`, `remote.chat.stop`, `remote.chat.new` | yes | `lib/chatCommands.ts` |
@@ -105,7 +105,9 @@ The tab and terminal writes pass `lib/peerCommands.ts` before the registry: the 
 
 `remote.terminal.attach {leafId}` answers `{leafId, tabId, session, cols, rows}` for a public, started pane. As that answer passes, Rust records a grant for the device and the engine `session`; the two terminal routes accept only a granted session. A grant older than 10 seconds is confirmed again with the webview (the same attach) before it is used, so a pane that turned private or closed stops serving within seconds. Grants end when the device is removed or pairs again, when remote access is turned off, and when the session ends.
 
-`remote.terminal.input` takes `{leafId, text, submit?}` or `{leafId, key}`. Text is one line without control characters; `key` is one of a closed set of names (`enter`, `escape`, `tab`, `up`, `ctrl-c`, and so on) that map to fixed byte sequences. It exists because the registry's `terminal.send` refuses control characters by design, and a person at a terminal needs Esc and the arrows.
+`remote.terminal.input` takes `{leafId, text, submit?}` or `{leafId, key}`. Text is one line without control characters; `key` is one of a closed set of names (`enter`, `escape`, `tab`, `shift-tab`, `up`, `ctrl-c`, and so on). The desktop sends each one through the pane's own key encoder as the physical key (`lib/remoteKeys.ts`), so it follows the terminal's modes: a program that turned on the Kitty keyboard protocol, as Claude Code does, gets Shift+Tab as `CSI 9;2u` and not the legacy `CSI Z` it would not take. Only a pane that cannot encode keys gets the fixed bytes of `REMOTE_KEYS`. It exists because the registry's `terminal.send` refuses control characters by design, and a person at a terminal needs Esc and the arrows.
+
+`remote.terminal.paste` takes `{leafId, uploads}` (1 to 10 upload ids) and bracketed-pastes their shell-quoted paths, followed by a space, into the pane, which is what dropping files on a desktop terminal does. Agent CLIs take a pasted image path as an attached image; the terminal files live under the cache so their paths need no quoting.
 
 ### Companion commands
 

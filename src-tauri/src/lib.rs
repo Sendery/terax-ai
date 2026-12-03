@@ -500,6 +500,7 @@ pub fn run() {
             remote::remote_device_revoke,
             remote::remote_device_set_write,
             remote::remote_upload_read,
+            remote::remote_upload_path,
             remote::remote_media_put,
             remote::remote_peer_pair,
             remote::remote_peer_list,

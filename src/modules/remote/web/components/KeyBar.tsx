@@ -38,7 +38,7 @@ export function KeyBar({ disabled, ctrl, onCtrl, onKey }: Props) {
         </div>
       ) : null}
       <div className="r-keys" role="toolbar" aria-label="Terminal keys">
-        {MAIN_KEYS.slice(0, 2).map(({ key, label, name }) => (
+        {MAIN_KEYS.slice(0, 3).map(({ key, label, name }) => (
           <button
             key={key}
             type="button"
@@ -58,7 +58,7 @@ export function KeyBar({ disabled, ctrl, onCtrl, onKey }: Props) {
         >
           ctrl
         </button>
-        {MAIN_KEYS.slice(2).map(({ key, label, name }) => (
+        {MAIN_KEYS.slice(3).map(({ key, label, name }) => (
           <button
             key={key}
             type="button"

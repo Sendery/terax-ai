@@ -4,6 +4,7 @@ import {
   isIconName,
 } from "@/modules/remote/web/components/Icon";
 import { colorValue } from "@/modules/remote/web/lib/colors";
+import { useLongPress } from "@/modules/remote/web/lib/hooks";
 import { useShell } from "@/modules/remote/web/shell";
 import type { CSSProperties, ReactNode } from "react";
 
@@ -16,6 +17,8 @@ type Props = {
   actions?: ReactNode;
   /** Makes the title a button, with a chevron, that opens this. */
   onTitle?: { label: string; run: () => void };
+  /** Holding the tile and title opens this (a terminal's tab settings). */
+  onHold?: { label: string; run: () => void } | null;
 };
 
 /** The header every view draws: back, a tile, title and status, actions. */
@@ -26,7 +29,9 @@ export function ViewHeader({
   back,
   actions,
   onTitle,
+  onHold,
 }: Props) {
+  const hold = useLongPress(() => onHold?.run());
   const text = (
     <>
       <span className="r-header-title">
@@ -54,8 +59,35 @@ export function ViewHeader({
           <Icon name="back" size={20} />
         </button>
       ) : null}
-      {tile ?? <DesktopTile />}
-      {onTitle ? (
+      {onHold ? (
+        // biome-ignore lint/a11y/useSemanticElements: a long press, not a tap, opens it; a button would take the tap.
+        <div
+          className="r-header-hold"
+          role="button"
+          tabIndex={0}
+          aria-label={onHold.label}
+          aria-haspopup="dialog"
+          onPointerDown={hold.onPointerDown}
+          onPointerMove={hold.onPointerMove}
+          onPointerUp={hold.onPointerUp}
+          onPointerCancel={hold.onPointerCancel}
+          onPointerLeave={hold.onPointerLeave}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            if (!hold.consumed()) onHold.run();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === "ContextMenu")
+              onHold.run();
+          }}
+        >
+          {tile ?? <DesktopTile />}
+          <div className="r-header-text">{text}</div>
+        </div>
+      ) : (
+        (tile ?? <DesktopTile />)
+      )}
+      {onHold ? null : onTitle ? (
         <button
           type="button"
           className="r-header-text r-header-button"

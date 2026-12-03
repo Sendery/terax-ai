@@ -61,6 +61,7 @@ export const REMOTE_ONLY_COMMANDS = [
   "remote.reader.progress",
   "remote.reader.delete",
   "remote.terminal.attach",
+  "remote.terminal.paste",
 ] as const;
 
 export const REMOTE_READ_DEFAULT_LINES = 200;
@@ -117,6 +118,7 @@ export const REMOTE_WRITE_COMMANDS: readonly RemoteCommand[] = [
   "remote.reader.prepare",
   "remote.reader.progress",
   "remote.reader.delete",
+  "remote.terminal.paste",
 ];
 
 /* ------------------------------------------------------------------------ */
@@ -126,6 +128,9 @@ export const REMOTE_WRITE_COMMANDS: readonly RemoteCommand[] = [
 /*   POST /api/upload            raw body, Content-Type image/png|jpeg|webp */
 /*                               |gif or audio/wav, at most 16 MiB; needs a  */
 /*                               write device. Answers RemoteUpload.        */
+/*                               With X-Terax-File-Name (percent-encoded)   */
+/*                               any type is kept under that name, for      */
+/*                               remote.terminal.paste.                     */
 /*   GET  /api/media/<mediaId>   audio/wav the desktop rendered for the     */
 /*                               phone (remote.voice.speak).                */
 /*   GET  /api/reader/<docId>/<voiceKey>/<segmentKey>.wav                   */
@@ -142,7 +147,21 @@ export type RemoteUpload = {
   uploadId: string;
   mime: string;
   bytes: number;
+  /** The name the desktop kept a terminal file under. */
+  name?: string;
 };
+
+/** Makes an upload a named file of any type, for a terminal. */
+export const REMOTE_FILE_NAME_HEADER = "X-Terax-File-Name";
+
+export const REMOTE_PASTE_MAX_FILES = 10;
+
+/**
+ * remote.terminal.paste: uploaded files pasted into a pane as shell-quoted
+ * paths, the way dropping files on a desktop terminal does. Agent CLIs take
+ * an image path pasted this way as an attached image.
+ */
+export type RemotePastePayload = { leafId: number; uploads: string[] };
 
 /* ----------------------------- Tabs (remote.tabs) ----------------------- */
 

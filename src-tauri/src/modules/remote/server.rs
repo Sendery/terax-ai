@@ -88,7 +88,7 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
         // Speaking renders audio for the phone; nothing plays on the desktop.
         "remote.voice.speak" => (EVENT_REMOTE_COMMAND, false),
         "remote.reader.list" | "remote.reader.document" => (EVENT_REMOTE_COMMAND, false),
-        "remote.terminal.input" => (EVENT_REMOTE_COMMAND, true),
+        "remote.terminal.input" | "remote.terminal.paste" => (EVENT_REMOTE_COMMAND, true),
         "remote.chat.send" | "remote.chat.configure" => (EVENT_REMOTE_COMMAND, true),
         "remote.chat.approve" | "remote.chat.stop" => (EVENT_REMOTE_COMMAND, true),
         "remote.chat.new" | "remote.chat.switch" => (EVENT_REMOTE_COMMAND, true),
@@ -733,6 +733,9 @@ fn upload(app: &AppHandle, device: &devices::Device, request: &Request) -> Respo
     if !device.write {
         return Response::error(403, "read_only", "This device is paired as read-only");
     }
+    if let Some(raw) = request.header(files::FILE_NAME_HEADER) {
+        return upload_file(raw, request);
+    }
     let ext = match files::validate_upload(request.header("content-type"), &request.body) {
         Ok(ext) => ext,
         Err(err) => {
@@ -749,6 +752,35 @@ fn upload(app: &AppHandle, device: &devices::Device, request: &Request) -> Respo
         Err(err) => {
             log::warn!("remote: could not store an upload: {err}");
             Response::error(500, "storage_error", "Could not store the upload")
+        }
+    }
+}
+
+/// A file for a terminal, of any type: the phone names it, the desktop pastes
+/// its path. A device that may type could write the same bytes anyway.
+fn upload_file(raw_name: &str, request: &Request) -> Response {
+    let Some(name) = files::file_name_from_header(raw_name) else {
+        return Response::error(400, "invalid_name", "The file name is not valid");
+    };
+    let stored = host::files_root()
+        .map_err(files::UploadError::Storage)
+        .and_then(|root| files::store_file(&root, &name, &request.body));
+    match stored {
+        Ok(id) => Response::json(
+            200,
+            &json!({
+                "uploadId": id,
+                "name": name,
+                "mime": request.header("content-type").unwrap_or("application/octet-stream"),
+                "bytes": request.body.len(),
+            }),
+        ),
+        Err(err) => {
+            if let files::UploadError::Storage(message) = &err {
+                log::warn!("remote: could not store a terminal file: {message}");
+            }
+            let (status, code, message) = err.describe();
+            Response::error(status, code, message)
         }
     }
 }
@@ -865,6 +897,7 @@ mod tests {
             "remote.reader.prepare",
             "remote.reader.progress",
             "remote.reader.delete",
+            "remote.terminal.paste",
         ] {
             let route = classify_command(command).unwrap_or_else(|| panic!("{command} must be allowed"));
             assert!(route.write, "{command}");

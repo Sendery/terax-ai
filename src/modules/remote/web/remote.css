@@ -2414,3 +2414,106 @@ fieldset.r-fieldset {
   padding: 8px 12px 8px 16px;
   background: color-mix(in srgb, var(--r-err) 8%, transparent);
 }
+
+/* ------------------------------------------------------ pane identity glyph */
+/* The Agent Flow node's tile (.flow-glyph), small: same mark, same colour.   */
+
+.r-glyph {
+  --r-glyph-c: var(--r-glyph, #397ea6);
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1.5px solid var(--r-glyph-c);
+  border-radius: 11px 11px 11px 5px;
+  transform: rotate(-12deg);
+  background: linear-gradient(
+    140deg,
+    color-mix(in oklab, var(--r-glyph-c) 35%, var(--r-panel)),
+    var(--r-panel)
+  );
+  color: color-mix(in oklab, var(--r-glyph-c) 73%, var(--r-text));
+  box-shadow: 0 0 10px color-mix(in oklab, var(--r-glyph-c) 22%, transparent);
+}
+
+.dark .r-glyph {
+  --r-glyph-c: var(--r-glyph, #86c4eb);
+}
+
+.r-glyph-mark {
+  display: grid;
+  transform: rotate(12deg);
+}
+
+.r-glyph[data-size="sm"] {
+  width: 20px;
+  height: 20px;
+  border-width: 1.25px;
+  border-radius: 7px 7px 7px 3px;
+  box-shadow: none;
+}
+
+/* -------------------------------------------------------------- tab sheet */
+
+.r-tab-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.r-swatches {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.r-swatch {
+  width: 34px;
+  height: 34px;
+  min-height: 34px !important;
+  padding: 0 !important;
+  border: 2px solid transparent !important;
+  border-radius: 50% !important;
+  background: var(--r-swatch) !important;
+  box-shadow: inset 0 0 0 2px var(--r-panel);
+}
+
+.r-swatch-none {
+  display: grid;
+  place-items: center;
+  border-color: var(--r-line) !important;
+  background: var(--r-raised) !important;
+  color: var(--r-muted);
+}
+
+.r-swatch[aria-pressed="true"] {
+  border-color: var(--r-text) !important;
+}
+
+.r-danger-text {
+  color: var(--r-err) !important;
+}
+
+.r-header-hold {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  border-radius: 10px;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.r-header-hold:active {
+  background: var(--r-raised);
+}
+
+.r-term-attach {
+  flex: none;
+}

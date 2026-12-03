@@ -131,6 +131,18 @@ describe("remote api client", () => {
     });
   });
 
+  it("names a file for a terminal in a percent-encoded header", async () => {
+    const fetchImpl = respond(200, { uploadId: "e".repeat(32) });
+    const api = createRemoteApi(TOKEN, fetchImpl);
+    await api.upload(new Blob(["%PDF"]), "application/pdf", "Plan Q3 ñ.pdf");
+
+    const [, init] = vi.mocked(fetchImpl).mock.calls[0];
+    expect(init?.headers).toMatchObject({
+      "Content-Type": "application/pdf",
+      "X-Terax-File-Name": "Plan%20Q3%20%C3%B1.pdf",
+    });
+  });
+
   it("also accepts an upload answer inside the command envelope", async () => {
     const api = createRemoteApi(
       TOKEN,

@@ -1,3 +1,4 @@
+import type { NativeKeyEvent } from "@/modules/terminal/gl/engineSession";
 import type { NativeBlockInput } from "@/modules/terminal/gl/nativeBlockInput";
 export type NativeLeaf = {
   readonly submissionIdentity?: object;
@@ -23,6 +24,7 @@ export type NativeLeaf = {
   write: (text: string) => boolean;
   writeOwned?: (text: string, current?: () => boolean) => Promise<void>;
   encodeShiftEnter?: () => Promise<string>;
+  encodeKey?: (event: NativeKeyEvent) => Promise<string>;
   readText?: (maxLines?: number) => Promise<string | null>;
   paste: (text: string) => Promise<void>;
   submit: (
