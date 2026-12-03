@@ -36,6 +36,10 @@ pub struct RemoteState {
     inner: Mutex<Inner>,
     /// Serialises tunnel restarts so the last allow list always wins.
     restart: Mutex<()>,
+    /// The generation of the device store last written to disk. Writes happen
+    /// outside `inner`, so a slow disk stalls only the writer, never every
+    /// request; this keeps an older snapshot from landing over a newer one.
+    saved: Mutex<u64>,
 }
 
 #[derive(Default)]
@@ -49,6 +53,14 @@ struct Inner {
     error: Option<String>,
     /// Sessions each device attached; cleared whenever the bridge stops.
     grants: grants::Grants,
+    /// Bumped by every change to `config` that must reach the disk.
+    config_gen: u64,
+}
+
+/// A copy of the device store to write once the lock is released.
+struct ConfigSnapshot {
+    generation: u64,
+    config: devices::Config,
 }
 
 struct Running {
@@ -162,6 +174,29 @@ fn loaded<'a>(inner: &'a mut Inner, paths: &Paths) -> &'a mut devices::Config {
         .get_or_insert_with(|| devices::load(&paths.config))
 }
 
+/// Takes a snapshot of the device store after a change, under the lock.
+fn snapshot(inner: &mut Inner, paths: &Paths) -> ConfigSnapshot {
+    inner.config_gen += 1;
+    ConfigSnapshot {
+        generation: inner.config_gen,
+        config: loaded(inner, paths).clone(),
+    }
+}
+
+/// Writes a snapshot of the device store, never while `inner` is held: a
+/// slow or stuck write (a full disk, a busy volume) then delays only this
+/// caller, not every request of the bridge. A snapshot older than the one on
+/// disk is dropped, since the newer one already holds its change.
+fn persist(state: &RemoteState, paths: &Paths, snapshot: ConfigSnapshot) -> Result<(), String> {
+    let mut saved = state.saved.lock().unwrap_or_else(|p| p.into_inner());
+    if snapshot.generation <= *saved {
+        return Ok(());
+    }
+    devices::save(&paths.config, &snapshot.config)?;
+    *saved = snapshot.generation;
+    Ok(())
+}
+
 /// The machine's own name, which is how a phone tells its desktops apart.
 fn hostname() -> Option<String> {
     let mut buf = [0_u8; 256];
@@ -265,12 +300,11 @@ pub fn set_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
         if !enabled {
             guard.error = None;
         }
-        let config = loaded(&mut guard, &paths);
-        config.enabled = enabled;
-        config.clone()
+        loaded(&mut guard, &paths).enabled = enabled;
+        snapshot(&mut guard, &paths)
     };
     create_private_dir(&paths.dir)?;
-    devices::save(&paths.config, &snapshot)
+    persist(&state, &paths, snapshot)
 }
 
 fn start(app: &AppHandle, paths: &Paths) -> Result<(), String> {
@@ -558,7 +592,6 @@ pub(super) fn complete_pairing(
     let (device, token) =
         devices::enroll(&mut next, name, client_key, kind, app_version, now_ms())
             .map_err(PairError::Rejected)?;
-    devices::save(&paths.config, &next).map_err(PairError::Storage)?;
     for replaced in config
         .devices
         .iter()
@@ -567,9 +600,15 @@ pub(super) fn complete_pairing(
         inner.grants.revoke_device(&replaced.id);
     }
     *config = next;
-
+    let saved = snapshot(inner, &paths);
     let finished = inner.pairing.take();
     drop(guard);
+    if let Err(err) = persist(&state, &paths, saved) {
+        // The device stays enrolled in memory, but its token never reaches
+        // the phone, so it cannot be used; pairing again replaces it.
+        drop(finished);
+        return Err(PairError::Storage(err));
+    }
     finish_pairing(app.clone(), paths, finished);
     Ok(Paired {
         device_id: device.id,
@@ -597,19 +636,28 @@ fn finish_pairing(app: AppHandle, paths: Paths, finished: Option<Pairing>) {
 pub(super) fn authenticate(app: &AppHandle, token: &str) -> Option<devices::Device> {
     let paths = resolve_paths(app).ok()?;
     let state = app.state::<RemoteState>();
-    let mut guard = lock(&state);
-    let inner = &mut *guard;
-    inner.running.as_ref()?;
-    let config = inner
-        .config
-        .get_or_insert_with(|| devices::load(&paths.config));
-    let index = devices::find_by_token(&config.devices, token)?;
-    let now = now_ms();
-    if now.saturating_sub(config.devices[index].last_seen_at_ms) > LAST_SEEN_GRANULARITY_MS {
-        config.devices[index].last_seen_at_ms = now;
-        let _ = devices::save(&paths.config, config);
+    let (device, seen) = {
+        let mut guard = lock(&state);
+        let inner = &mut *guard;
+        inner.running.as_ref()?;
+        let config = loaded(inner, &paths);
+        let index = devices::find_by_token(&config.devices, token)?;
+        let now = now_ms();
+        let stale =
+            now.saturating_sub(config.devices[index].last_seen_at_ms) > LAST_SEEN_GRANULARITY_MS;
+        if stale {
+            config.devices[index].last_seen_at_ms = now;
+        }
+        let device = config.devices[index].clone();
+        (device, stale.then(|| snapshot(inner, &paths)))
+    };
+    // Last seen is a hint for Settings; losing one write is harmless.
+    if let Some(seen) = seen {
+        if let Err(err) = persist(&state, &paths, seen) {
+            log::warn!("remote: could not record when a device was last seen: {err}");
+        }
     }
-    Some(config.devices[index].clone())
+    Some(device)
 }
 
 /// Keeps the version a device reported in its hello, so Settings can say
@@ -621,13 +669,13 @@ pub(super) fn record_app_version(app: &AppHandle, device_id: &str, version: &str
     let state = app.state::<RemoteState>();
     let changed = {
         let mut guard = lock(&state);
-        let config = guard
-            .config
-            .get_or_insert_with(|| devices::load(&paths.config));
-        devices::record_version(config, device_id, version)
-            && devices::save(&paths.config, config).is_ok()
+        let config = loaded(&mut guard, &paths);
+        devices::record_version(config, device_id, version).then(|| snapshot(&mut guard, &paths))
     };
-    if changed {
+    if let Some(changed) = changed {
+        if let Err(err) = persist(&state, &paths, changed) {
+            log::warn!("remote: could not record a device's version: {err}");
+        }
         let _ = app.emit(EVENT_CHANGED, ());
     }
 }
@@ -715,13 +763,15 @@ fn update_devices(
     change: impl FnOnce(&mut devices::Config) -> Result<(), String>,
 ) -> Result<(), String> {
     let state = app.state::<RemoteState>();
-    let mut guard = lock(&state);
-    let config = loaded(&mut guard, paths);
-    let mut next = config.clone();
-    change(&mut next)?;
-    devices::save(&paths.config, &next)?;
-    *config = next;
-    Ok(())
+    let saved = {
+        let mut guard = lock(&state);
+        let config = loaded(&mut guard, paths);
+        let mut next = config.clone();
+        change(&mut next)?;
+        *config = next;
+        snapshot(&mut guard, paths)
+    };
+    persist(&state, paths, saved)
 }
 
 pub fn revoke(app: &AppHandle, id: &str) -> Result<(), String> {
@@ -907,6 +957,17 @@ fn test_peer_from_file(app: &AppHandle) {
     }
 }
 
+/// Stops this profile's tailcat children from their pid registries alone,
+/// without any lock of the bridge or the peers: the last resort of a process
+/// that must exit although its exit path did not finish.
+pub fn stop_tunnels_now() {
+    let Some(root) = crate::modules::profile::cache_root() else {
+        return;
+    };
+    sidecar::stop_registered_now(&sidecar::pid_file(&root.join("remote.sock")));
+    sidecar::stop_registered_now(&root.join(super::peers::FORWARD_PIDS_FILE));
+}
+
 pub fn shutdown(app: &AppHandle) {
     if app.try_state::<RemoteState>().is_some() {
         stop(app);
@@ -916,6 +977,55 @@ pub fn shutdown(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_paths(name: &str) -> Paths {
+        let dir = std::env::temp_dir().join(format!("terax-remote-host-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Paths {
+            config: dir.join("remote.json"),
+            key: dir.join("server.private.json"),
+            socket: dir.join("remote.sock"),
+            dir,
+        }
+    }
+
+    #[test]
+    fn an_older_device_store_snapshot_never_lands_over_a_newer_one() {
+        let paths = test_paths("persist");
+        let state = RemoteState::default();
+        let (older, newer) = {
+            let mut guard = lock(&state);
+            loaded(&mut guard, &paths).desktop_name = "older".into();
+            let older = snapshot(&mut guard, &paths);
+            loaded(&mut guard, &paths).desktop_name = "newer".into();
+            (older, snapshot(&mut guard, &paths))
+        };
+        // The newer writer got there first; the older one is dropped.
+        persist(&state, &paths, newer).unwrap();
+        persist(&state, &paths, older).unwrap();
+        assert_eq!(devices::load(&paths.config).desktop_name, "newer");
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    #[test]
+    fn the_device_store_is_written_without_holding_the_bridge_lock() {
+        let paths = test_paths("unlocked");
+        let state = RemoteState::default();
+        let pending = {
+            let mut guard = lock(&state);
+            loaded(&mut guard, &paths).enabled = true;
+            snapshot(&mut guard, &paths)
+        };
+        // A writer stuck on the disk holds only the save gate: requests that
+        // need the bridge state still get it.
+        let gate = state.saved.lock().unwrap();
+        assert!(state.inner.try_lock().is_ok());
+        drop(gate);
+        persist(&state, &paths, pending).unwrap();
+        assert!(devices::load(&paths.config).enabled);
+        let _ = fs::remove_dir_all(&paths.dir);
+    }
 
     #[test]
     fn the_pairing_payload_survives_an_awkward_desktop_name() {

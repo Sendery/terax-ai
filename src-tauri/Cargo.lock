@@ -5019,6 +5019,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shared_child",
+ "signal-hook",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",

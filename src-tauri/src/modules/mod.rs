@@ -4,6 +4,7 @@ pub mod agent_flow;
 pub mod agentdigest;
 pub mod agentsessions;
 pub mod capture;
+pub mod exit_signals;
 pub mod fs;
 pub mod git;
 pub mod history;

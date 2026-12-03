@@ -1,7 +1,7 @@
 pub mod modules;
 
 use modules::{
-    agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, fs, git, history, lsp, mcp, net, notify,
+    agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, exit_signals, fs, git, history, lsp, mcp, net, notify,
     oauth, pi,
     pisessions, privacy, profile,
     pty, reader, remote, scheduler, secrets, shell, slotmonit, tts, waker, workspace,
@@ -334,6 +334,7 @@ pub fn run() {
                 log::warn!("pi bridge failed to start: {err}");
             }
             remote::autostart(_app.handle());
+            exit_signals::install(_app.handle().clone());
             if pty::gterm::lab_autorun_requested() {
                 if let Err(err) = show_terminal_lab_window(_app.handle()) {
                     log::warn!("terminal lab autorun could not open its window: {err}");

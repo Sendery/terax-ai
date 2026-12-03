@@ -96,7 +96,7 @@ static REAPED: std::sync::Once = std::sync::Once::new();
 static REAPED_FORWARDS: std::sync::Once = std::sync::Once::new();
 
 /// Where the tunnels of this profile record their process ids. A Terax that
-/// dies without running its exit path (a crash, a SIGTERM) cannot stop its
+/// dies without running its exit path (a crash, a SIGKILL) cannot stop its
 /// children, and a leftover `serve` with the same key fights the next one for
 /// the same identity at the relay; the next start reaps them from here.
 pub fn pid_file(socket: &Path) -> PathBuf {
@@ -167,6 +167,19 @@ pub fn reap_forward_orphans_once(file: &Path) {
 
 fn reap_orphans(file: &Path) {
     let _guard = PID_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
+    stop_listed(file);
+    let _ = std::fs::remove_file(file);
+}
+
+/// Stops every tailcat a registry lists, for a process about to exit without
+/// its normal exit path. It never waits for the registry lock, which a stuck
+/// thread may hold, and leaves the file for the next start to check again.
+pub fn stop_registered_now(file: &Path) {
+    let _guard = PID_REGISTRY.try_lock();
+    stop_listed(file);
+}
+
+fn stop_listed(file: &Path) {
     for pid in read_pids(file) {
         let Ok(raw) = i32::try_from(pid) else {
             continue;
@@ -179,7 +192,6 @@ fn reap_orphans(file: &Path) {
             }
         }
     }
-    let _ = std::fs::remove_file(file);
 }
 
 pub fn resolve_tailcat() -> Option<PathBuf> {

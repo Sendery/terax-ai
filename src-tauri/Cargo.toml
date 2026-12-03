@@ -71,6 +71,8 @@ tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# Already in the tree (through shared_child's sigchld); lets a signal stop Terax through its exit path.
+signal-hook = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = [

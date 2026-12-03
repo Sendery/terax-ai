@@ -458,3 +458,9 @@ pub fn shutdown(app: &AppHandle) {
     peer_platform::shutdown_peers(app);
     platform::shutdown(app);
 }
+
+/// See `host::stop_tunnels_now`.
+#[cfg(unix)]
+pub fn stop_tunnels_now() {
+    host::stop_tunnels_now();
+}

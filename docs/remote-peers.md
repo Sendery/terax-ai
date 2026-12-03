@@ -281,7 +281,8 @@ pane).
   start-up: an unused peer costs no process. A connected peer runs one
   `tailcat forward --key=client.key <address> <port>:80` on a free loopback
   port, recorded in `<cache>/remote-peer-tailcat.pids` so a crashed run's
-  forwards are reaped on the next connect. A supervisor thread restarts a
+  forwards are reaped on the next connect (a quit or a SIGTERM stops them on
+  the way out; see "No tailcat outlives Terax" in `remote-access.md`). A supervisor thread restarts a
   forward that died (2 s, 4 s … 60 s backoff), says hello (`GET /api/hello`)
   whenever the peer has been silent for 15 s, and restarts a forward after
   three silent requests once its 20 s grace has passed, as `ForwardPool.kt`

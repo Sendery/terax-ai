@@ -362,6 +362,10 @@ struct Paths {
     pids: PathBuf,
 }
 
+/// Where the forwards to desktop peers record their tailcat pids, in the
+/// profile's cache root.
+pub(super) const FORWARD_PIDS_FILE: &str = "remote-peer-tailcat.pids";
+
 fn resolve_paths(app: &AppHandle) -> Result<Paths, PeerError> {
     let dir = app
         .path()
@@ -370,7 +374,7 @@ fn resolve_paths(app: &AppHandle) -> Result<Paths, PeerError> {
         .join("remote");
     let pids = crate::modules::profile::cache_root()
         .ok_or_else(|| PeerError::new("storage", "Unable to resolve the cache directory"))?
-        .join("remote-peer-tailcat.pids");
+        .join(FORWARD_PIDS_FILE);
     Ok(Paths {
         store: dir.join("peers.json"),
         key: dir.join("client.key"),
