@@ -23,7 +23,6 @@ import {
   verticalListSortingStrategy,
 } from "@/modules/dnd";
 import {
-  ConnectPeerDialog,
   RemotePeerSection,
   activePeer,
   useRemotePeers,
@@ -106,7 +105,6 @@ export function SpaceSwitcher({
   const shortcut = useShortcutLabel("space.overview");
   const remote = useRemotePeers(activePeer);
   const leaveRemote = useRemotePeers((s) => s.leave);
-  const [connectOpen, setConnectOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [active, setActiveDrag] = useState<ActiveDrag>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() =>
@@ -191,7 +189,6 @@ export function SpaceSwitcher({
   if (!current) return null;
 
   return (
-    <>
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <button
@@ -282,7 +279,7 @@ export function SpaceSwitcher({
             ) : null}
           </DragOverlay>
         </DndContext>
-        <RemotePeerSection onSelected={() => onOpenChange(false)} />
+        <RemotePeerSection open={open} onSelected={() => onOpenChange(false)} />
         <div className="mt-1.5 border-t border-border/60 pt-1.5">
           <button
             type="button"
@@ -292,26 +289,9 @@ export function SpaceSwitcher({
             <HugeiconsIcon icon={PlusSignIcon} size={14} strokeWidth={1.75} />
             <span className="flex-1">New space</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              onOpenChange(false);
-              setConnectOpen(true);
-            }}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-          >
-            <HugeiconsIcon
-              icon={ComputerTerminal02Icon}
-              size={14}
-              strokeWidth={1.75}
-            />
-            <span className="flex-1">Connect a remote Terax…</span>
-          </button>
         </div>
       </PopoverContent>
     </Popover>
-    <ConnectPeerDialog open={connectOpen} onOpenChange={setConnectOpen} />
-    </>
   );
 }
 

@@ -32,7 +32,14 @@ type State = {
   notice: PeerError | null;
   /** Bumped to poll at once after an action changed the host. */
   refreshTick: number;
+  /**
+   * A tab or host space asked for before the peer's tabs arrived, as when a
+   * tab is picked in the Spaces menu; the next `remote.tabs` shows it.
+   */
+  pending: PendingView | null;
   reset: (peerId: string | null) => void;
+  /** Shows that tab or host space of the peer once its tabs are known. */
+  want: (pending: PendingView) => void;
   setResult: (result: RemoteTabsResult) => void;
   setError: (error: PeerError | null) => void;
   selectSpace: (spaceId: string) => void;
@@ -40,6 +47,12 @@ type State = {
   focusLeaf: (leafId: number) => void;
   setNotice: (notice: PeerError | null) => void;
   refresh: () => void;
+};
+
+export type PendingView = {
+  peerId: string;
+  tabId?: number;
+  spaceId?: string;
 };
 
 const empty = {
@@ -55,16 +68,44 @@ export const useRemoteView = create<State>((set, get) => ({
   peerId: null,
   ...empty,
   refreshTick: 0,
+  pending: null,
 
   reset: (peerId) => {
     if (get().peerId === peerId) return;
-    set({ peerId, ...empty });
+    const pending = get().pending;
+    set({
+      peerId,
+      ...empty,
+      pending: pending && pending.peerId === peerId ? pending : null,
+    });
+  },
+
+  want: (pending) => {
+    const state = get();
+    const shown = useRemotePeers.getState().activePeerId === pending.peerId;
+    if (shown && state.peerId === pending.peerId && state.result) {
+      if (pending.tabId !== undefined) state.selectTab(pending.tabId);
+      else if (pending.spaceId !== undefined) state.selectSpace(pending.spaceId);
+      set({ pending: null });
+      return;
+    }
+    set({ pending });
   },
 
   setResult: (result) => {
-    const spaceId = pickSpace(result, get().spaceId);
+    const pending = get().pending;
+    const wanted =
+      pending && pending.peerId === get().peerId ? pending : null;
+    const wantedTab =
+      wanted?.tabId !== undefined
+        ? result.tabs.find((tab) => tab.tabId === wanted.tabId)
+        : undefined;
+    const spaceId = pickSpace(
+      result,
+      wantedTab?.spaceId ?? wanted?.spaceId ?? get().spaceId,
+    );
     const tabs = tabsInSpace(result, spaceId);
-    const tabId = pickTab(tabs, get().tabId);
+    const tabId = pickTab(tabs, wantedTab?.tabId ?? get().tabId);
     const tab = tabs.find((t) => t.tabId === tabId);
     set({
       result,
@@ -72,6 +113,7 @@ export const useRemoteView = create<State>((set, get) => ({
       spaceId,
       tabId,
       leafId: tab ? pickLeaf(tab, get().leafId) : null,
+      pending: wanted ? null : pending,
     });
   },
 

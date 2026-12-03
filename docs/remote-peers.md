@@ -15,7 +15,8 @@ splitting and closing terminals and tabs run on the host.
 
 1. On the host: Settings > Remote access > **Show a pairing code**, then
    **Copy as text** (`terax://pair?v=1&a=<address>&c=<code>&n=<name>`).
-2. On the client: Spaces menu > **Connect a remote Terax…**, paste the text,
+2. On the client: Spaces menu > **Remote** > **Connect a remote Terax…** (or
+   the **+** beside **Remote**), paste the text in the form that opens there,
    give it a name. The client creates its tailcat client key
    (`tailcat genkey --client`), runs `tailcat forward` to the pairing address
    and posts `/api/pair` with `kind: "desktop"`, exactly as the Android app
@@ -55,7 +56,7 @@ another version.
 | Host | `remote.terminal.attach`, the output log and snapshots, `/api/terminal/<session>/stream` and `/input`, registry write commands for tabs and terminals | `src-tauri/src/modules/remote/server.rs`, `src-tauri/src/modules/pty/engine/stream.rs` and `vt_snapshot.rs` (the tap), `src-tauri/src/modules/pty/peer.rs`, `src/modules/remote/lib/` |
 | Both | The record format of the stream | `src-tauri/src/modules/pty/wire.rs` |
 | Client | Peer store, client key, one `tailcat forward` per peer, proxy commands, replica streams and input | `src-tauri/src/modules/remote/peers.rs`, `src-tauri/src/modules/pty/replica.rs` |
-| Client | Remote spaces in the Spaces menu, the connect dialog, the remote workspace (tab strip, pane tree, terminals) | `src/modules/remote-peer/`, `src/modules/spaces/SpaceSwitcher.tsx`, `src/modules/terminal/gl/engineSession.ts` (`openReplica`) |
+| Client | Remote spaces in the Spaces menu, the connect form, the remote workspace (tab strip, pane tree, terminals) | `src/modules/remote-peer/`, `src/modules/spaces/SpaceSwitcher.tsx`, `src/modules/terminal/gl/engineSession.ts` (`openReplica`) |
 
 The contract is in `src/modules/remote/lib/protocol.ts` (section "Desktop
 peers").
@@ -304,10 +305,17 @@ without **Can type**.
 
 ### The remote workspace
 
-- The remote peers are listed under a **Remote** group of the Spaces menu, with
-  a status dot (connected, connecting, offline, revoked), their colour, and a
-  context menu: Rename, Color, Connect or Disconnect, Remove. **Connect a remote
-  Terax…** sits under **New space**.
+- The remote peers are listed under a **Remote** group of the Spaces menu,
+  shaped like the local spaces: each folds open on the host's tabs (grouped
+  under the host's space names when it has several; clicking a tab or a space
+  name shows the peer on it, the cross closes the tab on the host), with the
+  tab count, a status dot on its icon (connected, connecting, offline,
+  revoked) and its colour. Hovering a row shows Rename, New tab, More (Color,
+  Connect or Disconnect) and Remove, which asks for a second click; the context
+  menu holds the same actions. The tabs of an unfolded peer are listed with
+  `remote.tabs` every 3 s while the menu is open (`lib/peerTabs.ts`); the
+  shown peer's come from its live view. The group is always there, ending in
+  **Connect a remote Terax…**, which opens the pairing form in place.
 - Selecting one sets `activePeerId` in `useRemotePeers`, which is never
   persisted: the local spaces, their tabs and their stored state are untouched
   and stay mounted (hidden) underneath, and a restart opens the local spaces.
