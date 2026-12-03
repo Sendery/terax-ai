@@ -232,15 +232,16 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// The name a terminal file is stored under: the last path component, with
-/// anything but letters, digits, `.`, `-` and `_` replaced by `_`, no leading
-/// dot, and at most 96 characters with the extension kept. No spaces, so the
-/// pasted path needs no quoting.
+/// anything but ASCII letters, digits, `.`, `-` and `_` replaced by `_`, no
+/// leading dot, and at most 96 characters with the extension kept. Only
+/// characters the desktop's shell quoting leaves bare (`quoteShellPath`), so
+/// the pasted path needs no quoting; an accented letter would have it quoted.
 pub fn sanitize_file_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let cleaned: String = base
         .chars()
         .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
                 c
             } else {
                 '_'
@@ -490,7 +491,8 @@ mod tests {
     #[test]
     fn file_names_are_decoded_and_sanitized() {
         assert_eq!(file_name_from_header("photo%201.jpg").as_deref(), Some("photo_1.jpg"));
-        assert_eq!(file_name_from_header("%C3%B1and%C3%BA.txt").as_deref(), Some("ñandú.txt"));
+        assert_eq!(file_name_from_header("%C3%B1and%C3%BA.txt").as_deref(), Some("and_.txt"));
+        assert_eq!(file_name_from_header("Plan%20Q3%20%C3%B1.txt").as_deref(), Some("Plan_Q3__.txt"));
         assert_eq!(file_name_from_header("..%2F..%2Fetc%2Fpasswd").as_deref(), Some("passwd"));
         assert_eq!(file_name_from_header(".env").as_deref(), Some("env"));
         assert_eq!(file_name_from_header("a%2").as_deref(), None);

@@ -107,7 +107,7 @@ The tab and terminal writes pass `lib/peerCommands.ts` before the registry: the 
 
 `remote.terminal.input` takes `{leafId, text, submit?}` or `{leafId, key}`. Text is one line without control characters; `key` is one of a closed set of names (`enter`, `escape`, `tab`, `shift-tab`, `up`, `ctrl-c`, and so on). The desktop sends each one through the pane's own key encoder as the physical key (`lib/remoteKeys.ts`), so it follows the terminal's modes: a program that turned on the Kitty keyboard protocol, as Claude Code does, gets Shift+Tab as `CSI 9;2u` and not the legacy `CSI Z` it would not take. Only a pane that cannot encode keys gets the fixed bytes of `REMOTE_KEYS`. It exists because the registry's `terminal.send` refuses control characters by design, and a person at a terminal needs Esc and the arrows.
 
-`remote.terminal.paste` takes `{leafId, uploads}` (1 to 10 upload ids) and bracketed-pastes their shell-quoted paths, followed by a space, into the pane, which is what dropping files on a desktop terminal does. Agent CLIs take a pasted image path as an attached image; the terminal files live under the cache so their paths need no quoting.
+`remote.terminal.paste` takes `{leafId, uploads}` (1 to 10 upload ids) and bracketed-pastes their shell-quoted paths, followed by a space, into the pane, which is what dropping files on a desktop terminal does. Agent CLIs take a pasted image path as an attached image; the terminal files live under the cache with ASCII-only names (letters, digits, `.`, `-`, `_`), so their paths need no quoting.
 
 ### Companion commands
 
