@@ -85,7 +85,8 @@ export const useRemoteView = create<State>((set, get) => ({
     const shown = useRemotePeers.getState().activePeerId === pending.peerId;
     if (shown && state.peerId === pending.peerId && state.result) {
       if (pending.tabId !== undefined) state.selectTab(pending.tabId);
-      else if (pending.spaceId !== undefined) state.selectSpace(pending.spaceId);
+      else if (pending.spaceId !== undefined)
+        state.selectSpace(pending.spaceId);
       set({ pending: null });
       return;
     }
@@ -94,8 +95,7 @@ export const useRemoteView = create<State>((set, get) => ({
 
   setResult: (result) => {
     const pending = get().pending;
-    const wanted =
-      pending && pending.peerId === get().peerId ? pending : null;
+    const wanted = pending && pending.peerId === get().peerId ? pending : null;
     const wantedTab =
       wanted?.tabId !== undefined
         ? result.tabs.find((tab) => tab.tabId === wanted.tabId)
