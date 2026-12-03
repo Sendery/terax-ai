@@ -84,6 +84,13 @@ The client types instead.
 
 ## Attaching and the terminal routes
 
+0. If the host pane has not started (a restored tab not opened since on the
+   host), the attach is refused with "has not started yet". The client then
+   sends `remote.terminal.start {leafId}` once and attaches again after 0.4,
+   0.8, 1.5 and then every 2.5 s, showing "Starting the terminal on the
+   remote Terax…" (or, for a read-only device whose start is refused, that
+   the terminal shows once it starts there) instead of an error
+   (`lib/attachPane.ts`).
 1. The client sends `remote.terminal.attach {leafId}`. The host answers
    `{leafId, tabId, session, cols, rows}` for a public pane whose engine
    session has started, and Rust records a grant for that device and session

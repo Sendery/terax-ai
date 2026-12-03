@@ -7,7 +7,11 @@ import {
   payloadObject,
   type RemoteHandlers,
 } from "./commandKit";
-import type { RemoteTerminalAttachResult } from "./protocol";
+import {
+  type RemoteTerminalAttachResult,
+  type RemoteTerminalStartResult,
+  remoteNotStartedMessage,
+} from "./protocol";
 
 /**
  * What a desktop peer (docs/remote-peers.md) may do beyond a phone: attach a
@@ -24,6 +28,8 @@ export type PeerCommandDeps = {
     leafId: number,
   ) => { session: number; cols: number; rows: number } | null;
   callRegistry: (id: string, payload: unknown) => Promise<CommandResult>;
+  /** Spawns a restored tab's shells where it sits, without focusing it. */
+  warmTab: (tabId: number) => void;
 };
 
 type TerminalTab = Extract<Tab, { kind: "terminal" }>;
@@ -78,10 +84,11 @@ export function createPeerHandlers(deps: PeerCommandDeps): RemoteHandlers {
     const leafId = id(body.leafId, "leafId");
     const tab = paneTab(deps.getTabs(), leafId);
     if (tab.cold || !deps.isMounted(leafId))
-      fail("command_failed", `Terminal pane ${leafId} has not started yet`);
+      fail("command_failed", remoteNotStartedMessage(leafId));
     const engine = deps.engineOf(leafId);
-    if (!engine)
-      fail("command_failed", `Terminal pane ${leafId} has no engine session`);
+    // Mounted but still spawning: as good as not started for a client, which
+    // waits and attaches again.
+    if (!engine) fail("command_failed", remoteNotStartedMessage(leafId));
     return {
       leafId,
       tabId: tab.id,
@@ -91,8 +98,23 @@ export function createPeerHandlers(deps: PeerCommandDeps): RemoteHandlers {
     };
   }
 
+  /**
+   * Starts the shells of a restored tab nobody opened since, so a client can
+   * attach to it, without switching the desktop to that tab.
+   */
+  function start(payload: unknown): RemoteTerminalStartResult {
+    const body = payloadObject(payload);
+    only(body, ["leafId"]);
+    const leafId = id(body.leafId, "leafId");
+    const tab = paneTab(deps.getTabs(), leafId);
+    if (!tab.cold) return { leafId, tabId: tab.id, started: false };
+    deps.warmTab(tab.id);
+    return { leafId, tabId: tab.id, started: true };
+  }
+
   return {
     "remote.terminal.attach": attach,
+    "remote.terminal.start": start,
 
     "terminal.open": (payload) => {
       const body = payloadObject(payload);

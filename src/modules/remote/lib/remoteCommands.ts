@@ -18,6 +18,7 @@ import {
   REMOTE_READ_MAX_CHARS,
   REMOTE_READ_MAX_LINES,
   type RemoteTerminalScreen,
+  remoteNotStartedMessage,
 } from "./protocol";
 
 export type RemoteCommandDeps = {
@@ -249,7 +250,7 @@ export function createRemoteCommands(deps: RemoteCommandDeps) {
       );
     const tab = publicTerminalOf(deps.getTabs(), leafId);
     if (tab.cold || !deps.isMounted(leafId))
-      fail("command_failed", `Terminal pane ${leafId} has not started yet`);
+      fail("command_failed", remoteNotStartedMessage(leafId));
     const want = (lines as number | undefined) ?? REMOTE_READ_DEFAULT_LINES;
     const buffer = await deps.readBuffer(leafId, want);
     // The pane can turn private or close while the buffer is read.
@@ -279,7 +280,7 @@ export function createRemoteCommands(deps: RemoteCommandDeps) {
     const { leafId, data: plain } = encodeRemoteInput(payload);
     const tab = publicTerminalOf(deps.getTabs(), leafId);
     if (tab.cold || !deps.isMounted(leafId))
-      fail("command_failed", `Terminal pane ${leafId} has not started yet`);
+      fail("command_failed", remoteNotStartedMessage(leafId));
     await deps.whenReady(leafId);
     const key = (payload as RemoteInputPayload).key;
     const data = key ? (await deps.encodeKey(leafId, key)) || plain : plain;
@@ -294,7 +295,7 @@ export function createRemoteCommands(deps: RemoteCommandDeps) {
     const { leafId, uploads } = parsePastePayload(payload);
     const tab = publicTerminalOf(deps.getTabs(), leafId);
     if (tab.cold || !deps.isMounted(leafId))
-      fail("command_failed", `Terminal pane ${leafId} has not started yet`);
+      fail("command_failed", remoteNotStartedMessage(leafId));
     await deps.whenReady(leafId);
     let paths: string[];
     try {

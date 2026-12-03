@@ -83,6 +83,7 @@ Commands a device may send:
 | `terminal.focus` | yes | the app's command registry |
 | `terminal.open`, `terminal.split`, `terminal.close`, `tab.close`, `tab.focus`, `tab.rename`, `tab.setColor` | yes | `lib/peerCommands.ts`, then the app's command registry |
 | `remote.terminal.attach` | yes (the stream is unredacted) | `lib/peerCommands.ts` |
+| `remote.terminal.start` | yes (it starts a shell) | `lib/peerCommands.ts` |
 | `remote.agents` | no | the remote bridge |
 | `remote.flow.snapshot`, `remote.flow.trace` | no | the remote bridge |
 | `remote.terminal.input`, `remote.terminal.paste` | yes | the remote bridge |
@@ -102,6 +103,8 @@ Commands a device may send:
 `remote.flow.snapshot` wakes an on-demand Agent Flow source in the main window (`RemoteFlowSource`), which runs only while a phone has asked in the last 20 seconds and returns the detached window's snapshot without any run of a private shell. `remote.flow.trace` reads one transcript, and only for a session that snapshot already shows. On the phone the Agent Flow module runs unchanged; a small stand-in for Tauri's internals carries its one `invoke` (`agent_flow_trace`) to `remote.flow.trace`.
 
 The tab and terminal writes pass `lib/peerCommands.ts` before the registry: the pane or tab must exist and be a public terminal tab, `tab.close` needs an explicit `tabId` (the registry's default is the active tab), and `terminal.open` and `terminal.split` refuse a `command`, so none of them runs shell input. A device types through `remote.terminal.input` or `/api/terminal/<session>/input` instead. They are open to any device with **Can type**, phone or desktop, as the phone's own commands are.
+
+A pane of a restored tab nobody opened since has no shell yet: `remote.terminal.attach`, `remote.terminal.read`, `remote.terminal.input` and `remote.terminal.paste` refuse it with a message containing "has not started yet" (`REMOTE_NOT_STARTED_TEXT`, `isRemoteNotStarted` in `protocol.ts`). `remote.terminal.start {leafId}` starts that tab's shells where the tab sits, without switching the desktop to it, and answers `{leafId, tabId, started}` (`started` is false when it was already running). The phone's "Start it on the desktop" sends it, and a desktop peer sends it on its own when it opens such a pane.
 
 `remote.terminal.attach {leafId}` answers `{leafId, tabId, session, cols, rows}` for a public, started pane. As that answer passes, Rust records a grant for the device and the engine `session`; the two terminal routes accept only a granted session. A grant older than 10 seconds is confirmed again with the webview (the same attach) before it is used, so a pane that turned private or closed stops serving within seconds. Grants end when the device is removed or pairs again, when remote access is turned off, and when the session ends.
 

@@ -3,6 +3,8 @@ import type { PeerError } from "./native";
 
 export type ReplicaPhase =
   | "attaching"
+  /** The host pane has not started yet; attached as soon as it has. */
+  | "waiting"
   | "live"
   | "retrying"
   | "ended"
@@ -25,6 +27,9 @@ export type ReplicaEffect =
 
 export const MAX_REATTACH = 3;
 export const ENDED_MESSAGE = "This terminal has ended on the remote Terax.";
+export const STARTING_MESSAGE = "Starting the terminal on the remote Terax…";
+export const NOT_STARTED_MESSAGE =
+  "This terminal has not started on the remote Terax yet. It shows here once it starts there.";
 const UNSHARED_MESSAGE = "The remote Terax no longer shares this terminal.";
 
 export const INITIAL_REPLICA_STATE: ReplicaPaneState = {

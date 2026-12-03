@@ -37,6 +37,8 @@ type Params = {
   tabsRef: RefObject<Tab[]>;
   activeIdRef: RefObject<number | null>;
   terminalRefs: RefObject<Map<number, TerminalPaneHandle>>;
+  /** Spawns a restored tab's shells without focusing it. */
+  warmTab: (tabId: number) => void;
 };
 
 /**
@@ -48,6 +50,7 @@ export function useRemoteCommandBridge({
   tabsRef,
   activeIdRef,
   terminalRefs,
+  warmTab,
 }: Params): void {
   useEffect(() => {
     const commands = createRemoteCommands({
@@ -88,6 +91,7 @@ export function useRemoteCommandBridge({
       isMounted: (leafId) => terminalRefs.current.has(leafId),
       engineOf: leafEngine,
       callRegistry: callAppCommand,
+      warmTab,
     });
     let disposed = false;
     const unsub = listen<RemoteCommandEvent>(REMOTE_COMMAND_EVENT, (event) => {
@@ -105,5 +109,5 @@ export function useRemoteCommandBridge({
       disposed = true;
       void unsub.then((stop) => stop());
     };
-  }, [tabsRef, activeIdRef, terminalRefs]);
+  }, [tabsRef, activeIdRef, terminalRefs, warmTab]);
 }

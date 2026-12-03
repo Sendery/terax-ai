@@ -61,6 +61,7 @@ export const REMOTE_ONLY_COMMANDS = [
   "remote.reader.progress",
   "remote.reader.delete",
   "remote.terminal.attach",
+  "remote.terminal.start",
   "remote.terminal.paste",
 ] as const;
 
@@ -105,6 +106,8 @@ export const REMOTE_WRITE_COMMANDS: readonly RemoteCommand[] = [
   "remote.terminal.input",
   // Unredacted, unlike terminal.read: replicating a pane needs Can type.
   "remote.terminal.attach",
+  // Starts a shell on the desktop.
+  "remote.terminal.start",
   "remote.chat.send",
   "remote.chat.configure",
   "remote.chat.approve",
@@ -382,6 +385,36 @@ export type RemotePairRequest = {
   kind?: RemoteDeviceKind;
   /** The pairing app's version; absent from clients older than the exchange. */
   appVersion?: string;
+};
+
+/**
+ * What every refusal for a pane that has no shell yet says, a restored tab
+ * nobody opened since; `remote.terminal.start` starts it.
+ */
+export const REMOTE_NOT_STARTED_TEXT = "has not started yet";
+
+export function remoteNotStartedMessage(leafId: number): string {
+  return `Terminal pane ${leafId} ${REMOTE_NOT_STARTED_TEXT}`;
+}
+
+/** Whether a refusal is for a pane that has not started (see above). */
+export function isRemoteNotStarted(error: unknown): boolean {
+  const message =
+    typeof error === "object" && error !== null && "message" in error
+      ? (error as { message: unknown }).message
+      : null;
+  return (
+    typeof message === "string" && message.includes(REMOTE_NOT_STARTED_TEXT)
+  );
+}
+
+/** remote.terminal.start: starts a pane's shell without moving the desktop's focus. */
+export type RemoteTerminalStartPayload = { leafId: number };
+export type RemoteTerminalStartResult = {
+  leafId: number;
+  tabId: number;
+  /** False when it was already running. */
+  started: boolean;
 };
 
 /** remote.terminal.attach */

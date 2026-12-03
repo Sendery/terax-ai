@@ -29,6 +29,7 @@ import {
   RenderCapacityError,
 } from "@/modules/terminal/gl/renderCapacity";
 import { terminalCopyText } from "@/modules/terminal/lib/agentCopy";
+import { errorText, QuietOpenError } from "@/modules/terminal/lib/openErrors";
 import { isSecondaryClick, usesTerminalContextMenu } from "@/modules/terminal/lib/pointer";
 import { readTerminalClipboard } from "@/modules/terminal/lib/terminalClipboard";
 import {
@@ -115,8 +116,8 @@ export const NativeTerminalPane = forwardRef<
     const report = (cause: unknown) => {
       if (!disposed && cause instanceof RenderCapacityError)
         capacityError.current = true;
-      if (!disposed)
-        setError(cause instanceof Error ? cause.message : String(cause));
+      if (!disposed && !(cause instanceof QuietOpenError))
+        setError(errorText(cause));
     };
     setError(null);
     capacityError.current = false;
@@ -509,7 +510,7 @@ export const NativeTerminalPane = forwardRef<
         readTerminalClipboard,
         () => adapter.current === target,
       )
-      .catch((cause) => setError(String(cause)));
+      .catch((cause) => setError(errorText(cause)));
   };
   const onContextMenuCapture = (event: React.MouseEvent<HTMLDivElement>) => {
     if (replayContextMenu.current) {
@@ -570,7 +571,7 @@ export const NativeTerminalPane = forwardRef<
           metaKey,
         }),
       );
-    })().catch((cause) => setError(String(cause)));
+    })().catch((cause) => setError(errorText(cause)));
   };
   return (
     <TerminalContextMenu

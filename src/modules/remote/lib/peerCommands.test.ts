@@ -3,6 +3,7 @@ import type { Tab } from "@/modules/tabs";
 import { describe, expect, it, vi } from "vitest";
 import { runRemoteHandler } from "./commandKit";
 import { createPeerHandlers, type PeerCommandDeps } from "./peerCommands";
+import { isRemoteNotStarted, remoteNotStartedMessage } from "./protocol";
 
 function terminal(id: number, extra: Record<string, unknown> = {}): Tab {
   return {
@@ -44,13 +45,40 @@ function setup(overrides: Partial<PeerCommandDeps> = {}) {
     isMounted: () => true,
     engineOf: (leafId) => ({ session: 500 + leafId, cols: 120, rows: 40 }),
     callRegistry,
+    warmTab: vi.fn(),
     ...overrides,
   };
   const handlers = createPeerHandlers(deps);
   const call = (command: string, payload: unknown) =>
     runRemoteHandler(handlers, command, payload);
-  return { call, callRegistry };
+  return { call, callRegistry, warmTab: deps.warmTab };
 }
+
+describe("remote.terminal.start", () => {
+  it("starts a restored tab's shells where it sits", async () => {
+    const { call, warmTab } = setup();
+    expect(await call("remote.terminal.start", { leafId: 30 })).toEqual({
+      ok: true,
+      value: { leafId: 30, tabId: 3, started: true },
+    });
+    expect(warmTab).toHaveBeenCalledWith(3);
+  });
+
+  it("leaves a running pane alone and refuses a private one", async () => {
+    const { call, warmTab } = setup();
+    expect(await call("remote.terminal.start", { leafId: 10 })).toEqual({
+      ok: true,
+      value: { leafId: 10, tabId: 1, started: false },
+    });
+    expect(await call("remote.terminal.start", { leafId: 20 })).toMatchObject({
+      ok: false,
+    });
+    expect(
+      await call("remote.terminal.start", { leafId: 30, extra: 1 }),
+    ).toMatchObject({ ok: false });
+    expect(warmTab).not.toHaveBeenCalled();
+  });
+});
 
 describe("remote.terminal.attach", () => {
   it("answers the engine session and grid of a started public pane", async () => {
@@ -72,9 +100,9 @@ describe("remote.terminal.attach", () => {
   });
 
   it("refuses a pane that has not started or has no engine", async () => {
-    expect(
-      await setup().call("remote.terminal.attach", { leafId: 30 }),
-    ).toMatchObject({ ok: false });
+    const cold = await setup().call("remote.terminal.attach", { leafId: 30 });
+    expect(cold).toMatchObject({ ok: false });
+    expect(isRemoteNotStarted((cold as { error: unknown }).error)).toBe(true);
     expect(
       await setup({ isMounted: () => false }).call("remote.terminal.attach", {
         leafId: 10,
@@ -84,7 +112,10 @@ describe("remote.terminal.attach", () => {
       await setup({ engineOf: () => null }).call("remote.terminal.attach", {
         leafId: 10,
       }),
-    ).toMatchObject({ ok: false, error: { code: "command_failed" } });
+    ).toMatchObject({
+      ok: false,
+      error: { code: "command_failed", message: remoteNotStartedMessage(10) },
+    });
   });
 
   it("refuses a missing pane and malformed payloads", async () => {

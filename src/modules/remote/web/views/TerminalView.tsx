@@ -1,4 +1,5 @@
 import {
+  isRemoteNotStarted,
   REMOTE_PASTE_MAX_FILES,
   type RemoteInputPayload,
   type RemoteInputResult,
@@ -99,7 +100,7 @@ export default function TerminalView({ leafId }: { leafId: number }) {
       setProblem(null);
     } catch (error) {
       const message = messageOf(error, "The terminal could not be read");
-      if (message.includes("has not started")) setStarted(false);
+      if (isRemoteNotStarted(error)) setStarted(false);
       setProblem(message);
     }
   }, [api, leafId]);
@@ -210,7 +211,8 @@ export default function TerminalView({ leafId }: { leafId: number }) {
 
   const start = async () => {
     try {
-      await api.call("terminal.focus", { leafId });
+      // Starts the shell where the tab sits, without switching the desktop.
+      await api.call("remote.terminal.start", { leafId });
       setProblem(null);
       refresh();
     } catch (error) {

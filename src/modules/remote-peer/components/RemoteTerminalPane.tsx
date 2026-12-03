@@ -9,15 +9,19 @@ import {
   takeNativeLeaf,
 } from "@/modules/terminal/gl/nativeLeafRegistry";
 import type { OpenNative } from "@/modules/terminal/gl/nativeLeafSession";
+import { QuietOpenError } from "@/modules/terminal/lib/openErrors";
 import { NativeTerminalPane } from "@/modules/terminal/NativeTerminalPane";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { attachWhenStarted } from "../lib/attachPane";
 import { type PeerError, peerCommand, peerErrorMessage } from "../lib/native";
 import {
   ENDED_MESSAGE,
   INITIAL_REPLICA_STATE,
+  NOT_STARTED_MESSAGE,
   type ReplicaPaneState,
   remoteLeafId,
   replicaStep,
+  STARTING_MESSAGE,
 } from "../lib/replicaPane";
 
 type Props = {
@@ -32,6 +36,7 @@ type Props = {
 
 const PHASE_TEXT: Record<ReplicaPaneState["phase"], string | null> = {
   attaching: "Connecting to the terminal…",
+  waiting: null,
   live: null,
   retrying: "Reconnecting…",
   ended: null,
@@ -61,6 +66,8 @@ export function RemoteTerminalPane({
   const latest = useRef({ onInputError, onPeerLost });
   latest.current = { onInputError, onPeerLost };
   const reattach = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Set when the pane goes away, so a wait for the host pane stops. */
+  const closed = useRef(false);
 
   const update = useCallback((next: ReplicaPaneState) => {
     state.current = next;
@@ -97,12 +104,26 @@ export function RemoteTerminalPane({
 
   const openSession = useMemo<OpenNative>(
     () => async (renderer, options) => {
+      closed.current = false;
       try {
-        const attached = await peerCommand<RemoteTerminalAttachResult>(
-          peerId,
-          "remote.terminal.attach",
-          { leafId },
-        );
+        const attached = await attachWhenStarted({
+          attach: () =>
+            peerCommand<RemoteTerminalAttachResult>(
+              peerId,
+              "remote.terminal.attach",
+              { leafId },
+            ),
+          start: () => peerCommand(peerId, "remote.terminal.start", { leafId }),
+          isCancelled: () => closed.current,
+          onWaiting: (starting) =>
+            update({
+              ...state.current,
+              phase: "waiting",
+              message: starting ? STARTING_MESSAGE : NOT_STARTED_MESSAGE,
+            }),
+        });
+        if (state.current.phase === "waiting")
+          update({ ...state.current, phase: "attaching", message: null });
         return await EngineSession.openReplica(renderer, {
           peerId,
           session: attached.session,
@@ -115,12 +136,12 @@ export function RemoteTerminalPane({
           onStatus,
         });
       } catch (error) {
-        update({
-          ...state.current,
-          phase: "unavailable",
-          message: peerErrorMessage(error),
-        });
-        throw error;
+        if (error instanceof QuietOpenError) throw error;
+        const message = peerErrorMessage(error);
+        update({ ...state.current, phase: "unavailable", message });
+        // The overlay says why; the pane must not print it again (a plain
+        // `{code, message}` refusal used to show as "[object Object]").
+        throw new QuietOpenError(message);
       }
     },
     [peerId, leafId, onStatus, update],
@@ -128,6 +149,7 @@ export function RemoteTerminalPane({
 
   useEffect(
     () => () => {
+      closed.current = true;
       if (reattach.current) clearTimeout(reattach.current);
       reattach.current = null;
       // A local leaf outlives its view on purpose; a remote one closes with
@@ -145,7 +167,9 @@ export function RemoteTerminalPane({
   }, [update]);
 
   const overlay =
-    view.phase === "ended" || view.phase === "unavailable"
+    view.phase === "ended" ||
+    view.phase === "unavailable" ||
+    view.phase === "waiting"
       ? view.message
       : PHASE_TEXT[view.phase];
 

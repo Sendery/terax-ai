@@ -80,6 +80,9 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
         // text. So replicating needs Can type: a device that may type could
         // read anything anyway.
         "remote.terminal.attach" => (EVENT_REMOTE_COMMAND, true),
+        // Starts the shell of a restored tab nobody opened yet, so a client
+        // can attach to it; it runs a process on the desktop.
+        "remote.terminal.start" => (EVENT_REMOTE_COMMAND, true),
         // Registry commands a desktop peer drives the host with. They go
         // through the webview's remote handlers first, which refuse private
         // and non-terminal tabs before calling the registry.
@@ -914,7 +917,7 @@ mod tests {
 
     #[test]
     fn typing_and_focus_need_write_permission() {
-        for command in ["terminal.focus", "remote.terminal.input"] {
+        for command in ["terminal.focus", "remote.terminal.input", "remote.terminal.start"] {
             let route = classify_command(command).unwrap_or_else(|| panic!("{command} must be allowed"));
             assert!(route.write, "{command}");
         }
