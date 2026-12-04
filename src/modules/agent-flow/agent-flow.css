@@ -1977,3 +1977,97 @@
     transition: none !important;
   }
 }
+
+/* The legend opens in a portal, outside .agent-flow: it carries the tokens. */
+.flow-legend {
+  --flow-default: #397ea6;
+  --flow-dim: var(--muted-foreground);
+  --flow-good: #209e7b;
+  --flow-warn: #d89437;
+  --flow-bad: #dc6276;
+  --flow-tool: #3c91ae;
+  --flow-branch: #946ce0;
+  width: min(380px, calc(100vw - 32px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  padding: 12px 14px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.dark .flow-legend {
+  --flow-default: #86c4eb;
+  --flow-good: #66e1bc;
+  --flow-warn: #f0b75e;
+  --flow-tool: #7bd4f0;
+  --flow-branch: #bb9aef;
+}
+
+.flow-legend h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.flow-legend h3 {
+  margin: 10px 0 4px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.flow-legend dl {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+
+.flow-legend dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.flow-legend dd {
+  margin: 1px 0 0 16px;
+  color: var(--muted-foreground);
+}
+
+.flow-legend p {
+  margin: 10px 0 0;
+  color: var(--muted-foreground);
+}
+
+.flow-legend-mark {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--flow-legend);
+}
+
+.flow-legend-mark[data-shape="ring"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--flow-legend);
+}
+
+.flow-legend-mark[data-shape="dash"] {
+  height: 0;
+  border-radius: 0;
+  background: transparent;
+  border-top: 2px dashed var(--flow-legend);
+}
+
+.flow-legend-mark[data-shape="diamond"] {
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+.flow-legend-trigger {
+  font-weight: 700;
+}

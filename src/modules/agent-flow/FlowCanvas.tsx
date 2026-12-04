@@ -9,6 +9,7 @@ import { AgentIcon } from "@/modules/agents/lib/agentIcon";
 import { displayAgent } from "@/modules/agents/lib/format";
 import { relationDescription, relationLabel, type FlowNodeStatus, type FlowRelation } from "@/modules/agent-flow/coordination";
 import { TAB_COLOR_CSS } from "@/modules/tabs/lib/tabColors";
+import { FlowLegend } from "@/modules/agent-flow/FlowLegend";
 import { BeaconSignals, ToolMark } from "@/modules/agent-flow/FlowSignals";
 import { PROCESS_LABELS, type FlowDirection, type FlowRun, type FlowTask, type TraceEvent } from "@/modules/agent-flow/model";
 import {
@@ -660,6 +661,7 @@ export function FlowCanvas({
               </fieldset>
             </PopoverContent>
           </Popover>
+          <FlowLegend />
         </fieldset>
       </div>
     </div>
