@@ -226,6 +226,10 @@ export function useAgentSessionCapture({
         if (id) {
           state.sessionId = id;
           persist.current();
+          // Agent Flow needs the id too (transcript, tools, messages, name):
+          // without hooks nothing else ever binds it.
+          const live = useAgentStore.getState().sessions[entry.leafId];
+          if (live && !live.sessionId) useAgentStore.getState().bindSession(entry.leafId, id);
         }
       }
       if (cancelled) return;

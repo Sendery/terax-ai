@@ -1365,6 +1365,29 @@
   color: var(--flow-warn);
 }
 
+/* Claude Code hooks are off: sessions cannot report their state. */
+.flow-hooks-notice {
+  max-width: 320px;
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in oklab, var(--flow-warn) 45%, var(--flow-line));
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--flow-warn) 10%, var(--flow-panel));
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.flow-hooks-notice button {
+  padding: 1px 7px;
+  border: 1px solid var(--flow-line);
+  border-radius: 5px;
+  font-weight: 600;
+}
+
+.flow-hooks-notice small {
+  color: var(--flow-dim);
+}
+
 .flow-nav-panel {
   display: grid;
   gap: 6px;

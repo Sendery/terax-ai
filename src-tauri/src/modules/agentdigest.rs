@@ -807,9 +807,14 @@ fn newest_jsonl(dir: &Path) -> Option<PathBuf> {
 fn sessions_root(agent: DigestAgent) -> Option<PathBuf> {
     let home = dirs::home_dir()?;
     Some(match agent {
-        DigestAgent::Claude => home.join(".claude").join("projects"),
+        DigestAgent::Claude => crate::modules::agentsessions::claude_config_dir()?.join("projects"),
         DigestAgent::Pi => home.join(".pi").join("agent").join("sessions"),
-        DigestAgent::Codex => home.join(".codex").join("sessions"),
+        // CODEX_HOME, as Agent Flow's history already honours it.
+        DigestAgent::Codex => std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .unwrap_or_else(|| home.join(".codex"))
+            .join("sessions"),
     })
 }
 

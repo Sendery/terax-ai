@@ -57,6 +57,36 @@ export default function AgentFlow({
     windowAction={isTauri() ? { label: "Detach", run: detach, pending: detaching } : undefined} windowMessage={message} />;
 }
 
+/**
+ * Whether Claude Code's hooks (installed in ~/.claude/settings.json by Terax)
+ * are on. Without them a Claude session is found only from the command line
+ * and stays "Working", with no transcript. Checked while a Claude session
+ * is live and Flow is open, in the desktop app only.
+ */
+function useClaudeHooks(check: boolean) {
+  const [state, setState] = useState<"unknown" | "on" | "off">("unknown");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    if (!check || !isTauri()) return;
+    let current = true;
+    invoke<boolean>("agent_claude_hooks_status")
+      .then((on) => { if (current) setState(on ? "on" : "off"); })
+      .catch(() => {});
+    return () => { current = false; };
+  }, [check]);
+  const enable = () => {
+    setBusy(true);
+    setFailed(false);
+    invoke("agent_enable_claude_hooks")
+      .then(() => setEnabled(true))
+      .catch(() => setFailed(true))
+      .finally(() => setBusy(false));
+  };
+  return { off: check && state === "off", busy, failed, enabled, enable };
+}
+
 export function AgentFlowView({
   open, data, background, refresh, onRefresh, onActivate, onOpenDiff, windowAction, windowMessage, control,
 }: {
@@ -89,6 +119,8 @@ export function AgentFlowView({
   const [focusRequest, setFocusRequest] = useState<{ key: string; tick: number } | null>(null);
   const [retirementTick, setRetirementTick] = useState(0);
   const { runs, children, digests, panes, hidden, deliveries, notifications, loading, failed } = data;
+  const claudeLive = runs.some((run) => run.active && run.harness === "claude");
+  const hooks = useClaudeHooks(open && claudeLive);
   const scopedRuns = useMemo(() => runs.filter((run) => actualScope === "all" || run.active), [runs, actualScope]);
   const groups = useMemo(() => sourceGroups(panes, background ? [...scopedRuns, background.run] : scopedRuns),
     [panes, scopedRuns, background]);
@@ -366,6 +398,17 @@ export function AgentFlowView({
             </div>
           ) : null}
           {failed ? <small className="flow-history-error" role="status">Some history could not load.</small> : null}
+          {hooks.off ? (
+            <p className="flow-hooks-notice" role="status">
+              Claude Code alerts are off, so Claude sessions do not report their state or link
+              their transcript here.{" "}
+              <button type="button" disabled={hooks.busy} onClick={hooks.enable}>
+                {hooks.busy ? "Enabling…" : "Enable"}
+              </button>
+              {hooks.failed ? <small> Could not enable them.</small> : null}
+              {hooks.enabled ? <small> Enabled: restart running Claude sessions to pick them up.</small> : null}
+            </p>
+          ) : null}
         </div>
 
         {latest ? (

@@ -90,6 +90,15 @@ async function notify(
   });
 }
 
+/** Signals only a running agent sends: each one implies it started. */
+const IMPLICIT_START: ReadonlySet<AgentSignal["kind"]> = new Set([
+  "bound",
+  "working",
+  "attention",
+  "finished",
+  "subagent",
+]);
+
 function handleSignal(sig: AgentSignal, getCtx: () => Ctx): void {
   const store = useAgentStore.getState();
   const leafId = leafIdForPty(sig.id);
@@ -104,6 +113,19 @@ function handleSignal(sig: AgentSignal, getCtx: () => Ctx): void {
     return;
   }
   const cwd = () => findPaneCwd(getCtx().tabs, leafId);
+
+  // A hook signal for a pane with no session means its "started" was lost
+  // (sent before this listener existed, or the webview reloaded while the
+  // detector stayed armed). Start the session now instead of dropping every
+  // later signal, which left the agent off Agent Flow until it exited.
+  if (IMPLICIT_START.has(sig.kind) && !store.sessions[leafId]) {
+    const info = findAgentTab(getCtx().tabs, leafId);
+    if (info) {
+      const agent = sig.agent ?? "claude";
+      const harness = integrationForAgent(agent);
+      store.start(leafId, info.tabId, agent, harness.integration, harness.harness, sig.id);
+    }
+  }
 
   switch (sig.kind) {
     case "progress":
