@@ -123,7 +123,14 @@ function handleSignal(sig: AgentSignal, getCtx: () => Ctx): void {
     if (info) {
       const agent = sig.agent ?? "claude";
       const harness = integrationForAgent(agent);
-      store.start(leafId, info.tabId, agent, harness.integration, harness.harness, sig.id);
+      store.start(
+        leafId,
+        info.tabId,
+        agent,
+        harness.integration,
+        harness.harness,
+        sig.id,
+      );
     }
   }
 
@@ -271,7 +278,8 @@ export function AgentNotificationsBridge({
 
   useListen<AgentSignal>("terax:agent-signal", (signal) => {
     const before = useAgentStore.getState();
-    const leafId = leafIdForPty(signal.id) ?? leafOwningPty(before.sessions, signal.id);
+    const leafId =
+      leafIdForPty(signal.id) ?? leafOwningPty(before.sessions, signal.id);
     handleSignal(signal, () => ctxRef.current);
     if (leafId === null) return;
     const after = useAgentStore.getState();

@@ -482,7 +482,7 @@ const TEXT_SIZE_FAMILY: Readonly<Record<string, "+" | "-" | "0">> = {
   "+": "+",
   "=": "+",
   "-": "-",
-  "_": "-",
+  _: "-",
   "0": "0",
 };
 
@@ -491,9 +491,21 @@ const TEXT_SIZE_FAMILY: Readonly<Record<string, "+" | "-" | "0">> = {
  * "=" key) and on a key of its own elsewhere (ES, DE), so these go by the
  * character or the physical key, keypad included, and ignore Shift.
  */
-export function textSizeKey(e: Pick<KeyboardEvent, "key" | "code">): "+" | "-" | "0" | null {
-  if (e.key === "+" || (e.code === "Equal" && e.key === "=") || e.code === "NumpadAdd") return "+";
-  if (e.key === "-" || (e.code === "Minus" && e.key === "_") || e.code === "NumpadSubtract") return "-";
+export function textSizeKey(
+  e: Pick<KeyboardEvent, "key" | "code">,
+): "+" | "-" | "0" | null {
+  if (
+    e.key === "+" ||
+    (e.code === "Equal" && e.key === "=") ||
+    e.code === "NumpadAdd"
+  )
+    return "+";
+  if (
+    e.key === "-" ||
+    (e.code === "Minus" && e.key === "_") ||
+    e.code === "NumpadSubtract"
+  )
+    return "-";
   if (e.key === "0" || e.code === "Numpad0") return "0";
   return null;
 }
@@ -512,9 +524,13 @@ function matchTextSize(e: KeyboardEvent, binding: KeyBinding): boolean | null {
 export function matchBinding(
   e: KeyboardEvent,
   binding: KeyBinding,
-  id?: ShortcutId
+  id?: ShortcutId,
 ): boolean {
-  if (id === "view.zoomIn" || id === "view.zoomOut" || id === "view.zoomReset") {
+  if (
+    id === "view.zoomIn" ||
+    id === "view.zoomOut" ||
+    id === "view.zoomReset"
+  ) {
     const sized = matchTextSize(e, binding);
     if (sized !== null) return sized;
   }

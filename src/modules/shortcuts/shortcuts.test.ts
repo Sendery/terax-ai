@@ -116,33 +116,125 @@ describe("text size keys", () => {
 
   it("grow with Mod and +, with or without Shift, on any layout or the keypad", () => {
     // US: "=" unshifted, "+" with Shift.
-    expect(matchBinding(event({ key: "=", code: "Equal", metaKey: true }), bigger, "view.zoomIn")).toBe(true);
-    expect(matchBinding(event({ key: "+", code: "Equal", metaKey: true, shiftKey: true }), bigger, "view.zoomIn")).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "=", code: "Equal", metaKey: true }),
+        bigger,
+        "view.zoomIn",
+      ),
+    ).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "+", code: "Equal", metaKey: true, shiftKey: true }),
+        bigger,
+        "view.zoomIn",
+      ),
+    ).toBe(true);
     // ES / DE: "+" is a key of its own.
-    expect(matchBinding(event({ key: "+", code: "BracketRight", metaKey: true }), bigger, "view.zoomIn")).toBe(true);
-    expect(matchBinding(event({ key: "+", code: "NumpadAdd", metaKey: true }), bigger, "view.zoomIn")).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "+", code: "BracketRight", metaKey: true }),
+        bigger,
+        "view.zoomIn",
+      ),
+    ).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "+", code: "NumpadAdd", metaKey: true }),
+        bigger,
+        "view.zoomIn",
+      ),
+    ).toBe(true);
     // The ES key at "Equal" is "¡", not "+".
-    expect(matchBinding(event({ key: "¡", code: "Equal", metaKey: true }), bigger, "view.zoomIn")).toBe(false);
-    expect(matchBinding(event({ key: "=", code: "Equal" }), bigger, "view.zoomIn")).toBe(false);
+    expect(
+      matchBinding(
+        event({ key: "¡", code: "Equal", metaKey: true }),
+        bigger,
+        "view.zoomIn",
+      ),
+    ).toBe(false);
+    expect(
+      matchBinding(event({ key: "=", code: "Equal" }), bigger, "view.zoomIn"),
+    ).toBe(false);
   });
 
   it("shrink and reset the same way", () => {
-    expect(matchBinding(event({ key: "-", code: "Minus", metaKey: true }), smaller, "view.zoomOut")).toBe(true);
-    expect(matchBinding(event({ key: "_", code: "Minus", metaKey: true, shiftKey: true }), smaller, "view.zoomOut")).toBe(true);
-    expect(matchBinding(event({ key: "-", code: "Slash", metaKey: true }), smaller, "view.zoomOut")).toBe(true);
-    expect(matchBinding(event({ key: "-", code: "NumpadSubtract", metaKey: true }), smaller, "view.zoomOut")).toBe(true);
-    expect(matchBinding(event({ key: "0", code: "Digit0", metaKey: true }), reset, "view.zoomReset")).toBe(true);
-    expect(matchBinding(event({ key: "0", code: "Numpad0", metaKey: true }), reset, "view.zoomReset")).toBe(true);
-    expect(matchBinding(event({ key: "+", code: "Equal", metaKey: true }), smaller, "view.zoomOut")).toBe(false);
+    expect(
+      matchBinding(
+        event({ key: "-", code: "Minus", metaKey: true }),
+        smaller,
+        "view.zoomOut",
+      ),
+    ).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "_", code: "Minus", metaKey: true, shiftKey: true }),
+        smaller,
+        "view.zoomOut",
+      ),
+    ).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "-", code: "Slash", metaKey: true }),
+        smaller,
+        "view.zoomOut",
+      ),
+    ).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "-", code: "NumpadSubtract", metaKey: true }),
+        smaller,
+        "view.zoomOut",
+      ),
+    ).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "0", code: "Digit0", metaKey: true }),
+        reset,
+        "view.zoomReset",
+      ),
+    ).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "0", code: "Numpad0", metaKey: true }),
+        reset,
+        "view.zoomReset",
+      ),
+    ).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "+", code: "Equal", metaKey: true }),
+        smaller,
+        "view.zoomOut",
+      ),
+    ).toBe(false);
   });
 
   it("keep working for bindings saved with the old keys", () => {
-    expect(matchBinding(event({ key: "+", code: "BracketRight", ctrlKey: true }), { key: "=", ctrl: true }, "view.zoomIn")).toBe(true);
-    expect(matchBinding(event({ key: "-", code: "Minus", ctrlKey: true }), { key: "_", ctrl: true, shift: true }, "view.zoomOut")).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "+", code: "BracketRight", ctrlKey: true }),
+        { key: "=", ctrl: true },
+        "view.zoomIn",
+      ),
+    ).toBe(true);
+    expect(
+      matchBinding(
+        event({ key: "-", code: "Minus", ctrlKey: true }),
+        { key: "_", ctrl: true, shift: true },
+        "view.zoomOut",
+      ),
+    ).toBe(true);
   });
 
   it("leave the Reader's Option chords alone", () => {
-    expect(matchBinding(event({ key: "≠", code: "Equal", metaKey: true, altKey: true }), bigger, "view.zoomIn")).toBe(false);
+    expect(
+      matchBinding(
+        event({ key: "≠", code: "Equal", metaKey: true, altKey: true }),
+        bigger,
+        "view.zoomIn",
+      ),
+    ).toBe(false);
   });
 });
 
@@ -158,7 +250,10 @@ describe("default bindings", () => {
           b.meta ? "meta" : "",
           b.key.toLowerCase(),
         ].join("+");
-        expect(seen.get(chord), `${shortcut.id} and ${seen.get(chord)}`).toBeUndefined();
+        expect(
+          seen.get(chord),
+          `${shortcut.id} and ${seen.get(chord)}`,
+        ).toBeUndefined();
         seen.set(chord, shortcut.id);
       }
     }
