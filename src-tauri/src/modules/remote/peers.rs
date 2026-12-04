@@ -521,7 +521,7 @@ fn start_forward(
 fn no_tailcat() -> PeerError {
     PeerError::new(
         "no_tailcat",
-        "tailcat is not installed. Install it (for example `brew install tailcat`) to connect to a remote Terax.",
+        "This build carries no tailcat and none is installed. Install it (for example `brew install tailcat`) to connect to a remote Terax.",
     )
 }
 

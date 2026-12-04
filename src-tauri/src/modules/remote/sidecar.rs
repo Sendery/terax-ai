@@ -194,11 +194,26 @@ fn stop_listed(file: &Path) {
     }
 }
 
+/// The tailcat a built app carries next to its own executable
+/// (`bundle.externalBin`, see scripts/tailcat.mjs): `Contents/MacOS/tailcat`
+/// on macOS, beside the binary on Linux.
+fn bundled_tailcat() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let path = exe.parent()?.join("tailcat");
+    path.is_file().then_some(path)
+}
+
+/// Where tailcat is: `TERAX_TAILCAT` when set, else the one bundled with the
+/// app (pinned, the version the Android app carries too), else one installed
+/// on the system.
 pub fn resolve_tailcat() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TERAX_TAILCAT").map(PathBuf::from) {
         if path.is_absolute() && path.is_file() {
             return Some(path);
         }
+    }
+    if let Some(path) = bundled_tailcat() {
+        return Some(path);
     }
     if let Ok(path) = which::which("tailcat") {
         return Some(path);

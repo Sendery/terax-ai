@@ -348,7 +348,7 @@ fn start(app: &AppHandle, paths: &Paths) -> Result<(), String> {
 
 fn bring_up(app: &AppHandle, paths: &Paths) -> Result<Running, String> {
     let tailcat = sidecar::resolve_tailcat().ok_or_else(|| {
-        "tailcat was not found. Install it (for example with `brew install tailcat`) and turn remote access on again.".to_string()
+        "This build carries no tailcat and none is installed. Install it (for example with `brew install tailcat`) and turn remote access on again.".to_string()
     })?;
     create_private_dir(&paths.dir)?;
     files::prune_all(&paths.dir);
