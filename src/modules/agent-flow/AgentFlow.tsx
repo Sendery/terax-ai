@@ -78,6 +78,8 @@ export function AgentFlowView({
   const [time, setTime] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [selection, setSelection] = useState<FlowSelection | null>(null);
+  /** The event picked in the side panel, marked on the timeline without moving it. */
+  const [focusMark, setFocusMark] = useState<{ event: string; at: number } | null>(null);
   const [near, setNear] = useState<string[]>([]);
   const [navigator, setNavigator] = useState(false);
   const [search, setSearch] = useState("");
@@ -391,6 +393,10 @@ export function AgentFlowView({
           <FlowInspector key={`${branch.run.key}:${task?.id ?? "root"}`}
             branch={branch} task={task} trace={detailTrace} eventId={selection?.event} time={time}
             onClose={() => setSelection(null)} onJump={jump} onActivate={onActivate}
+            onFocusEvent={(event, at) => {
+              setSelection((current) => current && { ...current, event });
+              setFocusMark({ event, at });
+            }}
             pending={time === null ? nodeStatus.get(branch.run.key)?.pending : undefined}
             relations={relations.filter(({ from, to }) => from === branch.run.key || to === branch.run.key)}
             onRelation={selectRelation}
@@ -422,7 +428,8 @@ export function AgentFlowView({
       </div>
 
       <FlowTimeline marks={timeline.marks} lanes={timeline.lanes} time={time} setTime={setTime}
-        playing={playing} setPlaying={setPlaying} />
+        playing={playing} setPlaying={setPlaying}
+        focus={focusMark && selection?.event === focusMark.event ? focusMark.at : null} />
     </section>
   );
 }

@@ -1664,6 +1664,17 @@
   background: color-mix(in oklab, var(--flow-accent) 11%, var(--flow-panel));
 }
 
+/* The event picked in the panel (a plain click), apart from the cursor's. */
+.flow-event-list button[aria-pressed="true"] {
+  box-shadow: inset 2px 0 0 var(--flow-accent);
+  background: color-mix(in oklab, var(--flow-accent) 16%, var(--flow-panel));
+}
+
+/* Events after the timeline cursor stay listed, dimmed. */
+.flow-event-list button[data-after-cursor] {
+  opacity: 0.55;
+}
+
 .flow-event-list time,
 .flow-event-list small {
   color: var(--flow-dim);
@@ -1757,6 +1768,19 @@
   display: grid;
   place-items: center;
   height: 20px;
+}
+
+/* The event selected in the side panel; the cursor stays where it was. */
+.flow-time-focus {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--flow-accent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--flow-accent) 30%, transparent);
+  pointer-events: none;
 }
 
 .flow-time-marks {
