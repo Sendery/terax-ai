@@ -360,29 +360,26 @@ export const SHORTCUTS: Shortcut[] = [
     group: "View",
     defaultBindings: [{ [MOD_PROP]: true, shift: true, key: "e" }],
   },
+  // Text size: the terminal's font when a terminal (or a remote Terax) is in
+  // front, the whole UI's zoom elsewhere. One symmetric trio, Mod + "+" / "-"
+  // / "0", matched whatever Shift and the layout do (see TEXT_SIZE_KEYS).
   {
     id: "view.zoomIn",
-    label: "Zoom in",
+    label: "Bigger text",
     group: "View",
-    defaultBindings: [
-      { [MOD_PROP]: true, key: "=" },
-      { [MOD_PROP]: true, shift: true, key: "+" },
-    ],
+    defaultBindings: [{ [MOD_PROP]: true, key: "+" }],
     allowRepeat: true,
   },
   {
     id: "view.zoomOut",
-    label: "Zoom out",
+    label: "Smaller text",
     group: "View",
-    defaultBindings: [
-      { [MOD_PROP]: true, key: "-" },
-      { [MOD_PROP]: true, shift: true, key: "_" },
-    ],
+    defaultBindings: [{ [MOD_PROP]: true, key: "-" }],
     allowRepeat: true,
   },
   {
     id: "view.zoomReset",
-    label: "Reset zoom",
+    label: "Reset text size",
     group: "View",
     defaultBindings: [{ [MOD_PROP]: true, key: "0" }],
   },
@@ -443,6 +440,7 @@ export function migrateShortcutOverrides<T>(
 export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   "General",
   "Tabs",
+  "Spaces",
   "Panes",
   "Terminal",
   "View",
@@ -479,11 +477,47 @@ function keyFromCode(code: string): string | null {
   return CODE_TO_KEY[code] ?? null;
 }
 
+/** Which of the text-size keys a binding names; older bindings used "=" and "_". */
+const TEXT_SIZE_FAMILY: Readonly<Record<string, "+" | "-" | "0">> = {
+  "+": "+",
+  "=": "+",
+  "-": "-",
+  "_": "-",
+  "0": "0",
+};
+
+/**
+ * Which text-size key an event is. "+" sits under Shift on US layouts (the
+ * "=" key) and on a key of its own elsewhere (ES, DE), so these go by the
+ * character or the physical key, keypad included, and ignore Shift.
+ */
+export function textSizeKey(e: Pick<KeyboardEvent, "key" | "code">): "+" | "-" | "0" | null {
+  if (e.key === "+" || (e.code === "Equal" && e.key === "=") || e.code === "NumpadAdd") return "+";
+  if (e.key === "-" || (e.code === "Minus" && e.key === "_") || e.code === "NumpadSubtract") return "-";
+  if (e.key === "0" || e.code === "Numpad0") return "0";
+  return null;
+}
+
+function matchTextSize(e: KeyboardEvent, binding: KeyBinding): boolean | null {
+  const family = TEXT_SIZE_FAMILY[binding.key];
+  if (!family) return null;
+  return (
+    textSizeKey(e) === family &&
+    !!e.ctrlKey === !!binding.ctrl &&
+    !!e.altKey === !!binding.alt &&
+    !!e.metaKey === !!binding.meta
+  );
+}
+
 export function matchBinding(
   e: KeyboardEvent,
   binding: KeyBinding,
   id?: ShortcutId
 ): boolean {
+  if (id === "view.zoomIn" || id === "view.zoomOut" || id === "view.zoomReset") {
+    const sized = matchTextSize(e, binding);
+    if (sized !== null) return sized;
+  }
   const eventKey = e.key.toLowerCase();
   const bindingKey = binding.key.toLowerCase();
 

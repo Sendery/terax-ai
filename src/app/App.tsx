@@ -116,6 +116,11 @@ import { useFullDiskAccessHint } from "@/modules/privacy";
 import { RemoteFlowSource, useRemoteCommandBridge } from "@/modules/remote";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
 import { usePreferencesStore } from "@/modules/settings/preferences";
+import {
+  setTerminalFontSize,
+  steppedTerminalFontSize,
+  TERMINAL_FONT_SIZE_DEFAULT,
+} from "@/modules/settings/store";
 import { isMarkdownPath } from "@/lib/utils";
 import {
   shouldYieldTerminalShortcut,
@@ -384,6 +389,24 @@ export default function App() {
   const [gitHistoryHandle, setGitHistoryHandle] =
     useState<GitHistorySearchHandle | null>(null);
   const { zoomIn, zoomOut, zoomReset } = useZoom();
+  // The text-size keys change the terminal font while a terminal (or a remote
+  // Terax) is in front, and the whole UI's zoom elsewhere.
+  const textSize = useMemo(() => {
+    const terminalInFront = () =>
+      useRemotePeers.getState().activePeerId !== null ||
+      tabsRef.current.find((tab) => tab.id === activeIdRef.current)?.kind === "terminal";
+    const step = (delta: 1 | -1) => {
+      const current = usePreferencesStore.getState().terminalFontSize;
+      const next = steppedTerminalFontSize(current, delta);
+      if (next !== current) void setTerminalFontSize(next);
+    };
+    return {
+      bigger: () => (terminalInFront() ? step(1) : zoomIn()),
+      smaller: () => (terminalInFront() ? step(-1) : zoomOut()),
+      reset: () =>
+        terminalInFront() ? void setTerminalFontSize(TERMINAL_FONT_SIZE_DEFAULT) : zoomReset(),
+    };
+  }, [zoomIn, zoomOut, zoomReset]);
   useTerminalFileDrop();
   const explorerRef = useRef<FileExplorerHandle>(null);
 
@@ -1600,9 +1623,9 @@ export default function App() {
       "settings.open": () => void openSettingsWindow(),
       "sidebar.toggle": toggleSidebar,
       "explorer.focus": toggleExplorerFocus,
-      "view.zoomIn": zoomIn,
-      "view.zoomOut": zoomOut,
-      "view.zoomReset": zoomReset,
+      "view.zoomIn": textSize.bigger,
+      "view.zoomOut": textSize.smaller,
+      "view.zoomReset": textSize.reset,
       "view.zenMode": () => setZenMode((v) => !v),
       "editor.undo": () => editorRefs.current.get(activeId)?.undo(),
       "editor.redo": () => editorRefs.current.get(activeId)?.redo(),
@@ -1633,9 +1656,7 @@ export default function App() {
       stopReading,
       toggleSidebar,
       toggleExplorerFocus,
-      zoomIn,
-      zoomOut,
-      zoomReset,
+      textSize,
     ],
   );
 
