@@ -3293,18 +3293,21 @@ export default function App() {
                       <AiChatBottomPane state={miniPresence.state} />
                     ) : null}
 
-                    {remoteActive ? null : <WorkspaceInputBar
-                      isBlockTab={isBlockTab}
-                      isTerminalTab={isTerminalTab}
-                      activeLeafId={activeLeafId}
-                      cwd={activeCwd}
+                    {/* The local AI stays usable while a remote Terax is shown,
+                        but the bar is AI only then: nothing in it may reach the
+                        hidden local tab (shell input, its cwd and branch). */}
+                    <WorkspaceInputBar
+                      isBlockTab={remoteActive ? false : isBlockTab}
+                      isTerminalTab={remoteActive ? false : isTerminalTab}
+                      activeLeafId={remoteActive ? null : activeLeafId}
+                      cwd={remoteActive ? null : activeCwd}
                       home={home}
                       hasComposer={hasComposer}
                       panelOpen={panelOpen}
                       keysLoaded={keysLoaded}
                       onConnect={() => void openSettingsWindow("models")}
                       onDismiss={closePanel}
-                    />}
+                    />
                   </div>
                   {showChat && chatLayout === "right" ? (
                     <AiChatDock side="right" state={miniPresence.state} />

@@ -8,6 +8,7 @@ import {
   whenSessionReady,
   writeToSession,
 } from "@/modules/terminal";
+import { useRemotePeers } from "@/modules/remote-peer/lib/peerStore";
 import type { Tab } from "@/modules/tabs";
 import type { Live } from "../store/chatStore";
 import { waitForClaudeTuiReady } from "@/modules/ai/lib/claudeReadiness";
@@ -40,6 +41,11 @@ type Params = {
  * is published once instead of re-running on every tab/cwd change — cwd updates
  * arrive from terminal OSC on shell output and would otherwise churn constantly.
  */
+/** Whether a remote Terax is shown in place of the local workspace. */
+function remoteShown(): boolean {
+  return useRemotePeers.getState().activePeerId !== null;
+}
+
 export function useAiLiveBridge(params: Params) {
   const { setLive, terminalRefs } = params;
   const ref = useRef(params);
@@ -75,6 +81,10 @@ export function useAiLiveBridge(params: Params) {
         : null;
     };
     const activeTarget = (): TerminalTextTarget | null => {
+      // A remote Terax is shown: the local tab underneath is hidden, so the
+      // local AI neither reads nor types into it. The remote terminals stay
+      // the host's (docs/remote-peers.md).
+      if (remoteShown()) return null;
       const { activeId, tabs } = ref.current;
       const tab = tabs.find((item) => item.id === activeId);
       return tab?.kind === "terminal" ? leafTarget(tab.activeLeafId) : null;
@@ -89,6 +99,7 @@ export function useAiLiveBridge(params: Params) {
         return t?.kind === "terminal" && t.private === true;
       },
       injectIntoActivePty: (text) => {
+        if (remoteShown()) return false;
         const { activeId, tabs } = ref.current;
         const t = tabs.find((x) => x.id === activeId);
         if (t?.kind !== "terminal") return false;
