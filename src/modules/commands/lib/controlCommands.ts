@@ -8,6 +8,13 @@ import { checkShellCommand } from "@/modules/ai/lib/security";
 import { CHAT_LAYOUT_MODES, type ChatLayoutMode } from "@/modules/ai/lib/chatLayout";
 import { WATCH_ACTIONS, type WatchAction } from "@/modules/watchers/lib/watch";
 import type { CommandParamSchema } from "./registry";
+import {
+  APP_COMMAND_IDS,
+  APP_COMMAND_SPECS,
+  type AppCommandHandlers,
+  type AppCommandId,
+  type AppCommandPayloads,
+} from "./appCommands";
 
 /**
  * Commands that let an agent operate the workspace rather than only arrange
@@ -49,6 +56,7 @@ export const CONTROL_COMMAND_IDS = [
   "reader.delete",
   "reader.generate",
   ...WORKSPACE_COMMAND_IDS,
+  ...APP_COMMAND_IDS,
 ] as const;
 
 export type ControlCommandId = (typeof CONTROL_COMMAND_IDS)[number];
@@ -86,7 +94,7 @@ export type WatchFields = {
   prompt?: string;
 };
 
-export type ControlPayloads = WorkspaceCommandPayloads & {
+export type ControlPayloads = WorkspaceCommandPayloads & AppCommandPayloads & {
   "terminal.list": undefined;
   "terminal.read": { leafId: number; lines?: number };
   "terminal.open": { cwd?: string; command?: string; title?: string };
@@ -173,7 +181,7 @@ export type ControlPayloads = WorkspaceCommandPayloads & {
 
 type Reply = Promise<unknown> | unknown;
 
-export type ControlHandlers = WorkspaceCommandHandlers & {
+export type ControlHandlers = WorkspaceCommandHandlers & AppCommandHandlers & {
   listTerminals: () => Reply;
   readTerminal: (payload: ControlPayloads["terminal.read"]) => Reply;
   openTerminal: (payload: ControlPayloads["terminal.open"]) => Reply;
@@ -325,6 +333,7 @@ function watchParams(required: boolean): ControlParam[] {
 
 const CONTROL_SPECS: Record<ControlCommandId, ControlSpec> = {
   ...WORKSPACE_COMMAND_SPECS,
+  ...APP_COMMAND_SPECS,
   "terminal.list": {
     description:
       "List every terminal pane that is not private: pane id, tab, space, title, directory, whether it has focus and which coding agent runs in it. Private terminals are counted, never described.",
@@ -953,6 +962,9 @@ export function dispatchControlCommand(
 ): Reply {
   if ((WORKSPACE_COMMAND_IDS as readonly string[]).includes(id)) {
     return handlers[id as WorkspaceCommandId](payload as never);
+  }
+  if ((APP_COMMAND_IDS as readonly string[]).includes(id)) {
+    return handlers[id as AppCommandId](payload as never);
   }
   const p = payload as never;
   switch (id) {

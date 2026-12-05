@@ -5,6 +5,7 @@ import {
   TTS_MODELS,
 } from "@/modules/tts/lib/engines";
 import { describe, expect, it, vi } from "vitest";
+import { APP_COMMAND_IDS, type AppCommandHandlers } from "./appCommands";
 import {
   COMMAND_IDS,
   type CommandHandlers,
@@ -14,6 +15,12 @@ import {
   PI_ALLOWED_COMMAND_IDS,
   validateCommandRequest,
 } from "./registry";
+
+function appHandlers() {
+  return Object.fromEntries(
+    APP_COMMAND_IDS.map((id) => [id, vi.fn(() => ({}))]),
+  ) as unknown as AppCommandHandlers;
+}
 
 function handlers(): CommandHandlers {
   return {
@@ -34,6 +41,7 @@ function handlers(): CommandHandlers {
     "git.unstage": vi.fn(() => ({})),
     "git.commit": vi.fn(() => ({})),
     "git.push": vi.fn(() => ({})),
+    ...appHandlers(),
     openGitComparison: vi.fn(() => ({})),
     listTerminals: vi.fn(() => ({})),
     readTerminal: vi.fn(() => ({})),
@@ -849,6 +857,28 @@ describe("command registry", () => {
       "git.unstage",
       "git.commit",
       "git.push",
+      "app.guide",
+      "palette.list",
+      "palette.run",
+      "sketch.list",
+      "sketch.read",
+      "sketch.open",
+      "sketch.import",
+      "sketch.convert",
+      "sketch.detach",
+      "graphx.convert",
+      "graphx.applyText",
+      "theme.list",
+      "theme.set",
+      "remote.status",
+      "remote.peers",
+      "remote.focusPeer",
+      "chat.state",
+      "chat.send",
+      "chat.new",
+      "chat.switch",
+      "chat.stop",
+      "chat.configure",
     ]);
     expect(PI_ALLOWED_COMMAND_IDS).not.toContain("ai.diff.approve");
   });

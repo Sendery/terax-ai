@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { APP_COMMAND_IDS, type AppCommandHandlers } from "./appCommands";
 import {
   CONTROL_COMMAND_IDS,
   type ControlHandlers,
@@ -6,6 +7,12 @@ import {
   validateControlPayload,
 } from "./controlCommands";
 import { describeCommands, validateCommandRequest } from "./registry";
+
+function appHandlers() {
+  return Object.fromEntries(
+    APP_COMMAND_IDS.map((id) => [id, vi.fn(() => id)]),
+  ) as unknown as AppCommandHandlers;
+}
 
 function handlers(): ControlHandlers {
   return {
@@ -26,6 +33,7 @@ function handlers(): ControlHandlers {
     "git.unstage": vi.fn(() => "git.unstage"),
     "git.commit": vi.fn(() => "git.commit"),
     "git.push": vi.fn(() => "git.push"),
+    ...appHandlers(),
     openGitComparison: vi.fn(() => "openGitComparison"),
     listTerminals: vi.fn(() => "listTerminals"),
     readTerminal: vi.fn(() => "readTerminal"),

@@ -114,6 +114,28 @@ export const TERAX_COMMAND_IDS = [
   "git.unstage",
   "git.commit",
   "git.push",
+  "app.guide",
+  "palette.list",
+  "palette.run",
+  "sketch.list",
+  "sketch.read",
+  "sketch.open",
+  "sketch.import",
+  "sketch.convert",
+  "sketch.detach",
+  "graphx.convert",
+  "graphx.applyText",
+  "theme.list",
+  "theme.set",
+  "remote.status",
+  "remote.peers",
+  "remote.focusPeer",
+  "chat.state",
+  "chat.send",
+  "chat.new",
+  "chat.switch",
+  "chat.stop",
+  "chat.configure",
 ] as const;
 
 export type TeraxCommandId = (typeof TERAX_COMMAND_IDS)[number];
@@ -138,6 +160,7 @@ export const TERAX_SHELL_COMMAND_IDS = [
   "watch.update",
   "watch.setEnabled",
   "watch.run",
+  "chat.send", // Hands a prompt to the Terax AI agent, which has a shell.
 ] as const satisfies readonly TeraxCommandId[];
 
 export type TeraxShellCommandId = (typeof TERAX_SHELL_COMMAND_IDS)[number];
