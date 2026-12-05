@@ -210,6 +210,41 @@ completed assistant response when no ID is supplied. Git status supplies
 mutations require approval under the agent's tool policy. Confirm before
 sending committed changes to the upstream remote.
 
+## Knowing the whole app
+
+`app.guide` (MCP `terax_inspect guide`) returns a manual by topic, generated from the registry, the MCP grouping, the palette access table and the shortcut registry, so it never names a command that is gone: `overview` (features, every tab kind, areas), `commands` (every command by MCP tool with its policy and arguments), `palette`, `shortcuts`, `recipes` (common tasks step by step) and `limits` (policy, privacy and what stays out of agent reach). Each topic is bounded to 24 KiB (`guide.test.ts`). The curated parts name commands by typed id, and the tab kind table is keyed by the `Tab` union, so a new tab kind does not compile until it is described.
+
+## Command palette and shortcuts
+
+`palette.list` lists every command palette entry and every keyboard shortcut action no entry covers, live: id, title, group, key binding (the user's own binding first), whether it can run now and why not, what it acts on, and how an agent reaches it. `palette.run` runs one by id, the palette's own action when the entry is in the palette, the shortcut's handler otherwise: text size (`view.zoomIn`, `view.zoomOut`, `view.zoomReset`), `view.zenMode`, `tab.next`, `space.next`, `tab.newSketch`, `spaces.switch.<id>` and the rest.
+
+`palette.run` is an `act` command, so it is not a way around approval. `src/modules/commands/lib/paletteAccess.ts` classifies each entry: `run`, a pointer to the registry command to call instead (`tab.close` and `spaces.new` ask first; `search.content` and `theme.pick` need arguments), or excluded with the reason (`history.open`, `terminal.clear`, `terminal.clearActive`). Entries acting on a selection are refused while a private terminal is in front, and tab and pane actions while a remote Terax is on screen. `paletteAccess.test.ts` fails when a palette entry is in no table; the shortcut table is a `Record<ShortcutId, ...>`, so a new shortcut does not compile until it is classified.
+
+## Drawings, GraphX conversion, themes, remote access and the chat
+
+| Registry command | MCP tool | Action | Arguments |
+| --- | --- | --- | --- |
+| `sketch.list` | `terax_inspect` | `list_sketches` | none |
+| `sketch.read` | `terax_inspect` | `read_sketch` | `sketchId`, optional `format` (`mermaid`, `graphx`) |
+| `sketch.open` | `terax_open_view` | `open_sketch` | optional `title`, optional `source` (Mermaid or GraphX) |
+| `sketch.import` | `terax_open_view` | `import_into_sketch` | `sketchId`, `source` |
+| `sketch.convert` | `terax_open_view` | `convert_sketch` | `sketchId`, `to` (`mermaid`, `graphx`) |
+| `sketch.detach` | `terax_open_view` | `detach_sketch` | `sketchId`, optional `dock` |
+| `graphx.convert` | `terax_open_view` | `convert_to_graphx` | `format` (`mermaid`, `plantuml`), `text`, optional `title`, `graphId` |
+| `graphx.applyText` | `terax_open_view` | `apply_text_to_graphx` | `graphId`, `documentId`, `expectedRevision`, `format`, `text` |
+| `theme.list` | `terax_inspect` | `list_themes` | none |
+| `theme.set` | `terax_manage_panels` | `set_theme` | `themeId` and/or `appearance` (`system`, `light`, `dark`) |
+| `remote.status` | `terax_inspect` | `remote_status` | none |
+| `remote.peers` | `terax_inspect` | `list_remote_peers` | none |
+| `remote.focusPeer` | `terax_manage_tabs` | `focus_remote_peer` | optional `peerId` (omit to return) |
+| `chat.state` | `terax_inspect` | `chat_state` | none |
+| `chat.send` | `terax_chat` | `send_chat_message` | `text`, optional `sessionId` |
+| `chat.new`, `chat.stop` | `terax_chat` | `new_chat`, `stop_chat` | none |
+| `chat.switch` | `terax_chat` | `switch_chat` | `sessionId` |
+| `chat.configure` | `terax_chat` | `configure_chat` | `agentId` and/or `modelId` |
+
+A drawing on screen is edited live through its canvas; one that is not is read and written through its store file. A drawing out in its own window is read as last saved and refuses `sketch.import` until it is docked. `sketch.read` returns boxes, free text, frames and the arrows bound to them; freehand strokes and images are only counted. GraphX conversion runs the engine's own converter in a hidden sandboxed frame, cleans and bounds the result like the editor does, and stores the Mermaid or PlantUML text as the tab's `origin`, which `graphx.read` now returns. `remote.status` says whether a pairing code is showing, never the code; changing remote access, pairing and permissions stays in Settings > Remote. `chat.state` carries no message contents (as `chat.responses`); `chat.send` asks first and is shell-capable in Pi (`terax_run`) because the Terax AI agent has a shell of its own. Answering the chat's approvals is not offered. The full audit is `docs/agent-capability-audit.md`.
+
 ## Git views
 
 ### git.history.open
@@ -396,22 +431,23 @@ The built-in Terax agent gets the same registry without Pi: `terax_app_state` an
 
 The same capabilities reach every MCP-speaking agent (Claude Code, Codex, Cursor, OpenCode, Antigravity) through `terax --mcp`: the Terax binary itself, branching before any Tauri state exists, speaks MCP over stdio (protocol 2025-11-25 back to 2024-11-05, newline-delimited JSON-RPC, tools only) and relays each call over the authenticated Pi bridge to the running instance. It honours `TERAX_PI_DISCOVERY` like the extension, starts in tens of milliseconds and holds no state between calls.
 
-**Tools are grouped, not one per command.** Following the FastMCP guidance (outcomes over operations, flat arguments with closed enums, every description written as agent context, a curated handful of tools, honest annotations, errors returned as results that say how to recover), the registry commands become ten tools that take an `action` plus flat arguments:
+**Tools are grouped, not one per command.** Following the FastMCP guidance (outcomes over operations, flat arguments with closed enums, every description written as agent context, a curated handful of tools, honest annotations, errors returned as results that say how to recover), the registry commands become eleven tools that take an `action` plus flat arguments:
 
 | Tool | Actions | Annotations |
 |---|---|---|
-| `terax_inspect` | status, snapshot, list_commands, build_info, list_terminals, read_terminal, list_spaces, list_watches, read_watch, list_notes, list_tasks, speech_status, list_voices, search_content, git_status, list_chat_responses, capture, wait | read-only |
-| `terax_open_view` | open_file, open_preview, open_mermaid, update_mermaid, open_git_diff, open_git_history, open_git_comparison, open_commit_file | |
-| `terax_manage_tabs` | focus_tab, close_tab, rename_tab, reset_tab_title, set_tab_color, move_tab, pin_tab, move_tab_to_space, focus_space, link_tabs, unlink_tabs, resize_linked_tabs, create_space, rename_space, remove_space | destructive |
+| `terax_inspect` | guide, list_palette, status, snapshot, list_commands, build_info, list_terminals, read_terminal, list_spaces, list_watches, read_watch, list_notes, list_tasks, speech_status, list_voices, dictation_status, list_reader_documents, reader_state, search_content, git_status, list_chat_responses, chat_state, read_graphx, list_sketches, read_sketch, list_themes, remote_status, list_remote_peers, capture, wait | read-only |
+| `terax_open_view` | open_file, open_preview, open_graphx, update_graphx, place_graphx, convert_to_graphx, apply_text_to_graphx, open_sketch, import_into_sketch, convert_sketch, detach_sketch, open_mermaid, update_mermaid, open_git_diff, open_git_history, open_git_comparison, open_commit_file | |
+| `terax_manage_tabs` | focus_tab, close_tab, rename_tab, reset_tab_title, set_tab_color, move_tab, pin_tab, move_tab_to_space, focus_space, focus_remote_peer, link_tabs, unlink_tabs, resize_linked_tabs, create_space, rename_space, remove_space | destructive |
 | `terax_source_control` | stage_git_file, unstage_git_file, commit_git_changes, push_git_commits | destructive, open world |
 | `terax_terminals` | open_terminal, split_terminal, focus_terminal, close_terminal, send_to_terminal | destructive, open world |
 | `terax_watch` | add_watch, update_watch, remove_watch, set_watch_enabled, run_watch | destructive, open world |
-| `terax_manage_panels` | show/hide/toggle of sidebar, notes, tasks, history and agent monitor, detach/attach notes, open_settings, open_task_editor, show_agent_flow, filter_agent_flow, replay_agent_flow, attach_chat_file | |
+| `terax_manage_panels` | show/hide/toggle of sidebar, notes, tasks, history and agent monitor, detach/attach notes, open_settings, open_task_editor, show_agent_flow, filter_agent_flow, replay_agent_flow, attach_chat_file, set_chat_layout, run_palette_command, set_theme | |
+| `terax_chat` | send_chat_message, new_chat, switch_chat, stop_chat, configure_chat | destructive, open world |
 | `terax_manage_notes` | add_note, update_note, remove_note | destructive |
 | `terax_schedule_tasks` | add_task, update_task, clone_task, reseed_task, remove_task, run_task, set_task_enabled, pause_all, resume_all, wake | destructive, open world |
-| `terax_speak` | speak, stop_speaking, start_engine, stop_engine, install_engine, download_model, read_chat_response | open world |
+| `terax_speak` | speak, stop_speaking, start_engine, stop_engine, install_engine, download_model, dictation and Reader actions, read_chat_response | open world |
 
-The listing costs about 4k tokens. An argument an action does not take, an unknown action or a closed Terax comes back as a tool error naming the fix; bridge validation errors point at `list_commands`.
+The server instructions tell a client to read `terax_inspect guide` first: the manual of the whole app (see [Knowing the whole app](#knowing-the-whole-app)). The listing costs about 6k tokens. An argument an action does not take, an unknown action or a closed Terax comes back as a tool error naming the fix; bridge validation errors point at `list_commands`.
 
 **One source of truth, kept aligned with Pi-Terax.** `src/modules/commands/lib/mcpSurface.ts` places each registry command in a group and generates `src-tauri/src/modules/mcp/surface.json` (`pnpm gen:mcp-surface`), which the Rust server embeds and dispatches from without knowing any command by name. Tests fail when:
 
