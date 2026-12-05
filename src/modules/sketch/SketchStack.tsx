@@ -1,0 +1,118 @@
+import { Button } from "@/components/ui/button";
+import {
+  detachSketch,
+  dockSketch,
+  SKETCH_CLOSED,
+  SKETCH_REQUEST,
+  type SketchWindowRequest,
+  sketchWindowClosed,
+  useDetachedSketches,
+} from "@/modules/sketch/lib/sketchWindow";
+import type { SketchHost } from "@/modules/sketch/SketchCanvas";
+import type { SketchTab, Tab } from "@/modules/tabs";
+import { labelFor } from "@/modules/tabs/lib/tabLabel";
+import { useTheme } from "@/modules/theme";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { lazy, Suspense, useEffect, useRef } from "react";
+import { toast } from "sonner";
+
+// Excalidraw is about 2.5 MB of script: it loads the first time a drawing opens.
+const SketchCanvas = lazy(() => import("@/modules/sketch/SketchCanvas"));
+
+type Props = {
+  tabs: Tab[];
+  activeId: number | null;
+  host: SketchHost;
+};
+
+/** Listens for drawing windows: their requests and their closing. */
+function useSketchWindows(host: SketchHost) {
+  const hostRef = useRef(host);
+  hostRef.current = host;
+  useEffect(() => {
+    if (!isTauri()) return;
+    const subscriptions = [
+      listen<string>(SKETCH_CLOSED, ({ payload }) =>
+        sketchWindowClosed(payload),
+      ),
+      listen<SketchWindowRequest>(SKETCH_REQUEST, ({ payload }) => {
+        try {
+          if (payload.kind === "open-graphx")
+            hostRef.current.openGraphx(payload.source);
+          else if (payload.kind === "open-mermaid")
+            hostRef.current.openMermaid(payload.source, payload.title);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : String(error));
+        }
+      }),
+    ];
+    return () => {
+      for (const subscription of subscriptions)
+        void subscription.then((stop) => stop()).catch(() => {});
+    };
+  }, []);
+}
+
+/**
+ * The active drawing tab. Only the drawing in front is mounted: Excalidraw
+ * keeps its whole scene in memory, and each drawing reloads from its store
+ * file in a moment.
+ */
+export function SketchStack({ tabs, activeId, host }: Props) {
+  useSketchWindows(host);
+  const { resolvedMode } = useTheme();
+  const detached = useDetachedSketches((state) => state.ids);
+  const active = tabs.find(
+    (tab): tab is SketchTab => tab.id === activeId && tab.kind === "sketch",
+  );
+  if (!active) return null;
+  const title = labelFor(active);
+
+  if (detached.has(active.sketchId))
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+        <p>This drawing is open in its own window.</p>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void dockSketch(active.sketchId)}
+        >
+          Bring it back
+        </Button>
+      </div>
+    );
+
+  return (
+    <Suspense
+      fallback={
+        <p className="p-4 text-xs text-muted-foreground">
+          Loading the drawing…
+        </p>
+      }
+    >
+      <SketchCanvas
+        key={active.sketchId}
+        sketchId={active.sketchId}
+        title={title}
+        theme={resolvedMode}
+        host={host}
+        onMessage={(text) => toast(text)}
+        windowAction={
+          isTauri()
+            ? {
+                label: "Detach",
+                run: (flush) => {
+                  detachSketch(active.sketchId, title, flush).catch(() =>
+                    toast.error(
+                      "The drawing could not open in a separate window.",
+                    ),
+                  );
+                },
+              }
+            : undefined
+        }
+      />
+    </Suspense>
+  );
+}

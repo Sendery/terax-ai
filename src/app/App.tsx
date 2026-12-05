@@ -72,6 +72,9 @@ import {
   type SearchTarget,
 } from "@/modules/header";
 import { validateMermaidSource } from "@/modules/mermaid";
+import type { SketchHost } from "@/modules/sketch/SketchCanvas";
+import { newSketchId } from "@/modules/sketch/lib/ids";
+import { forgetSketch } from "@/modules/sketch/lib/sketchWindow";
 import { type PreviewPaneHandle, samePreviewUrl } from "@/modules/preview";
 import {
   closeReaderDoc,
@@ -334,6 +337,7 @@ export default function App() {
     openReaderTab,
     openAgentFlowTab,
     closeAgentFlowTab,
+    openSketchTab,
     setPrReviewComparison,
     moveTab,
     setTabPinned,
@@ -718,6 +722,7 @@ export default function App() {
       // handles need explicit cleanup here.
       const tab = tabsRef.current.find((tab) => tab.id === id);
       if (tab?.kind === "editor" || tab?.kind === "markdown") pendingGotoLocation.current.delete(tab.path);
+      if (tab?.kind === "sketch") forgetSketch(tab.sketchId);
       editorRefs.current.delete(id);
       previewRefs.current.delete(id);
       closeTab(id);
@@ -1103,6 +1108,34 @@ export default function App() {
       );
     }
   }, [openGraph]);
+  const openNewSketchTab = useCallback(() => {
+    openSketchTab({ sketchId: newSketchId() });
+  }, [openSketchTab]);
+
+  /** What a drawing can ask for: open its diagram as GraphX or Mermaid, or import one. */
+  const sketchHost = useMemo<SketchHost>(
+    () => ({
+      openGraphx: (source) => {
+        openGraph(source);
+      },
+      openMermaid: (source, title) => {
+        const checked = validateMermaidSource(source);
+        if (!checked.ok) throw new Error(checked.message);
+        newMermaidTab(checked.source, title);
+      },
+      diagramSources: () =>
+        tabsRef.current
+          .flatMap((tab) =>
+            tab.kind === "graphx"
+              ? [{ label: `GraphX: ${labelFor(tab)}`, source: tab.source }]
+              : tab.kind === "mermaid"
+                ? [{ label: `Mermaid: ${labelFor(tab)}`, source: tab.source }]
+                : [],
+          )
+          .slice(0, 12),
+    }),
+    [openGraph, newMermaidTab],
+  );
   const placeGraphPanel = useCallback(
     (graphId: string, placement: GraphPlacement) => {
       const currentTabs = tabsRef.current;
@@ -2385,6 +2418,7 @@ export default function App() {
             openNewEditor: () => setNewEditorOpen(true),
             openNewPreview: () => openPreviewTab(""),
             openNewGraph: openNewGraphTab,
+            openNewSketch: openNewSketchTab,
             openGitGraph: openGitGraphFromContext,
             toggleSourceControl,
             closeActiveTabOrPane: handleCloseTabOrPane,
@@ -2458,6 +2492,7 @@ export default function App() {
       openNewPrivateTab,
       openPreviewTab,
       openNewGraphTab,
+      openNewSketchTab,
       openGitGraphFromContext,
       toggleSourceControl,
       handleCloseTabOrPane,
@@ -3153,6 +3188,7 @@ export default function App() {
               onNewPreview={() => openPreviewTab("")}
               onNewEditor={() => setNewEditorOpen(true)}
               onNewGraph={openNewGraphTab}
+              onNewSketch={openNewSketchTab}
               onNewGitGraph={openGitGraphFromContext}
               onClose={handleClose}
               onPin={pinTab}
@@ -3305,6 +3341,7 @@ export default function App() {
                         onMermaidVisualLayoutChange={updateMermaidVisualLayout}
                         onActivateAgent={onFocusFlowTerminal}
                         onAgentFlowDetached={closeAgentFlowTab}
+                        sketchHost={sketchHost}
                       />
                       </div>
                       {remoteActive ? <RemoteWorkspace /> : null}

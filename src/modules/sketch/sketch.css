@@ -1,0 +1,17 @@
+.sketch-canvas .excalidraw {
+  --ui-font: "Inter Variable", "Assistant", system-ui, sans-serif;
+}
+
+.sketch-window-action {
+  height: 2.25rem;
+  padding: 0 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--color-on-surface, inherit);
+  background: var(--island-bg-color, transparent);
+  box-shadow: var(--shadow-island, none);
+}
+
+.sketch-window-action:hover {
+  background: var(--button-hover-bg, var(--island-bg-color));
+}
