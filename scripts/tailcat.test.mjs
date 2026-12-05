@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   EXTERNAL_BIN,
   bundlesTailcat,
+  buildTags,
   hostTriple,
   stampFor,
   TAILCAT_VERSION,
@@ -32,7 +33,13 @@ describe("the bundled tailcat", () => {
     expect(targetOf(["build", "--debug"])).toBeNull();
   });
 
+  it("leaves out the SSH server Terax never runs, once", () => {
+    expect(buildTags("ts_omit_aws,ts_omit_bird\n")).toBe("ts_omit_aws,ts_omit_bird,ts_omit_ssh");
+    expect(buildTags("ts_omit_ssh,ts_omit_aws")).toBe("ts_omit_ssh,ts_omit_aws");
+  });
+
   it("rebuilds when the pin changes", () => {
+    expect(stampFor("aarch64-apple-darwin")).toContain("ts_omit_ssh");
     expect(stampFor("aarch64-apple-darwin")).toContain(TAILCAT_VERSION);
     expect(stampFor("aarch64-apple-darwin")).not.toBe(stampFor("universal-apple-darwin"));
   });

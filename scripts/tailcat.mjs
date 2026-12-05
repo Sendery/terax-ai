@@ -4,8 +4,10 @@
  * user installing anything (docs/remote-access.md).
  *
  * tailcat publishes no macOS binaries, so on macOS it is built from the pinned
- * source with Go, the same flags and build tags as its own releases, and the
- * two architectures are joined for a universal build. Linux takes the official
+ * source with Go, the same flags and build tags as its own releases plus
+ * `OMIT_TAGS` (Terax only runs `genkey`, `serve` and `forward`), and the two
+ * architectures are joined for a universal build. A build for one
+ * architecture carries only that slice, half the size. Linux takes the official
  * release archive. Every download is checked against a pinned SHA-256; Go
  * checks the modules against the source's go.sum. Windows has no remote
  * access, so nothing is bundled there.
@@ -54,6 +56,20 @@ export const TAILCAT_ARCHIVES = {
   },
 };
 
+/**
+ * Features of tailcat itself that Terax never uses, left out of the source
+ * build on top of the release's own tags. `ts_omit_ssh` drops the SSH and SFTP
+ * server and its dependencies (about 1 MB per architecture).
+ */
+export const OMIT_TAGS = ["ts_omit_ssh"];
+
+/** The release's comma-separated tag list with `OMIT_TAGS` added once. */
+export function buildTags(releaseTags) {
+  const tags = releaseTags.trim().split(",").filter(Boolean);
+  for (const tag of OMIT_TAGS) if (!tags.includes(tag)) tags.push(tag);
+  return tags.join(",");
+}
+
 const DARWIN_ARCH = {
   "aarch64-apple-darwin": "arm64",
   "x86_64-apple-darwin": "amd64",
@@ -95,7 +111,7 @@ export function targetOf(args) {
 }
 
 export function stampFor(triple) {
-  return `${TAILCAT_VERSION} ${triple} ${TAILCAT_SOURCE.sha256}\n`;
+  return `${TAILCAT_VERSION} ${triple} ${TAILCAT_SOURCE.sha256} ${OMIT_TAGS.join(",")}\n`;
 }
 
 export function outputPath(triple) {
@@ -133,7 +149,7 @@ function buildDarwin(work, goarch, out) {
   }
   const src = join(work, TAILCAT_SOURCE.dir);
   // The release's own tag list, kept in the source (build-tags.txt).
-  const tags = readFileSync(join(src, "build-tags.txt"), "utf8").trim();
+  const tags = buildTags(readFileSync(join(src, "build-tags.txt"), "utf8"));
   run(
     "go",
     [
@@ -141,7 +157,7 @@ function buildDarwin(work, goarch, out) {
       "-trimpath",
       "-mod=readonly",
       `-tags=${tags}`,
-      "-ldflags", `-s -w -X main.version=v${TAILCAT_VERSION}`,
+      "-ldflags", `-s -w -buildid= -X main.version=v${TAILCAT_VERSION}`,
       "-o", out,
       "./cmd/tailcat",
     ],
