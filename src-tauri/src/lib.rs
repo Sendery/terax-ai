@@ -182,10 +182,13 @@ async fn open_sketch_window(
         existing.show().map_err(|e| e.to_string())?;
         return existing.set_focus().map_err(|e| e.to_string());
     }
-    let title: String = title.chars().filter(|c| !c.is_control()).take(80).collect();
+    let mut title: String = title.chars().filter(|c| !c.is_control()).take(80).collect();
+    if title.trim().is_empty() {
+        title = "Drawing".into();
+    }
     let url = format!("sketch.html?id={sketch_id}");
     let detached = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
-        .title(if title.trim().is_empty() { "Drawing".to_string() } else { title })
+        .title(title)
         .inner_size(1200.0, 820.0)
         .min_inner_size(520.0, 380.0)
         .build()
