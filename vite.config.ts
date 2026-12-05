@@ -8,7 +8,10 @@ import { defineConfig, type PluginOption, type UserConfig } from "vite";
 import Inspect from "vite-plugin-inspect";
 import { configDefaults } from "vitest/config";
 import { createBuildInfo } from "./scripts/build-info.mjs";
-import { excalidrawFonts } from "./scripts/excalidraw-fonts.mjs";
+import {
+  excalidrawEnglishOnly,
+  excalidrawFonts,
+} from "./scripts/excalidraw-fonts.mjs";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -33,8 +36,9 @@ const excalidrawOnlyCache = new Map<string, boolean>();
 
 /**
  * Whether only the lazy Excalidraw drawing imports a module. Excalidraw brings
- * its own older Radix versions; pinned to the eager radix chunk they would
- * load at startup for everyone, so they stay with the drawing instead.
+ * its own older Radix versions and jotai (whose path matches the react rule);
+ * pinned to the eager radix and react chunks they would load at startup for
+ * everyone, so they stay with the drawing instead.
  */
 function onlyExcalidraw(
   id: string,
@@ -68,6 +72,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
     react(),
     tailwindcss(),
     excalidrawFonts(),
+    excalidrawEnglishOnly(),
     // Module-graph inspector at /__inspect (who-imports-what, per-plugin
     // transforms). Opt-in via `pnpm dev:inspect`, never in a production build.
     ...(mode === "development" && inspectGraph
@@ -179,7 +184,8 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
             id.includes("/react/") ||
             id.includes("/scheduler/")
           )
-            return "react";
+            // jotai/esm/react/ matches too; only the drawing uses it.
+            return onlyExcalidraw(id, getModuleInfo) ? null : "react";
           if (id.includes("@radix-ui/") || id.includes("/radix-ui/"))
             return onlyExcalidraw(id, getModuleInfo) ? null : "radix";
 
