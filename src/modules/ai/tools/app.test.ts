@@ -15,16 +15,17 @@ describe("appCommandNeedsApproval", () => {
   });
 
   it("lets navigation and reads through", () => {
-    for (const id of ["app.snapshot", "app.commands", "tab.focus", "notes.show", "preview.open", "search.content"]) {
+    for (const id of ["app.snapshot", "app.commands", "app.guide", "palette.list", "palette.run", "tab.focus", "notes.show", "preview.open", "search.content", "sketch.open", "theme.set"]) {
       expect(appCommandNeedsApproval(id), id).toBe(false);
     }
   });
 
   it("only names real registry commands", () => {
     const risky = COMMAND_IDS.filter((id) => appCommandNeedsApproval(id));
-    expect(risky.length).toBe(30);
+    expect(risky.length).toBe(31);
     expect(risky).toEqual(expect.arrayContaining([
       "git.stage", "git.unstage", "git.commit", "git.push", "space.create", "space.remove",
+      "chat.send",
     ]));
   });
 

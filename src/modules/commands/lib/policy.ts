@@ -130,6 +130,30 @@ export const COMMAND_POLICY: Record<CommandId, CommandPolicy> = {
   "git.unstage": "approve",
   "git.commit": "approve",
   "git.push": "approve",
+  "app.guide": "read",
+  "palette.list": "read",
+  // Runs only entries the palette access table marks run; the rest name
+  // their dedicated command, so approval-gated entries keep their gate.
+  "palette.run": "act",
+  "sketch.list": "read",
+  "sketch.read": "read",
+  "sketch.open": "act",
+  "sketch.import": "act",
+  "sketch.convert": "act",
+  "sketch.detach": "act",
+  "graphx.convert": "act",
+  "graphx.applyText": "act",
+  "theme.list": "read",
+  "theme.set": "act",
+  "remote.status": "read",
+  "remote.peers": "read",
+  "remote.focusPeer": "act",
+  "chat.state": "read",
+  "chat.send": "approve",
+  "chat.new": "act",
+  "chat.switch": "act",
+  "chat.stop": "act",
+  "chat.configure": "act",
 };
 
 /**
@@ -144,6 +168,8 @@ export const SHELL_COMMAND_IDS = [
   "watch.update",
   "watch.setEnabled",
   "watch.run",
+  // Hands a prompt to the Terax AI agent, which has a shell of its own.
+  "chat.send",
 ] as const satisfies readonly CommandId[];
 
 /** Opening or splitting a terminal runs nothing unless it carries a command. */

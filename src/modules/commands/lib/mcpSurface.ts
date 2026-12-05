@@ -54,7 +54,7 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
     name: "terax_inspect",
     title: "Inspect Terax",
     purpose:
-      "Read the running Terax app without changing it: window layout, tabs, spaces, terminal panes and their scrollback, notes, scheduled tasks, watches, speech, the command catalog, file content search and PNG captures of a surface. Private terminals are never listed or read.",
+      "Read the running Terax app without changing it: the manual of the whole app (guide), window layout, tabs, spaces, terminal panes and their scrollback, notes, scheduled tasks, watches, speech, drawings, themes, remote access, the Terax AI chat, the command catalog and every command palette entry, file content search and PNG captures of a surface. Private terminals are never listed or read.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -62,6 +62,28 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       openWorldHint: false,
     },
     actions: {
+      guide: {
+        command: "app.guide",
+        summary:
+          "The manual of the whole app by topic (overview, commands, palette, shortcuts, recipes, limits). Read overview before anything else.",
+      },
+      list_palette: {
+        command: "palette.list",
+        summary:
+          "Every command palette entry and keyboard shortcut action, live: enabled or why not, its key binding, and how to run it.",
+      },
+      list_sketches: { command: "sketch.list", summary: "Excalidraw drawing tabs and whether each is out in its own window." },
+      read_sketch: { command: "sketch.read", summary: "A drawing's boxes, text, frames and arrows as Mermaid or GraphX." },
+      list_themes: { command: "theme.list", summary: "Built-in and custom themes, the one in use and the appearance." },
+      remote_status: {
+        command: "remote.status",
+        summary: "Remote access state and paired devices; the pairing code itself is never returned.",
+      },
+      list_remote_peers: { command: "remote.peers", summary: "Paired remote Terax desktops and which one is on screen." },
+      chat_state: {
+        command: "chat.state",
+        summary: "Terax AI chat sessions, run status, agents and models, without message contents.",
+      },
       read_graphx: {
         command: "graphx.read",
         summary: "Read a GraphX document source and revision explicitly.",
@@ -150,7 +172,7 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
     name: "terax_open_view",
     title: "Open views in Terax",
     purpose:
-      "Put something in front of the user in a Terax tab: a file in the editor, a local web preview, a Mermaid diagram, a git diff, the commit graph or a file at a commit. An existing tab for the same target is focused instead of duplicated where the command supports it.",
+      "Put something in front of the user in a Terax tab: a file in the editor, a local web preview, a Mermaid diagram, a GraphX document (from JSON, Mermaid or PlantUML), an Excalidraw drawing, a git diff, the commit graph or a file at a commit. An existing tab for the same target is focused instead of duplicated where the command supports it.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -159,9 +181,9 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
     },
     argDescriptions: {
       path: "open_file: absolute or workspace path. Git actions: path relative to repoRoot.",
-      title: "Optional custom tab title (80 characters max for Mermaid tabs).",
       source:
-        "Mermaid source for Mermaid actions; JSON text for GraphX actions (48 KiB max).",
+        "Mermaid source for Mermaid actions; JSON text for GraphX actions; Mermaid or GraphX JSON for drawing actions (48 KiB max).",
+      title: "Optional custom tab title (80 characters max for Mermaid and drawing tabs); the document title for convert_to_graphx.",
       originalPath: "Previous path when the file was renamed.",
     },
     actions: {
@@ -174,6 +196,30 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       open_graphx: {
         command: "graphx.open",
         summary: "Create or reopen a stable offline GraphX document from JSON.",
+      },
+      convert_to_graphx: {
+        command: "graphx.convert",
+        summary: "Convert Mermaid or PlantUML into a GraphX tab that keeps the text for editing.",
+      },
+      apply_text_to_graphx: {
+        command: "graphx.applyText",
+        summary: "Convert Mermaid or PlantUML and replace a GraphX document with it, revision-checked.",
+      },
+      open_sketch: {
+        command: "sketch.open",
+        summary: "Open a new Excalidraw drawing, optionally drawn from Mermaid or GraphX.",
+      },
+      import_into_sketch: {
+        command: "sketch.import",
+        summary: "Add Mermaid or GraphX to a drawing as editable shapes.",
+      },
+      convert_sketch: {
+        command: "sketch.convert",
+        summary: "Open a drawing's diagram as a Mermaid or GraphX tab.",
+      },
+      detach_sketch: {
+        command: "sketch.detach",
+        summary: "Move a drawing to its own window, or dock it back.",
       },
       update_graphx: {
         command: "graphx.update",
@@ -249,6 +295,10 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         summary: "Move a tab to another space.",
       },
       focus_space: { command: "space.focus", summary: "Switch to a space." },
+      focus_remote_peer: {
+        command: "remote.focusPeer",
+        summary: "Show a paired remote Terax in place of the local workspace, or return to it.",
+      },
     },
   },
   {
@@ -332,7 +382,7 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
     name: "terax_manage_panels",
     title: "Show and hide Terax panels",
     purpose:
-      "Show, hide or toggle the side panels (file sidebar, notes, scheduled tasks, session history, agent monitor), float or dock the notes panel, and open the settings window or the task editor for the user.",
+      "Show, hide or toggle the side panels (file sidebar, notes, scheduled tasks, session history, agent monitor), float or dock the notes panel, open the settings window or the task editor for the user, switch the theme, and run any command palette entry or keyboard shortcut action that terax_inspect list_palette marks run.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -368,6 +418,12 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         summary: "Float the Terax AI chat, dock it left or right, or put it above the bottom bar.",
       },
       open_settings: { command: "settings.open", summary: "Open the settings window." },
+      run_palette_command: {
+        command: "palette.run",
+        summary:
+          "Run a command palette entry or shortcut action by id (text size, zen mode, next tab, new drawing...). Entries that need approval name their own command instead.",
+      },
+      set_theme: { command: "theme.set", summary: "Switch the theme, the appearance (system, light, dark) or both." },
       open_task_editor: {
         command: "tasks.openEditor",
         summary: "Open the task editor so the user can review or finish a task.",
@@ -431,6 +487,25 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         command: "tasks.wake",
         summary: "Re-evaluate the schedule now and dispatch anything due.",
       },
+    },
+  },
+  {
+    name: "terax_chat",
+    title: "Drive the Terax AI chat",
+    purpose:
+      "Talk to the Terax AI agent built into the app: send it a message, start or switch chat sessions, stop an answer, or change its agent and model. A message starts an agent that works with the user's permissions and asks the user before shell commands and edits, so confirm intent first. Read sessions, agents and models with terax_inspect chat_state; approvals stay with the user.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    actions: {
+      send_chat_message: { command: "chat.send", summary: "Send a message to the Terax AI chat and show it." },
+      new_chat: { command: "chat.new", summary: "Start a new chat session." },
+      switch_chat: { command: "chat.switch", summary: "Make another chat session the active one." },
+      stop_chat: { command: "chat.stop", summary: "Stop the current answer." },
+      configure_chat: { command: "chat.configure", summary: "Change the chat's agent, model or both." },
     },
   },
   {
@@ -531,7 +606,7 @@ export const EXTENSION_TOOL_ALIGNMENT: Record<
 };
 
 const MCP_SERVER_INSTRUCTIONS =
-  "Controls the running Terax terminal app. Start with terax_inspect (action snapshot) to learn tab ids and what is open, then act with the other tools; every tool takes an `action` plus flat arguments listed in its description. Terminal panes are listed and read through terax_inspect and driven through terax_terminals; private terminals are never exposed. When a call fails to connect, call terax_inspect with action status: Terax must be running for this server to reach it.";
+  "Controls the running Terax terminal app. Read terax_inspect action guide (topic overview, then commands, palette, shortcuts, recipes or limits) to learn the whole app: its features, tab kinds, panels, every command and how common tasks are done. Then call terax_inspect action snapshot to learn tab ids and what is open, and act with the other tools; every tool takes an `action` plus flat arguments listed in its description. Every command palette entry and keyboard shortcut is listed by terax_inspect list_palette and run by terax_manage_panels run_palette_command. Terminal panes are listed and read through terax_inspect and driven through terax_terminals; private terminals are never exposed. When a call fails to connect, call terax_inspect with action status: Terax must be running for this server to reach it.";
 
 type JsonSchema = Record<string, unknown>;
 

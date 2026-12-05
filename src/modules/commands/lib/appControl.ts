@@ -1,0 +1,481 @@
+import {
+  type GraphOrigin,
+  toGraphDocument,
+} from "@/modules/graphx/lib/converted";
+import { GraphConverter } from "@/modules/graphx/lib/converter";
+import { chatHandlers } from "@/modules/remote/lib/companionHandlers";
+import { remoteNative } from "@/modules/remote/lib/native";
+import { remoteOwnsShortcut, useRemotePeers } from "@/modules/remote-peer";
+import {
+  loadPreferences,
+  setTheme,
+  setThemeId,
+} from "@/modules/settings/store";
+import type { ShortcutId } from "@/modules/shortcuts/shortcuts";
+import {
+  diagramToGraphx,
+  diagramToMermaid,
+  extractDiagram,
+  type SketchElement,
+} from "@/modules/sketch/lib/diagram";
+import { isSketchId, newSketchId } from "@/modules/sketch/lib/ids";
+import {
+  diagramShapes,
+  placeRightOf,
+} from "@/modules/sketch/lib/importDiagram";
+import { liveSketch } from "@/modules/sketch/lib/live";
+import {
+  detachSketch,
+  dockSketch,
+  useDetachedSketches,
+} from "@/modules/sketch/lib/sketchWindow";
+import {
+  loadScene,
+  type StoredScene,
+  saveScene,
+} from "@/modules/sketch/lib/store";
+import type { GraphTab, SketchTab, Tab } from "@/modules/tabs";
+import { labelFor } from "@/modules/tabs/lib/tabLabel";
+import { listBuiltinThemes } from "@/modules/theme";
+import { listCustomThemes } from "@/modules/theme/customThemes";
+import type { AppCommandHandlers } from "./appCommands";
+import { buildGuide } from "./guide";
+import {
+  type BindingLookup,
+  listPaletteEntries,
+  type PaletteItemView,
+  type PaletteState,
+  planPaletteRun,
+} from "./paletteAccess";
+
+/** What the app commands need from the window that runs them. */
+export type AppHost = {
+  tabs: () => readonly Tab[];
+  activeTabId: () => number;
+  /** The live command palette, built as if it were open now. */
+  paletteItems: () => readonly (PaletteItemView & { run: () => void })[];
+  paletteState: () => PaletteState;
+  runShortcut: (id: ShortcutId) => void;
+  bindings: BindingLookup;
+  mac: boolean;
+  focusTab: (tabId: number) => void;
+  openSketchTab: (input: { sketchId: string; title?: string }) => number;
+  openMermaid: (source: string, title: string) => number;
+  /** Opens or focuses a GraphX tab and brings it to the front. */
+  openGraph: (
+    source: string,
+    graphId?: string,
+    origin?: GraphOrigin,
+  ) => { tab: GraphTab; created: boolean };
+  updateGraph: (
+    graphId: string,
+    documentId: string,
+    revision: number,
+    source: string,
+    origin: GraphOrigin,
+  ) => GraphTab;
+  readGraph: (graphId: string) => GraphTab;
+};
+
+function fail(message: string): never {
+  throw { code: "command_failed", message };
+}
+
+const EMPTY_SCENE: StoredScene = {
+  version: 1,
+  elements: [],
+  appState: {},
+  files: {},
+};
+
+let converter: GraphConverter | null = null;
+
+/** One hidden GraphX frame for every agent conversion, made on first use. */
+function graphConverter(): GraphConverter {
+  converter ??= new GraphConverter();
+  return converter;
+}
+
+async function convertText(
+  format: GraphOrigin["format"],
+  text: string,
+  title: string | undefined,
+) {
+  const result = toGraphDocument(
+    await graphConverter().convert(format, text, title),
+    title,
+  );
+  if (!result.ok) fail(result.message);
+  return result;
+}
+
+function themeVariants(theme: {
+  variants: { light?: unknown; dark?: unknown };
+}) {
+  return (["light", "dark"] as const).filter((mode) => theme.variants[mode]);
+}
+
+export function createAppCommands(host: AppHost): AppCommandHandlers {
+  function sketchTab(sketchId: string): SketchTab {
+    if (!isSketchId(sketchId))
+      fail("sketchId must be a drawing id from sketch.list");
+    const tab = host
+      .tabs()
+      .find(
+        (t): t is SketchTab => t.kind === "sketch" && t.sketchId === sketchId,
+      );
+    if (!tab) fail(`No drawing tab holds ${sketchId}; read sketch.list`);
+    return tab;
+  }
+
+  const detached = (sketchId: string) =>
+    useDetachedSketches.getState().ids.has(sketchId);
+
+  async function sketchElements(
+    sketchId: string,
+  ): Promise<readonly SketchElement[]> {
+    const live = liveSketch(sketchId);
+    if (live) return live.elements();
+    const scene = await loadScene(sketchId);
+    return (scene?.elements ?? []) as SketchElement[];
+  }
+
+  /** Adds shapes to a drawing that is not on screen, through its store file. */
+  async function addToStoredScene(sketchId: string, text: string) {
+    const scene = (await loadScene(sketchId)) ?? EMPTY_SCENE;
+    const shapes = await diagramShapes(text);
+    const placed = placeRightOf(
+      scene.elements as SketchElement[],
+      shapes.elements,
+    );
+    const files = { ...scene.files };
+    for (const file of shapes.files) files[file.id] = file;
+    await saveScene(sketchId, {
+      ...scene,
+      elements: [...scene.elements, ...placed],
+      files,
+    });
+    return placed.length;
+  }
+
+  const chat = () => chatHandlers();
+
+  return {
+    "app.guide": ({ topic }) =>
+      buildGuide(topic, {
+        paletteItems: host.paletteItems(),
+        bindings: host.bindings,
+        mac: host.mac,
+      }),
+
+    "palette.list": () => ({
+      entries: listPaletteEntries(
+        host.paletteItems(),
+        host.paletteState(),
+        host.bindings,
+        host.mac,
+      ),
+    }),
+
+    "palette.run": ({ id }) => {
+      const items = host.paletteItems();
+      const plan = planPaletteRun(id, items, host.paletteState());
+      if (!plan.ok) fail(plan.message);
+      // The remote workspace answers tab and pane actions itself; a local
+      // run would act on tabs the user cannot see.
+      if (
+        useRemotePeers.getState().activePeerId !== null &&
+        remoteOwnsShortcut(id as ShortcutId)
+      )
+        fail(
+          `A remote Terax is on screen and handles ${id} itself; return with remote.focusPeer first`,
+        );
+      if (plan.via === "palette")
+        items.find((item) => item.id === plan.id)?.run();
+      else host.runShortcut(plan.id);
+      return { id, ran: true, via: plan.via };
+    },
+
+    "sketch.list": () => {
+      const activeId = host.activeTabId();
+      return {
+        sketches: host
+          .tabs()
+          .filter((t): t is SketchTab => t.kind === "sketch")
+          .map((tab) => ({
+            tabId: tab.id,
+            sketchId: tab.sketchId,
+            title: labelFor(tab),
+            spaceId: tab.spaceId,
+            active: tab.id === activeId,
+            detached: detached(tab.sketchId),
+          })),
+      };
+    },
+
+    "sketch.read": async ({ sketchId, format = "mermaid" }) => {
+      const tab = sketchTab(sketchId);
+      const elements = await sketchElements(sketchId);
+      const diagram = extractDiagram(elements);
+      const live = elements.filter((e) => !e.isDeleted).length;
+      const base = {
+        sketchId,
+        tabId: tab.id,
+        title: labelFor(tab),
+        elements: live,
+        nodes: diagram.nodes.length,
+        edges: diagram.edges.length,
+        groups: diagram.groups.length,
+        ...(detached(sketchId)
+          ? { note: "Open in its own window: this is its last save." }
+          : {}),
+      };
+      if (!diagram.nodes.length) return { ...base, format, source: null };
+      const source =
+        format === "graphx"
+          ? diagramToGraphx(diagram, labelFor(tab))
+          : diagramToMermaid(diagram);
+      if (source.length > 48 * 1024)
+        fail("The drawing's diagram is larger than 48 KiB");
+      return { ...base, format, source };
+    },
+
+    "sketch.open": async ({ title, source }) => {
+      const sketchId = newSketchId();
+      let shapes = 0;
+      if (source) {
+        const drawn = await diagramShapes(source);
+        const files = Object.fromEntries(
+          drawn.files.map((file) => [file.id, file]),
+        );
+        await saveScene(sketchId, {
+          ...EMPTY_SCENE,
+          elements: drawn.elements,
+          files,
+        });
+        shapes = drawn.elements.length;
+      }
+      const tabId = host.openSketchTab({
+        sketchId,
+        ...(title ? { title } : {}),
+      });
+      return { tabId, sketchId, title: title ?? "Drawing", shapes };
+    },
+
+    "sketch.import": async ({ sketchId, source }) => {
+      const tab = sketchTab(sketchId);
+      if (detached(sketchId))
+        fail(
+          "The drawing is open in its own window; dock it with sketch.detach dock true first",
+        );
+      const live = liveSketch(sketchId);
+      if (live) {
+        await live.addDiagram(source);
+        return { sketchId, tabId: tab.id, onScreen: true };
+      }
+      const shapes = await addToStoredScene(sketchId, source);
+      return { sketchId, tabId: tab.id, onScreen: false, shapes };
+    },
+
+    "sketch.convert": async ({ sketchId, to }) => {
+      const tab = sketchTab(sketchId);
+      const title = labelFor(tab);
+      const diagram = extractDiagram(await sketchElements(sketchId));
+      if (!diagram.nodes.length)
+        fail("The drawing has no boxes or text to convert");
+      if (to === "mermaid") {
+        const tabId = host.openMermaid(diagramToMermaid(diagram), title);
+        return { sketchId, to, tabId };
+      }
+      const { tab: graph } = host.openGraph(diagramToGraphx(diagram, title));
+      return { sketchId, to, tabId: graph.id, graphId: graph.graphId };
+    },
+
+    "sketch.detach": async ({ sketchId, dock }) => {
+      const tab = sketchTab(sketchId);
+      if (dock) {
+        if (!detached(sketchId)) return { sketchId, detached: false };
+        await dockSketch(sketchId);
+        return { sketchId, detached: false };
+      }
+      if (detached(sketchId)) return { sketchId, detached: true };
+      const flush = liveSketch(sketchId)?.flush ?? (async () => {});
+      await detachSketch(sketchId, labelFor(tab), flush);
+      return { sketchId, detached: true };
+    },
+
+    "graphx.convert": async ({ format, text, title, graphId }) => {
+      const open = host
+        .tabs()
+        .find(
+          (t): t is GraphTab => t.kind === "graphx" && t.graphId === graphId,
+        );
+      if (open) {
+        host.focusTab(open.id);
+        return {
+          tabId: open.id,
+          graphId: open.graphId,
+          documentId: open.documentId,
+          revision: open.revision,
+          created: false,
+          note: "That graphId is already open and was left as it is; use graphx.applyText to replace it.",
+        };
+      }
+      const result = await convertText(format, text, title);
+      const { tab, created } = host.openGraph(result.source, graphId, {
+        format,
+        text,
+      });
+      return {
+        tabId: tab.id,
+        graphId: tab.graphId,
+        documentId: tab.documentId,
+        revision: tab.revision,
+        created,
+        nodes: result.nodes,
+        edges: result.edges,
+        warnings: result.warnings,
+        dropped: result.dropped,
+      };
+    },
+
+    "graphx.applyText": async ({
+      graphId,
+      documentId,
+      expectedRevision,
+      format,
+      text,
+    }) => {
+      const current = host.readGraph(graphId);
+      const result = await convertText(
+        format,
+        text,
+        current.customTitle ?? current.title,
+      );
+      const tab = host.updateGraph(
+        graphId,
+        documentId,
+        expectedRevision,
+        result.source,
+        { format, text },
+      );
+      return {
+        tabId: tab.id,
+        graphId,
+        revision: tab.revision,
+        nodes: result.nodes,
+        edges: result.edges,
+        warnings: result.warnings,
+        dropped: result.dropped,
+      };
+    },
+
+    "theme.list": async () => {
+      const [custom, prefs] = await Promise.all([
+        listCustomThemes(),
+        loadPreferences(),
+      ]);
+      const describe = (
+        theme: {
+          id: string;
+          name: string;
+          variants: { light?: unknown; dark?: unknown };
+        },
+        kind: "builtin" | "custom",
+      ) => ({
+        id: theme.id,
+        name: theme.name,
+        kind,
+        variants: themeVariants(theme),
+      });
+      return {
+        themeId: prefs.themeId,
+        appearance: prefs.theme,
+        themes: [
+          ...listBuiltinThemes().map((t) => describe(t, "builtin")),
+          ...custom.slice(0, 100).map((t) => describe(t, "custom")),
+        ],
+      };
+    },
+
+    "theme.set": async ({ themeId, appearance }) => {
+      if (themeId !== undefined) {
+        const known =
+          listBuiltinThemes().some((t) => t.id === themeId) ||
+          (await listCustomThemes()).some((t) => t.id === themeId);
+        if (!known) fail(`No theme ${themeId}; read theme.list`);
+        await setThemeId(themeId);
+      }
+      if (appearance !== undefined) await setTheme(appearance);
+      const prefs = await loadPreferences();
+      return { themeId: prefs.themeId, appearance: prefs.theme };
+    },
+
+    "remote.status": async () => {
+      const status = await remoteNative.status();
+      return {
+        supported: status.supported,
+        enabled: status.enabled,
+        running: status.running,
+        starting: status.starting,
+        error: status.error,
+        pairingShowing: status.pairing !== null,
+        devices: status.devices.slice(0, 100).map((device) => ({
+          id: device.id,
+          name: device.name,
+          kind: device.kind,
+          appVersion: device.appVersion,
+          canType: device.write,
+          pairedAtMs: device.createdAtMs,
+          lastSeenAtMs: device.lastSeenAtMs,
+        })),
+      };
+    },
+
+    "remote.peers": () => {
+      const { peers, activePeerId } = useRemotePeers.getState();
+      return {
+        onScreen: activePeerId,
+        peers: peers.slice(0, 100).map((peer) => ({
+          id: peer.id,
+          name: peer.name,
+          desktopName: peer.desktopName,
+          status: peer.status,
+          canType: peer.write,
+          hostVersion: peer.hostVersion,
+          error: peer.error,
+          lastSeenAtMs: peer.lastSeenAtMs,
+        })),
+      };
+    },
+
+    "remote.focusPeer": async ({ peerId }) => {
+      const peers = useRemotePeers.getState();
+      if (peerId === undefined) {
+        peers.leave();
+        return { onScreen: null };
+      }
+      if (!peers.peers.some((peer) => peer.id === peerId))
+        fail(`No paired remote Terax ${peerId}; read remote.peers`);
+      await peers.select(peerId);
+      return { onScreen: useRemotePeers.getState().activePeerId };
+    },
+
+    "chat.state": async () => {
+      const { messages: _messages, ...state } = (await chat()[
+        "remote.chat.state"
+      ]({})) as {
+        messages?: unknown;
+      } & Record<string, unknown>;
+      return state;
+    },
+    "chat.send": ({ text, sessionId }) =>
+      chat()["remote.chat.send"]({ text, sessionId }),
+    "chat.new": () => chat()["remote.chat.new"]({}),
+    "chat.switch": ({ sessionId }) =>
+      chat()["remote.chat.switch"]({ sessionId }),
+    "chat.stop": () => chat()["remote.chat.stop"]({}),
+    "chat.configure": ({ agentId, modelId }) =>
+      chat()["remote.chat.configure"]({ agentId, modelId }),
+  };
+}

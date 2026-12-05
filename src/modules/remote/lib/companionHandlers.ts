@@ -68,7 +68,8 @@ function hasPendingApproval(
   );
 }
 
-function chatHandlers(): RemoteHandlers {
+/** The desktop chat as the companion drives it; also behind the chat.* registry commands. */
+export function chatHandlers(): RemoteHandlers {
   return createChatCommands({
     snapshot: () => {
       const s = useChatStore.getState();

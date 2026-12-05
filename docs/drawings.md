@@ -86,3 +86,15 @@ font. Excalidraw's menus use Terax's interface font.
 Remote Teraxes and the phone list only terminal tabs, so a drawing tab does
 not show there. The app snapshot (`terax_inspect`) lists it as `kind:
 "sketch"` with its title and id.
+
+## Agents
+
+Every agent surface reaches drawings through the `sketch.*` commands
+(`docs/pi-terax.md`): `sketch.list`, `sketch.read` (the diagram as Mermaid or
+GraphX), `sketch.open` (optionally drawn from Mermaid or GraphX),
+`sketch.import`, `sketch.convert` (open as a Mermaid or GraphX tab) and
+`sketch.detach` (its own window, or back). The drawing on screen is edited
+through its canvas (`lib/live.ts`); one that is not goes through its store
+file with the same import code (`lib/importDiagram.ts`). A drawing out in its
+window keeps its single writer: agents read its last save and must dock it
+before importing into it.

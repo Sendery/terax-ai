@@ -15,7 +15,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { BUILD_INFO } from "@/lib/buildInfo";
 import { getLaunchDir } from "@/lib/launchDir";
-import { IS_WINDOWS } from "@/lib/platform";
+import { IS_MAC, IS_WINDOWS } from "@/lib/platform";
 import { usePresence } from "@/lib/usePresence";
 import { quoteShellArg } from "@/lib/shellQuote";
 import { useZoom } from "@/lib/useZoom";
@@ -43,6 +43,7 @@ import {
   useChatLayoutStore,
   useChatStore,
 } from "@/modules/ai";
+import { createAppCommands } from "@/modules/commands/lib/appControl";
 import { createWorkspaceCommands } from "@/modules/commands/lib/workspaceControl";
 import { AiComposerProvider, type AttachDraftFile } from "@/modules/ai/lib/composer";
 import { AiResponseActionsContext } from "@/modules/ai/components/AiResponseContextMenu";
@@ -51,7 +52,11 @@ import {
   checkReadable,
   checkReadableCanonical,
 } from "@/modules/ai/lib/security";
-import { CommandPalette, createCommandItems } from "@/modules/command-palette";
+import {
+  CommandPalette,
+  type CommandPaletteActionContext,
+  createCommandItems,
+} from "@/modules/command-palette";
 import {
   buildAppSnapshot,
   useControlHandlers,
@@ -1772,6 +1777,9 @@ export default function App() {
   );
 
   useGlobalShortcuts(shortcutHandlers, { isDisabled: shortcutsDisabled });
+  // palette.run reaches shortcut actions that have no palette entry.
+  const shortcutHandlersRef = useRef(shortcutHandlers);
+  shortcutHandlersRef.current = shortcutHandlers;
 
   const registerTerminalHandle = useCallback(
     (leafId: number, h: TerminalPaneHandle | null) => {
@@ -2403,10 +2411,8 @@ export default function App() {
     />
   );
 
-  const commandPaletteItems = useMemo(
-    () =>
-      commandPaletteOpen
-        ? createCommandItems({
+  const buildPaletteContext = useCallback(
+    (): CommandPaletteActionContext => ({
             tabs,
             activeId,
             searchTarget,
@@ -2478,10 +2484,8 @@ export default function App() {
             newSpace: () => void handleNewSpace(),
             switchSpace: (id) => useSpaces.getState().setActive(id),
             openTerminalLab: terminalLabAvailable ? openTerminalLab : undefined,
-          })
-        : [],
+    }),
     [
-      commandPaletteOpen,
       tabs,
       activeId,
       searchTarget,
@@ -2516,6 +2520,13 @@ export default function App() {
       terminalLabAvailable,
     ],
   );
+  const commandPaletteItems = useMemo(
+    () => (commandPaletteOpen ? createCommandItems(buildPaletteContext()) : []),
+    [commandPaletteOpen, buildPaletteContext],
+  );
+  // The command bridge builds the palette on demand (palette.list, palette.run).
+  const paletteContextRef = useRef(buildPaletteContext);
+  paletteContextRef.current = buildPaletteContext;
 
   const attachDraftFileRef = useRef<AttachDraftFile | null>(null);
   const registerAttachment = useCallback((handler: AttachDraftFile | null) => {
@@ -2565,8 +2576,65 @@ export default function App() {
     }
   }, [openPrReviewTab, showSidebar]);
 
+  const appHandlers = useMemo(
+    () =>
+      createAppCommands({
+        tabs: () => tabsRef.current,
+        activeTabId: () => activeIdRef.current,
+        paletteItems: () => createCommandItems(paletteContextRef.current()),
+        paletteState: () => {
+          const active = tabsRef.current.find((t) => t.id === activeIdRef.current);
+          return {
+            activeKind: active?.kind ?? null,
+            activePrivate: active?.kind === "terminal" && active.private === true,
+            hasSelection: Boolean(captureReadableSelection()?.trim()),
+            hasReading: defaultReaderDoc() !== null,
+          };
+        },
+        runShortcut: (id) =>
+          shortcutHandlersRef.current[id]?.(new KeyboardEvent("keydown")),
+        bindings: (id) => usePreferencesStore.getState().shortcuts[id],
+        mac: IS_MAC,
+        focusTab: (tabId) => {
+          const tab = tabsRef.current.find((t) => t.id === tabId);
+          if (!tab) return;
+          useSpaces.getState().setActive(tab.spaceId);
+          activeIdRef.current = tabId;
+          setActiveId(tabId);
+        },
+        openSketchTab,
+        openMermaid: (source, title) => {
+          const checked = validateMermaidSource(source);
+          if (!checked.ok) throw { code: "command_failed", message: checked.message };
+          return newMermaidTab(checked.source, title);
+        },
+        openGraph: (source, graphId, origin) => {
+          const opened = openGraph(source, graphId, origin);
+          useSpaces.getState().setActive(opened.tab.spaceId);
+          warmTab(opened.tab.id);
+          activeIdRef.current = opened.tab.id;
+          setActiveId(opened.tab.id);
+          return opened;
+        },
+        updateGraph,
+        readGraph,
+      }),
+    [
+      captureReadableSelection,
+      defaultReaderDoc,
+      setActiveId,
+      openSketchTab,
+      newMermaidTab,
+      openGraph,
+      warmTab,
+      updateGraph,
+      readGraph,
+    ],
+  );
+
   const controlHandlers = useControlHandlers({
     workspaceHandlers,
+    appHandlers,
     tabsRef,
     activeIdRef,
     terminalRefs,
@@ -2696,6 +2764,7 @@ export default function App() {
           revision: tab.revision,
           source: tab.source,
           placement: tab.placement,
+          ...(tab.origin && { origin: tab.origin }),
         };
       },
       updateGraph: ({ graphId, documentId, expectedRevision, source }) => {

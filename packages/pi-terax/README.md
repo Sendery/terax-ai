@@ -26,7 +26,7 @@ Terax serves the same capabilities to MCP clients (Claude Code, Codex, Cursor, O
 - `terax_status`: reports whether this session is inside a Terax terminal, which capabilities are available, and how to enable them when not.
 - `terax_get_state`: returns a structural, redacted snapshot of tabs and sidebar state.
 - `terax_call`: invokes an allowlisted Terax command with a validated payload: tabs, spaces, panels, notes, scheduled tasks, diagrams, speech, and listing or reading terminal panes that are not private.
-- `terax_run`: invokes the commands that execute shell input (`terminal.send`, `terminal.open` and `terminal.split` with a command, and the `watch.*` commands that start polling). It is a separate tool so a host can withhold shell access by leaving it out.
+- `terax_run`: invokes the commands that execute shell input (`terminal.send`, `terminal.open` and `terminal.split` with a command, the `watch.*` commands that start polling, and `chat.send`, which wakes the Terax AI agent and its shell). It is a separate tool so a host can withhold shell access by leaving it out.
 - `terax_speak`: reads a short text aloud through Terax's local speech engine (`tts.speak`).
 - `terax_wait`: waits briefly before the next state check.
 - `terax_development_guide`: returns exact contribution points, invariants, tests, and verification commands for features, windows, settings, shortcuts, and commands.
@@ -148,6 +148,17 @@ completed assistant response when no ID is supplied. Git status supplies
 `nextOffset` for more changed paths. Space creation and removal and all Git
 mutations require approval under the agent's tool policy. Confirm before
 sending committed changes to the upstream remote.
+
+## Knowing and driving the whole app
+
+- `app.guide` returns the manual of the whole app by topic (`overview`, `commands`, `palette`, `shortcuts`, `recipes`, `limits`), generated from the registry; read `overview` first.
+- `palette.list` lists every command palette entry and keyboard shortcut action with its binding, whether it can run now, and how to reach it. `palette.run` runs one by id (`view.zoomIn`, `view.zenMode`, `tab.next`, `tab.newSketch`...). Entries that ask first or need arguments name the command to call instead.
+- Drawings: `sketch.list`, `sketch.read` (Mermaid or GraphX), `sketch.open` (optionally from Mermaid or GraphX), `sketch.import`, `sketch.convert`, `sketch.detach`.
+- GraphX from text: `graphx.convert` (Mermaid or PlantUML into a new GraphX tab that keeps the text) and `graphx.applyText` (revision-checked replace).
+- Themes: `theme.list`, `theme.set`. Remote access: `remote.status`, `remote.peers`, `remote.focusPeer`.
+- Terax AI chat: `chat.state`, `chat.new`, `chat.switch`, `chat.stop`, `chat.configure` through `terax_call`; `chat.send` through `terax_run`.
+
+See `docs/pi-terax.md` and `docs/agent-capability-audit.md` for arguments and what stays out of reach.
 
 ## Git views
 

@@ -921,7 +921,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
   }, [setTabs]);
 
   const openGraph = useCallback(
-    (source: string, requestedId?: string) => {
+    (source: string, requestedId?: string, origin?: GraphOrigin) => {
       const spec = parseGraphSource(source);
       if (
         requestedId !== undefined &&
@@ -945,6 +945,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
         source,
         revision: 1,
         placement: "tab",
+        ...(origin && { origin }),
       };
       setTabs((curr) => [...curr, tab]);
       setActiveId(tab.id);

@@ -49,9 +49,13 @@ Watches persist across restarts (`terax-watches.json`). The status bar shows a r
 
 A watch runs a command; a scheduled task wakes a coding agent with a prompt. Use a task when the work needs an agent every time, a watch when it only matters on change. Combining both is the live-update pattern: the watch detects, the agent's reply updates the graph, note or tab with `graphx.update`, `notes.update` or `tab.rename`.
 
+## Knowing the whole app and the palette
+
+`app.guide` is the manual an agent reads first: features, tab kinds, every command by area, every palette entry and shortcut, recipes and limits, generated from the registry so it cannot drift. `palette.list` and `palette.run` make every command palette entry and keyboard shortcut callable by id; an entry that asks first or needs arguments names its registry command instead, so the palette never bypasses approval (`src/modules/commands/lib/paletteAccess.ts`). `docs/agent-capability-audit.md` maps every user-facing capability to its command, MCP action and extension tool, and lists what is excluded and why.
+
 ## Approval and postures
 
-`src/modules/commands/lib/policy.ts` classifies every command as `read`, `act` or `approve`. The built-in agent asks before `approve` commands. Over MCP the tools that hold them are annotated destructive and open-world, so the host's own permission prompt applies. In Pi, shell-capable commands go through `terax_run`; the chat's accept-edits posture excludes that tool together with `bash`, and the read-only posture never had `terax_call`.
+`src/modules/commands/lib/policy.ts` classifies every command as `read`, `act` or `approve`. The built-in agent asks before `approve` commands. Over MCP the tools that hold them are annotated destructive and open-world, so the host's own permission prompt applies. `palette.run` is `act` and runs only entries classified as runnable. In Pi, shell-capable commands (now including `chat.send`, which wakes the Terax AI agent and its shell) go through `terax_run`; the chat's accept-edits posture excludes that tool together with `bash`, and the read-only posture never had `terax_call`.
 
 ## Default model per agent
 

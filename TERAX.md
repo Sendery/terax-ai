@@ -214,7 +214,7 @@ For a new or changed command, in one change:
 
 `allowlistParity.test.ts` (ids across registry, extension and Rust), `mcpSurface.test.ts` (every command in exactly one MCP action, manifest regenerated, extension tools aligned) and `parityRule.test.ts` (policy complete, read-only and destructive annotations honest, shell-capable list mirrored in the extension, every command area named in the agent's instructions, this rule present) enforce it.
 
-A user-facing feature that has no command yet (a new panel, a new kind of tab, a new store) is not finished until it has one, unless it must stay out of an agent's reach; say why in the change.
+A user-facing feature that has no command yet (a new panel, a new kind of tab, a new store) is not finished until it has one, unless it must stay out of an agent's reach; say why in the change and in `docs/agent-capability-audit.md`. A new command palette entry or keyboard shortcut is classified in `lib/paletteAccess.ts` (runnable through `palette.run`, a pointer to its registry command, or excluded with the reason): `paletteAccess.test.ts` fails for an unclassified palette entry and `SHORTCUT_ACCESS` does not compile without the shortcut. A new tab kind is described in `lib/guide.ts` (`TAB_KINDS` is keyed by the `Tab` union); `app.guide` is generated from these tables and the registry.
 
 ### UI conventions
 
