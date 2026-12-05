@@ -81,7 +81,7 @@ Every feature and command-palette command is available to agents through the MCP
 - **`terax --mcp`** is the Pi-Terax binary serving MCP over stdio. Claude Code, Codex, Cursor, OpenCode and Antigravity connect to it, and the Pi-Terax button next to the chat's agent picker registers it with each installed CLI in one click.
 - **The Pi-Terax extension** gives the Pi coding agent the same commands, plus a development skill for working on Pi-Terax itself.
 
-With them an agent can open and split terminals, read and type into panes that are not private, open files, diffs and diagrams, manage spaces, tabs, notes, tasks and watches, and capture a PNG of any part of the window without screen-recording permission. Both talk to the running app over an authenticated local bridge. See [agent control](docs/agent-control.md) and [Pi-Terax](docs/pi-terax.md).
+With them an agent can open and split terminals, read and type into panes that are not private, open files, diffs and diagrams, manage spaces, tabs, notes, tasks and watches, draw and convert Excalidraw drawings, write GraphX in Mermaid or PlantUML, change the theme, drive the AI chat, and capture a PNG of any part of the window without screen-recording permission. `palette.list` and `palette.run` reach every command-palette entry and keyboard shortcut, and `terax_inspect action=guide` returns a manual of the whole app generated from the command catalog, so an agent learns what Pi-Terax can do before it acts. Both talk to the running app over an authenticated local bridge. See [agent control](docs/agent-control.md) and [Pi-Terax](docs/pi-terax.md).
 
 ## GraphX diagrams
 
