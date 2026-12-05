@@ -14,10 +14,13 @@ import {
   diagramToGraphx,
   diagramToMermaid,
   extractDiagram,
-  graphxToMermaid,
-  looksLikeGraphx,
   type SketchElement,
 } from "@/modules/sketch/lib/diagram";
+import {
+  diagramShapes,
+  placeRightOf,
+} from "@/modules/sketch/lib/importDiagram";
+import { registerLiveSketch } from "@/modules/sketch/lib/live";
 import {
   loadScene,
   type StoredScene,
@@ -25,14 +28,12 @@ import {
   sceneToStore,
 } from "@/modules/sketch/lib/store";
 import {
-  convertToExcalidrawElements,
   Excalidraw,
   hashElementsVersion,
   MainMenu,
 } from "@excalidraw/excalidraw";
 import type {
   AppState,
-  BinaryFileData,
   BinaryFiles,
   ExcalidrawImperativeAPI,
   ExcalidrawInitialDataState,
@@ -215,34 +216,30 @@ export default function SketchCanvas({
 
   const importDiagram = useCallback(async (text: string) => {
     const excalidraw = api.current;
-    if (!excalidraw) return;
-    const mermaid = looksLikeGraphx(text) ? graphxToMermaid(text) : text;
-    const { parseMermaidToExcalidraw } = await import(
-      "@excalidraw/mermaid-to-excalidraw"
-    );
-    const parsed = await parseMermaidToExcalidraw(mermaid);
-    const added = convertToExcalidrawElements(
-      parsed.elements as Parameters<typeof convertToExcalidrawElements>[0],
-      { regenerateIds: true },
-    );
+    if (!excalidraw) throw new Error("The drawing is still loading.");
+    const shapes = await diagramShapes(text);
     const existing = excalidraw.getSceneElements();
     // New shapes go to the right of what is already drawn.
-    const right = existing.reduce(
-      (max, element) => Math.max(max, element.x + element.width),
-      -Infinity,
-    );
-    const left = added.reduce(
-      (min, element) => Math.min(min, element.x),
-      Infinity,
-    );
-    const dx =
-      Number.isFinite(right) && Number.isFinite(left) ? right + 120 - left : 0;
-    const placed = added.map((element) => ({ ...element, x: element.x + dx }));
-    const files = Object.values(parsed.files ?? {}) as BinaryFileData[];
-    if (files.length) excalidraw.addFiles(files);
+    const placed = placeRightOf(
+      existing,
+      shapes.elements,
+    ) as unknown as typeof existing;
+    if (shapes.files.length) excalidraw.addFiles(shapes.files);
     excalidraw.updateScene({ elements: [...existing, ...placed] });
     excalidraw.scrollToContent(placed, { fitToContent: true, animate: true });
   }, []);
+
+  // Agents reach the drawing on screen through its id (sketch.* commands).
+  useEffect(
+    () =>
+      registerLiveSketch(sketchId, {
+        elements: () =>
+          (api.current?.getSceneElements() ?? []) as readonly SketchElement[],
+        addDiagram: importDiagram,
+        flush,
+      }),
+    [sketchId, importDiagram, flush],
+  );
 
   if (loadError)
     return (
