@@ -20,7 +20,7 @@ use store::{
 
 const READER_DIR: &str = "reader";
 
-fn reader_store(app: &AppHandle) -> Result<ReaderStore, String> {
+pub(crate) fn reader_store(app: &AppHandle) -> Result<ReaderStore, String> {
     let root = app
         .path()
         .app_local_data_dir()

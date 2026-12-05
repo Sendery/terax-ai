@@ -67,20 +67,29 @@ impl PromptRedraw {
     /// rows the shell is about to repaint and returns whether it did.
     /// `stream_at_ground` must be false while the output stream is inside an
     /// escape sequence, where no bytes can be inserted.
+    #[cfg(test)]
     pub fn before_reflow(&mut self, term: &mut Terminal<'_, '_>, stream_at_ground: bool) -> bool {
-        if !self.armed || !stream_at_ground {
-            return false;
+        match self.reflow_erase(term, stream_at_ground) {
+            Some(erase) => {
+                term.vt_write(&erase);
+                true
+            }
+            None => false,
         }
-        let Some(rows) = self.rows(term) else {
-            return false;
-        };
+    }
+
+    /// The bytes `before_reflow` writes, for a caller that also records what
+    /// the terminal parses (a replica must parse them too).
+    pub fn reflow_erase(&self, term: &Terminal<'_, '_>, stream_at_ground: bool) -> Option<Vec<u8>> {
+        if !self.armed || !stream_at_ground {
+            return None;
+        }
         // Erase from the prompt's first row to the end of the screen (ED 0
         // also drops the soft-wrap flags, EL 2 would not) and park the
         // cursor on its own row at the left edge. Both shells start their
         // repaint with relative vertical moves and a carriage return.
-        let (top, cursor) = rows;
-        term.vt_write(format!("\x1b[{top};1H\x1b[J\x1b[{cursor};1H").as_bytes());
-        true
+        let (top, cursor) = self.rows(term)?;
+        Some(format!("\x1b[{top};1H\x1b[J\x1b[{cursor};1H").into_bytes())
     }
 
     /// One-based rows of the prompt start and of the cursor, when the prompt

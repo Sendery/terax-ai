@@ -131,11 +131,20 @@ pub fn is_safe_session_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Claude Code's config directory: `CLAUDE_CONFIG_DIR` when set to an
+/// absolute path, as Claude Code itself honours it, else `~/.claude`.
+pub(crate) fn claude_config_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| Some(dirs::home_dir()?.join(".claude")))
+}
+
 pub(crate) fn sessions_root(agent: AgentKind) -> Option<PathBuf> {
     let home = dirs::home_dir()?;
     Some(match agent {
         AgentKind::Pi => home.join(".pi").join("agent").join("sessions"),
-        AgentKind::Claude => home.join(".claude").join("projects"),
+        AgentKind::Claude => claude_config_dir()?.join("projects"),
     })
 }
 

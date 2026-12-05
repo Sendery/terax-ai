@@ -1,12 +1,13 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { Cancel01Icon, TerminalIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { MOD_KEY } from "@/lib/platform";
 import { displayAgent } from "@/modules/agents/lib/format";
 import { relationDescription, relationLabel, type FlowRelation } from "@/modules/agent-flow/coordination";
 import { accent, runName } from "@/modules/agent-flow/FlowCanvas";
 import { SignalStrip } from "@/modules/agent-flow/FlowSignals";
 import { flowTime } from "@/modules/agent-flow/FlowTimeline";
-import { beforeTime, FLOW_LABELS, PROCESS_LABELS, type FlowTask, type TraceEvent } from "@/modules/agent-flow/model";
+import { FLOW_LABELS, PROCESS_LABELS, type FlowTask, type TraceEvent } from "@/modules/agent-flow/model";
 import { actorEvents, contextPercent, describeActor, eventLabel, processEvents, type Actor, type FlowBranch } from "@/modules/agent-flow/scene";
 import type { FlowTrace } from "@/modules/agent-flow/traceReader";
 
@@ -28,8 +29,17 @@ export function UsageMetrics({ usage }: { usage: NonNullable<Actor["usage"]> }) 
   );
 }
 
+/**
+ * Whether a click on an event should move the timeline: only with the
+ * platform's modifier (Cmd on macOS, where Ctrl+click opens a context menu;
+ * Ctrl elsewhere). A plain click selects the event and leaves the timeline.
+ */
+export function jumpsTimeline(event: { metaKey: boolean; ctrlKey: boolean }): boolean {
+  return event.metaKey || event.ctrlKey;
+}
+
 export function FlowInspector({
-  branch, task, trace, eventId, time, onClose, onJump, onActivate, onRoot, pinned, onPin, relations, onRelation, pending,
+  branch, task, trace, eventId, time, onClose, onJump, onFocusEvent, onActivate, onRoot, pinned, onPin, relations, onRelation, pending,
 }: {
   branch: FlowBranch;
   task?: FlowTask;
@@ -38,6 +48,8 @@ export function FlowInspector({
   time: number | null;
   onClose: () => void;
   onJump: (at: number) => void;
+  /** Selects an event and marks it on the timeline without moving it. */
+  onFocusEvent: (id: string, at: number) => void;
   onActivate: (tabId: number, leafId: number) => void;
   onRoot: () => void;
   pinned: boolean;
@@ -50,10 +62,13 @@ export function FlowInspector({
   const [limit, setLimit] = useState(PAGE);
   const [stat, setStat] = useState<string | null>(null);
   const run = branch.run;
+  // Every event so far, wherever the timeline cursor is: moving the timeline
+  // must not hide the messages after it. Events after the cursor are dimmed.
   const relevant = useMemo(() => {
-    const events = beforeTime(actorEvents(branch, task, trace), time).filter((event) => event.kind !== "usage");
-    return task?.process ? processEvents(task, events, time) : events;
-  }, [branch, task, time, trace]);
+    const events = actorEvents(branch, task, trace).filter((event) => event.kind !== "usage");
+    return task?.process ? processEvents(task, events, null) : events;
+  }, [branch, task, trace]);
+  const jumpHint = `${MOD_KEY}+click moves the timeline here`;
   const actor = describeActor(branch, task, trace, time);
   const focused = relevant.find((event) => event.id === eventId);
   const filtered = [...relevant].reverse().filter((event) => {
@@ -107,7 +122,7 @@ export function FlowInspector({
         {actor.signals.length && mode === "Activity" ? (
           <div className="flow-inspector-signals">
             <span>Recent signals</span>
-            <SignalStrip events={actor.signals} onSelect={(event) => onJump(event.at)} />
+            <SignalStrip events={actor.signals} onSelect={(event) => onFocusEvent(event.id, event.at)} />
           </div>
         ) : null}
         {focused ? <div className="flow-inspector-focus" key={focused.id}>
@@ -139,13 +154,16 @@ export function FlowInspector({
         {run.projectHistory ? <p className="flow-inspector-note">Matched by project folder.</p> : null}
         {filtered.length ? <ol className="flow-event-list">
           {filtered.slice(0, limit).map((event) => <li key={event.id}>
-            <button type="button" aria-current={event.at === time ? "step" : undefined} onClick={() => onJump(event.at)}>
+            <button type="button" aria-current={event.at === time ? "step" : undefined}
+              aria-pressed={event.id === eventId} data-after-cursor={time !== null && event.at > time ? "" : undefined}
+              title={jumpHint}
+              onClick={(click) => jumpsTimeline(click) ? onJump(event.at) : onFocusEvent(event.id, event.at)}>
               <span><b>{eventLabel(event)}</b><time dateTime={new Date(event.at).toISOString()}>{flowTime.format(event.at)}</time></span>
               {event.kind !== "tool" && event.text ? <small>{event.text}</small> : null}
               {event.file ? <small>{event.file}</small> : null}
             </button>
           </li>)}
-        </ol> : <p className="flow-inspector-note">No {mode.toLowerCase()} at this point in the timeline.</p>}
+        </ol> : <p className="flow-inspector-note">No {mode.toLowerCase()} yet.</p>}
         {filtered.length > limit ? <button type="button" onClick={() => setLimit((count) => count + PAGE)}>Earlier events</button> : null}
       </div>
     </aside>

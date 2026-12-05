@@ -38,6 +38,7 @@ type Props = {
   onNewPreview: () => void;
   onNewEditor: () => void;
   onNewGraph: () => void;
+  onNewSketch: () => void;
   onNewGitGraph: () => void;
   onClose: (id: number) => void;
   /** Promote a preview (transient) tab to persistent. */
@@ -68,6 +69,8 @@ type Props = {
   onActivateLocalAgent: () => void;
   onOpenSettings: () => void;
   spaceSwitcher: ReactNode;
+  /** Replaces the local tab bar, e.g. with a remote Terax's tabs. */
+  tabStrip?: ReactNode;
   searchTarget: SearchTarget;
   searchRef: RefObject<SearchInlineHandle | null>;
 };
@@ -86,6 +89,7 @@ export function Header({
   onNewPreview,
   onNewEditor,
   onNewGraph,
+  onNewSketch,
   onNewGitGraph,
   onClose,
   onPin,
@@ -109,6 +113,7 @@ export function Header({
   onActivateLocalAgent,
   onOpenSettings,
   spaceSwitcher,
+  tabStrip,
   searchTarget,
   searchRef,
 }: Props) {
@@ -277,7 +282,7 @@ export function Header({
         data-tauri-drag-region
       >
         {spaceSwitcher}
-        <TabBar
+        {tabStrip ?? <TabBar
           tabs={tabs}
           activeId={activeId}
           onSelect={onSelect}
@@ -289,6 +294,7 @@ export function Header({
           onNewPreview={onNewPreview}
           onNewEditor={onNewEditor}
           onNewGraph={onNewGraph}
+          onNewSketch={onNewSketch}
           onNewGitGraph={onNewGitGraph}
           onClose={onClose}
           onPin={onPin}
@@ -296,7 +302,7 @@ export function Header({
           onSetColor={onSetColor}
           onReorder={onReorder}
           compact={compact}
-        />
+        />}
         <div data-tauri-drag-region className="h-full min-w-2 flex-1" />
       </div>
 

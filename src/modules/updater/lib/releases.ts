@@ -180,6 +180,25 @@ export function extensionReleaseAssetUrl(
   return `https://github.com/${repository}/releases/download/v${clean}/${EXTENSION_ASSET_PREFIX}${clean}${EXTENSION_ASSET_SUFFIX}`;
 }
 
+export const COMPANION_ANDROID_ASSET_PREFIX = "Pi-Terax-Companion_";
+export const COMPANION_ANDROID_ASSET_SUFFIX = ".apk";
+
+/**
+ * Where the phone companion of this version is downloaded. The Android APK
+ * ships on the same release as the desktop build, so the running version maps
+ * to its asset; iPhone has no build yet and gets the release page.
+ */
+export function companionReleaseUrl(
+  repository: string,
+  version: string,
+  platform: "android" | "ios",
+): string {
+  const clean = version.trim().replace(/^v/, "");
+  const base = `https://github.com/${repository}/releases`;
+  if (platform === "ios") return `${base}/tag/v${clean}`;
+  return `${base}/download/v${clean}/${COMPANION_ANDROID_ASSET_PREFIX}${clean}${COMPANION_ANDROID_ASSET_SUFFIX}`;
+}
+
 /**
  * A single copy-pasteable install/update command for the companion extension,
  * varying by OS: a POSIX `curl` one-liner for macOS/Linux (and unknown), a

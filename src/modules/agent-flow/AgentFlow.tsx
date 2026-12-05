@@ -57,6 +57,36 @@ export default function AgentFlow({
     windowAction={isTauri() ? { label: "Detach", run: detach, pending: detaching } : undefined} windowMessage={message} />;
 }
 
+/**
+ * Whether Claude Code's hooks (installed in ~/.claude/settings.json by Terax)
+ * are on. Without them a Claude session is found only from the command line
+ * and stays "Working", with no transcript. Checked while a Claude session
+ * is live and Flow is open, in the desktop app only.
+ */
+function useClaudeHooks(check: boolean) {
+  const [state, setState] = useState<"unknown" | "on" | "off">("unknown");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    if (!check || !isTauri()) return;
+    let current = true;
+    invoke<boolean>("agent_claude_hooks_status")
+      .then((on) => { if (current) setState(on ? "on" : "off"); })
+      .catch(() => {});
+    return () => { current = false; };
+  }, [check]);
+  const enable = () => {
+    setBusy(true);
+    setFailed(false);
+    invoke("agent_enable_claude_hooks")
+      .then(() => setEnabled(true))
+      .catch(() => setFailed(true))
+      .finally(() => setBusy(false));
+  };
+  return { off: check && state === "off", busy, failed, enabled, enable };
+}
+
 export function AgentFlowView({
   open, data, background, refresh, onRefresh, onActivate, onOpenDiff, windowAction, windowMessage, control,
 }: {
@@ -78,6 +108,8 @@ export function AgentFlowView({
   const [time, setTime] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [selection, setSelection] = useState<FlowSelection | null>(null);
+  /** The event picked in the side panel, marked on the timeline without moving it. */
+  const [focusMark, setFocusMark] = useState<{ event: string; at: number } | null>(null);
   const [near, setNear] = useState<string[]>([]);
   const [navigator, setNavigator] = useState(false);
   const [search, setSearch] = useState("");
@@ -87,6 +119,8 @@ export function AgentFlowView({
   const [focusRequest, setFocusRequest] = useState<{ key: string; tick: number } | null>(null);
   const [retirementTick, setRetirementTick] = useState(0);
   const { runs, children, digests, panes, hidden, deliveries, notifications, loading, failed } = data;
+  const claudeLive = runs.some((run) => run.active && run.harness === "claude");
+  const hooks = useClaudeHooks(open && claudeLive);
   const scopedRuns = useMemo(() => runs.filter((run) => actualScope === "all" || run.active), [runs, actualScope]);
   const groups = useMemo(() => sourceGroups(panes, background ? [...scopedRuns, background.run] : scopedRuns),
     [panes, scopedRuns, background]);
@@ -364,6 +398,17 @@ export function AgentFlowView({
             </div>
           ) : null}
           {failed ? <small className="flow-history-error" role="status">Some history could not load.</small> : null}
+          {hooks.off ? (
+            <p className="flow-hooks-notice" role="status">
+              Claude Code alerts are off, so Claude sessions do not report their state or link
+              their transcript here.{" "}
+              <button type="button" disabled={hooks.busy} onClick={hooks.enable}>
+                {hooks.busy ? "Enabling…" : "Enable"}
+              </button>
+              {hooks.failed ? <small> Could not enable them.</small> : null}
+              {hooks.enabled ? <small> Enabled: restart running Claude sessions to pick them up.</small> : null}
+            </p>
+          ) : null}
         </div>
 
         {latest ? (
@@ -391,6 +436,10 @@ export function AgentFlowView({
           <FlowInspector key={`${branch.run.key}:${task?.id ?? "root"}`}
             branch={branch} task={task} trace={detailTrace} eventId={selection?.event} time={time}
             onClose={() => setSelection(null)} onJump={jump} onActivate={onActivate}
+            onFocusEvent={(event, at) => {
+              setSelection((current) => current && { ...current, event });
+              setFocusMark({ event, at });
+            }}
             pending={time === null ? nodeStatus.get(branch.run.key)?.pending : undefined}
             relations={relations.filter(({ from, to }) => from === branch.run.key || to === branch.run.key)}
             onRelation={selectRelation}
@@ -422,7 +471,8 @@ export function AgentFlowView({
       </div>
 
       <FlowTimeline marks={timeline.marks} lanes={timeline.lanes} time={time} setTime={setTime}
-        playing={playing} setPlaying={setPlaying} />
+        playing={playing} setPlaying={setPlaying}
+        focus={focusMark && selection?.event === focusMark.event ? focusMark.at : null} />
     </section>
   );
 }

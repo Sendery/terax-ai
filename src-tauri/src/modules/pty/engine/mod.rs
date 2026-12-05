@@ -53,6 +53,14 @@ mod snapshot;
 pub mod state;
 #[cfg(feature = "ghostty-engine")]
 mod text;
+#[cfg(any(test, feature = "ghostty-engine"))]
+pub mod stream;
+#[cfg(feature = "ghostty-engine")]
+mod vt_snapshot;
+#[cfg(all(test, feature = "ghostty-engine"))]
+mod replica_tests;
+#[cfg(all(test, feature = "ghostty-engine"))]
+mod stream_measure;
 
 #[cfg(feature = "ghostty-engine")]
 pub use runtime::*;
@@ -224,6 +232,7 @@ mod runtime {
     use super::super::colors::Colors;
     use super::health::EngineHealth;
     use super::snapshot::Snapshotter;
+    use super::stream::{StreamHub, StreamPoll};
     use super::EngineFailure;
     use super::{validate_size, Decision, Pump, QUEUE_DEPTH, SCROLLBACK_BYTES};
 
@@ -254,6 +263,10 @@ mod runtime {
             super::input::InputEvent,
             SyncSender<Result<Vec<u8>, String>>,
         ),
+        /// Replica only: start over from a snapshot of this size.
+        Reset { cols: u16, rows: u16 },
+        /// Replica only: the host's grid changed, in order with its output.
+        Resize { cols: u16, rows: u16 },
         Shutdown,
     }
 
@@ -360,6 +373,8 @@ mod runtime {
         scrollback_rows: Option<u32>,
         scroll: i64,
         full: bool,
+        /// A replica peer needs a snapshot of the terminal (`stream.rs`).
+        stream_snapshot: bool,
         stop: bool,
         text_requests: Vec<TextRequest>,
         interaction_requests: Vec<InteractionRequest>,
@@ -438,6 +453,7 @@ mod runtime {
         control: Arc<Mutex<Control>>,
         stats: Arc<Stats>,
         health: Arc<EngineHealth>,
+        stream: Arc<StreamHub>,
     }
 
     impl EngineHandle {
@@ -719,6 +735,39 @@ mod runtime {
             self.update(|c| c.full = true);
         }
 
+        /// Replica records after the stream offset `after` (0: none yet),
+        /// waiting up to `wait`. Blocks the caller only; see `stream.rs`.
+        pub fn stream_poll(
+            &self,
+            after: u64,
+            wait: std::time::Duration,
+            coalesce: bool,
+            cancel: impl Fn() -> bool,
+        ) -> StreamPoll {
+            self.stream.poll(
+                after,
+                wait,
+                coalesce,
+                || self.update(|c| c.stream_snapshot = true),
+                cancel,
+            )
+        }
+
+        #[cfg(test)]
+        pub fn request_stream_snapshot(&self) {
+            self.update(|c| c.stream_snapshot = true);
+        }
+
+        /// The session's input finished; no more records will follow.
+        pub fn stream_ended(&self) -> bool {
+            self.stream.ended()
+        }
+
+        /// The child's exit status, for the exit record peers receive.
+        pub fn stream_exit_code(&self, code: i32) {
+            self.stream.set_exit_code(code);
+        }
+
         pub fn stats(&self) -> EngineStats {
             let s = &self.stats;
             let scrollback_rows = s.scrollback_rows.load(Ordering::Acquire);
@@ -757,6 +806,22 @@ mod runtime {
                 return false;
             }
             self.tx.send(Input::Bytes(bytes)).is_ok()
+        }
+
+        /// Replica only: the terminal starts over at `cols` x `rows`; the
+        /// snapshot's VT bytes follow through `feed`.
+        pub fn replica_reset(&self, cols: u16, rows: u16) -> bool {
+            self.replica_send(Input::Reset { cols, rows })
+        }
+
+        /// Replica only: the host's grid changed, in order with its output.
+        pub fn replica_resize(&self, cols: u16, rows: u16) -> bool {
+            self.replica_send(Input::Resize { cols, rows })
+        }
+
+        fn replica_send(&self, input: Input) -> bool {
+            let gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+            *gate == InputState::Accepting && self.tx.send(input).is_ok()
         }
 
         /// Ordered after accepted output. This may block on the bounded queue:
@@ -844,6 +909,10 @@ mod runtime {
         pub appearance: Appearance,
         /// None retains the low-level byte-budget policy used by benchmarks.
         pub scrollback_rows: Option<u32>,
+        /// A replica of a peer's terminal (`docs/remote-peers.md`): fed the
+        /// bytes the host's terminal parsed, so it skips the erase-wrap fix
+        /// the host already applied and never writes the clipboard.
+        pub replica: bool,
     }
 
     pub fn start_with_colors(
@@ -945,6 +1014,29 @@ mod runtime {
         )
     }
 
+    /// A terminal with no process: a replica of a peer's terminal, fed by
+    /// `EngineInput::replica_reset`, `feed` and `replica_resize`. Its query
+    /// answers go nowhere, since the host's real terminal already answered.
+    pub fn start_replica(
+        cols: u16,
+        rows: u16,
+        options: EngineOptions,
+        frames: FrameSink,
+    ) -> Result<Engine, String> {
+        start_config(
+            cols,
+            rows,
+            EngineOptions {
+                replica: true,
+                ..options
+            },
+            None,
+            false,
+            frames,
+            Box::new(|_| {}),
+        )
+    }
+
     fn start_config(
         cols: u16,
         rows: u16,
@@ -963,10 +1055,12 @@ mod runtime {
         let control = Arc::new(Mutex::new(Control::default()));
         let stats = Arc::new(Stats::default());
         let health = Arc::new(EngineHealth::default());
+        let stream = Arc::new(StreamHub::default());
         let thread = {
             let control = control.clone();
             let stats = stats.clone();
             let health = health.clone();
+            let stream = stream.clone();
             thread::Builder::new()
                 .name("terax-pty-engine".into())
                 .spawn(move || {
@@ -984,8 +1078,10 @@ mod runtime {
                             replies,
                             ready_tx,
                             health.clone(),
+                            stream.clone(),
                         );
                     }));
+                    stream.end();
                     stats.clipboard.close();
                     if result.is_err() {
                         health.fail(EngineFailure::Panicked);
@@ -1011,6 +1107,7 @@ mod runtime {
                 control,
                 stats,
                 health: health.clone(),
+                stream,
             },
             input: EngineInput {
                 tx,
@@ -1070,10 +1167,22 @@ mod runtime {
         block_actions: Option<super::block_actions::BlockActions>,
         control: Arc<Mutex<Control>>,
         stats: Arc<Stats>,
+        /// Peers replicating this terminal (`stream.rs`).
+        stream: Arc<StreamHub>,
+        /// This terminal is itself a replica (`EngineOptions::replica`).
+        replica: bool,
     }
 
     impl Session<'_> {
         fn feed(&mut self, raw: &[u8]) {
+            if self.replica {
+                // The host already filtered these bytes.
+                self.feed_filtered(raw);
+                self.stats
+                    .bytes_fed
+                    .fetch_add(raw.len() as u64, Ordering::Relaxed);
+                return;
+            }
             // Erase-line repaints must not leave stale soft wraps behind
             // (erase_wrap.rs); everything below sees the filtered bytes.
             let mut filtered = std::mem::take(&mut self.erase_wrap_out);
@@ -1089,6 +1198,9 @@ mod runtime {
         }
 
         fn feed_filtered(&mut self, bytes: &[u8]) {
+            // Exactly what the terminal parses, so a replica fed the same
+            // bytes ends in the same state.
+            self.stream.output(bytes);
             self.keyboard_modes.ingest(bytes);
             let prompt_redraw = &mut self.prompt_redraw;
             if let Some(blocks) = &mut self.blocks {
@@ -1120,6 +1232,13 @@ mod runtime {
             self.update_scrollback_rows();
             self.flush_replies();
             self.pump.output();
+            if self.stream.primary_missing()
+                && self.term.active_screen().ok() == Some(libghostty_vt::screen::Screen::Primary)
+            {
+                // The peer's snapshot had only the alternate screen; the
+                // primary it returns to comes with a new snapshot.
+                self.stream.discontinue();
+            }
         }
 
         fn update_input_state(&self) {
@@ -1211,9 +1330,57 @@ mod runtime {
                 .clear_preserving_cursor_row()
                 .map_err(|error| error.to_string())?;
             if changed {
+                // No byte describes this clear: peers start from a snapshot.
+                self.stream.discontinue();
                 self.host_mutated()?;
             }
             Ok(changed)
+        }
+
+        fn resize_grid(&mut self, cols: u16, rows: u16, width: u32, height: u32) {
+            match self.term.resize(cols, rows, width, height) {
+                Ok(()) => {
+                    let grid_changed = (cols, rows) != self.size;
+                    self.size = (cols, rows);
+                    self.cell_pixels = (width, height);
+                    self.snapshot.set_cell_pixels(width, height);
+                    self.search.invalidate();
+                    self.update_scrollback_rows();
+                    self.pump.request_full();
+                    self.flush_replies();
+                    if grid_changed {
+                        self.stream.resize(cols, rows);
+                    }
+                }
+                Err(e) => log::warn!("terminal engine resize to {cols}x{rows} failed: {e}"),
+            }
+        }
+
+        /// A replica starts over: an empty terminal at the host's size, then
+        /// the snapshot's VT bytes through `feed`.
+        fn replica_reset(&mut self, cols: u16, rows: u16) {
+            if !self.replica || validate_size(cols, rows).is_err() {
+                return;
+            }
+            self.selection.reset(&self.term);
+            self.term.reset();
+            // A full reset keeps colour overrides; the snapshot sets the
+            // host's again.
+            self.term
+                .vt_write(b"\x1b]104\x1b\\\x1b]110\x1b\\\x1b]111\x1b\\\x1b]112\x1b\\");
+            self.keyboard_modes = super::keyboard_modes::KeyboardModes::default();
+            if (cols, rows) != self.size {
+                self.resize_grid(cols, rows, self.cell_pixels.0, self.cell_pixels.1);
+            }
+            if let Err(error) = self.host_mutated() {
+                log::warn!("terminal replica reset failed: {error}");
+            }
+        }
+
+        fn replica_resize(&mut self, cols: u16, rows: u16) {
+            if self.replica && (cols, rows) != self.size && validate_size(cols, rows).is_ok() {
+                self.resize_grid(cols, rows, self.cell_pixels.0, self.cell_pixels.1);
+            }
         }
 
         fn flush_replies(&mut self) {
@@ -1258,21 +1425,15 @@ mod runtime {
                     if cols != self.size.0 {
                         // The shell repaints its prompt after the reflow;
                         // see prompt_redraw.rs.
-                        self.prompt_redraw
-                            .before_reflow(&mut self.term, self.erase_wrap.at_ground());
-                    }
-                    match self.term.resize(cols, rows, width, height) {
-                        Ok(()) => {
-                            self.size = (cols, rows);
-                            self.cell_pixels = (width, height);
-                            self.snapshot.set_cell_pixels(width, height);
-                            self.search.invalidate();
-                            self.update_scrollback_rows();
-                            self.pump.request_full();
-                            self.flush_replies();
+                        if let Some(erase) = self
+                            .prompt_redraw
+                            .reflow_erase(&self.term, self.erase_wrap.at_ground())
+                        {
+                            self.stream.output(&erase);
+                            self.term.vt_write(&erase);
                         }
-                        Err(e) => log::warn!("terminal engine resize to {cols}x{rows} failed: {e}"),
                     }
+                    self.resize_grid(cols, rows, width, height);
                 }
             }
             if let Some((width, height)) = c.cell_pixels {
@@ -1320,6 +1481,13 @@ mod runtime {
             }
             if c.full {
                 self.pump.request_full();
+            }
+            if c.stream_snapshot {
+                // Between two feeds, so the snapshot and the log's offset agree.
+                match super::vt_snapshot::take(&self.term) {
+                    Ok(snapshot) => self.stream.publish(snapshot),
+                    Err(error) => log::warn!("terminal stream snapshot failed: {error}"),
+                }
             }
             for request in c.text_requests {
                 let result = if self.health.failure().is_some() {
@@ -1617,6 +1785,7 @@ mod runtime {
                 self.update_input_state();
                 self.finish();
                 self.input_finished = true;
+                self.stream.end();
                 self.reply_sink.take();
                 *self.replies.borrow_mut() = Vec::new();
             }
@@ -1647,6 +1816,7 @@ mod runtime {
         reply_sink: ReplySink,
         ready: SyncSender<Result<(), String>>,
         health: Arc<EngineHealth>,
+        stream: Arc<StreamHub>,
     ) {
         let replies = RefCell::new(Vec::new());
         let setup = || -> Result<(Terminal<'static, '_>, Snapshotter), libghostty_vt::Error> {
@@ -1676,8 +1846,12 @@ mod runtime {
             }
         };
         let mut shell = super::shell::ShellIntegration::new(shell_token);
-        let clipboard = stats.clone();
-        shell.on_clipboard(move |data| clipboard.clipboard.record(data));
+        // A replica's program runs on the host, whose own pane already
+        // handled its clipboard writes.
+        if !options.replica {
+            let clipboard = stats.clone();
+            shell.on_clipboard(move |data| clipboard.clipboard.record(data));
+        }
         let mut session = Session {
             term,
             snapshot,
@@ -1707,6 +1881,8 @@ mod runtime {
             block_actions: blocks_enabled.then(super::block_actions::BlockActions::default),
             control,
             stats,
+            stream,
+            replica: options.replica,
         };
         session.update_scrollback_rows();
         session.update_input_state();
@@ -1729,6 +1905,8 @@ mod runtime {
             };
             match message {
                 Input::Bytes(bytes) => session.feed(&bytes),
+                Input::Reset { cols, rows } => session.replica_reset(cols, rows),
+                Input::Resize { cols, rows } => session.replica_resize(cols, rows),
                 Input::Wake => {}
                 Input::Encode(event, reply) => {
                     let result = if session.input_finished || session.health.failure().is_some() {

@@ -22,12 +22,18 @@ import {
   useSortable,
   verticalListSortingStrategy,
 } from "@/modules/dnd";
+import {
+  RemotePeerSection,
+  activePeer,
+  useRemotePeers,
+} from "@/modules/remote-peer";
 import { useShortcutLabel } from "@/modules/shortcuts";
 import { labelFor, type Tab, TabIcon } from "@/modules/tabs";
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
   Cancel01Icon,
+  ComputerTerminal02Icon,
   Delete02Icon,
   PencilEdit02Icon,
   PlusSignIcon,
@@ -97,6 +103,8 @@ export function SpaceSwitcher({
   const setActive = useSpaces((s) => s.setActive);
   const rename = useSpaces((s) => s.rename);
   const shortcut = useShortcutLabel("space.overview");
+  const remote = useRemotePeers(activePeer);
+  const leaveRemote = useRemotePeers((s) => s.leave);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [active, setActiveDrag] = useState<ActiveDrag>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() =>
@@ -188,8 +196,17 @@ export function SpaceSwitcher({
           title={shortcut ? `Spaces · ${shortcut}` : "Spaces"}
           className="flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-muted-foreground/90 outline-none transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground"
         >
+          {remote ? (
+            <HugeiconsIcon
+              icon={ComputerTerminal02Icon}
+              size={13}
+              strokeWidth={1.9}
+              className="shrink-0"
+              style={remote.color ? { color: remote.color } : undefined}
+            />
+          ) : null}
           <span className="max-w-36 truncate text-xs font-medium">
-            {current.name}
+            {remote ? remote.name : current.name}
           </span>
           <HugeiconsIcon
             icon={ArrowRight01Icon}
@@ -223,7 +240,7 @@ export function SpaceSwitcher({
                   key={sp.id}
                   space={sp}
                   tabs={tabsBySpace.get(sp.id) ?? []}
-                  isActive={sp.id === activeId}
+                  isActive={!remote && sp.id === activeId}
                   canDelete={spaces.length > 1}
                   expanded={expanded.has(sp.id)}
                   editing={editingId === sp.id}
@@ -232,6 +249,7 @@ export function SpaceSwitcher({
                   }
                   onToggle={() => toggleExpand(sp.id)}
                   onSwitch={() => {
+                    leaveRemote();
                     setActive(sp.id);
                     onOpenChange(false);
                   }}
@@ -261,6 +279,7 @@ export function SpaceSwitcher({
             ) : null}
           </DragOverlay>
         </DndContext>
+        <RemotePeerSection open={open} onSelected={() => onOpenChange(false)} />
         <div className="mt-1.5 border-t border-border/60 pt-1.5">
           <button
             type="button"

@@ -185,6 +185,24 @@ export type SessionObserver = {
   onError?: (error: unknown) => void;
 };
 
+/**
+ * What a replica's stream reports besides the terminal itself
+ * (`remote_peer_replica_open`, docs/remote-peers.md). `input` is input the
+ * host refused, with its code (`read_only`, say).
+ */
+export type ReplicaStatus = {
+  kind:
+    | "live"
+    | "retrying"
+    | "ended"
+    | "denied"
+    | "revoked"
+    | "offline"
+    | "input";
+  code: string | null;
+  message: string | null;
+};
+
 export function engineAvailable(): Promise<boolean> {
   return invoke<boolean>("gterm_available").then(
     (value) => value === true,
@@ -274,6 +292,8 @@ export class EngineSession {
   private readonly clipboardWrites: NativeClipboardRelay;
   private inputStateValue: NativeState | null = null;
   private readonly isBench: boolean;
+  /** A replica of a desktop peer's terminal: its grid is the host's. */
+  private replica = false;
   private awaitingDraw: number[] = [];
   private latestAppliedSeq: number | null = null;
   private lastDrawnSeq: number | null = null;
@@ -409,6 +429,54 @@ export class EngineSession {
       colors: options.colors ?? null,
       cursorBlink: session.cursorBlinkPreference,
       scrollbackRows,
+    });
+  }
+
+  /**
+   * A replica of a desktop peer's terminal session (docs/remote-peers.md):
+   * a local engine session with no process, fed by the host's stream. Its
+   * grid follows the host's `cols` x `rows`, never this pane's size; input it
+   * encodes goes to the host.
+   */
+  static async openReplica(
+    renderer: TerminalRenderer,
+    options: {
+      peerId: string;
+      session: number;
+      cols: number;
+      rows: number;
+      observer?: SessionObserver;
+      colors?: EngineColors;
+      cursorBlink?: boolean;
+      scrollbackRows?: number;
+      onStatus: (status: ReplicaStatus) => void;
+    },
+  ): Promise<EngineSession> {
+    const scrollbackRows =
+      options.scrollbackRows ?? TERMINAL_SCROLLBACK_DEFAULT;
+    validateScrollbackRows(scrollbackRows);
+    const session = new EngineSession(
+      renderer,
+      options.observer ?? {},
+      { cols: options.cols, rows: options.rows },
+      false,
+    );
+    session.replica = true;
+    session.cursorBlinkPreference = options.cursorBlink ?? false;
+    session.desiredScrollbackRows = scrollbackRows;
+    const status = new Channel<ReplicaStatus>();
+    status.onmessage = (value) => {
+      if (!session.closed) options.onStatus(value);
+    };
+    return session.start("remote_peer_replica_open", {
+      id: options.peerId,
+      session: options.session,
+      cols: options.cols,
+      rows: options.rows,
+      colors: options.colors ?? null,
+      cursorBlink: session.cursorBlinkPreference,
+      scrollbackRows,
+      onStatus: status,
     });
   }
 
@@ -568,6 +636,7 @@ export class EngineSession {
         if (applied) {
           this.latestAppliedSeq = seq;
           this.latestAppliedSize = { cols: frame.cols, rows: frame.rows };
+          if (this.replica) this.size = { cols: frame.cols, rows: frame.rows };
         }
       } catch (error) {
         capacityBlocked = error instanceof RenderCapacityError;
@@ -1219,7 +1288,8 @@ export class EngineSession {
   }
 
   resize(cols: number, rows: number): void {
-    if (this.isBench || this.closed || this.failed) return;
+    // A replica's grid is the host's; the pane letterboxes it.
+    if (this.isBench || this.replica || this.closed || this.failed) return;
     if (this.id === null) {
       this.size = { cols, rows };
       return;
@@ -1256,7 +1326,7 @@ export class EngineSession {
   }
 
   resizeAndWait(cols: number, rows: number): Promise<void> {
-    if (this.isBench) return Promise.resolve();
+    if (this.isBench || this.replica) return Promise.resolve();
     this.cancelPendingResize();
     if (this.closed || this.failed)
       return Promise.reject(new Error("terminal engine is unavailable"));

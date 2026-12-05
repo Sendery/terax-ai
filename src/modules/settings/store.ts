@@ -421,9 +421,11 @@ export const TERMINAL_FONT_SIZE_DEFAULT = 14;
 export const TERMINAL_FONT_SIZE_MIN = 8;
 export const TERMINAL_FONT_SIZE_MAX = 32;
 
-export const TERMINAL_FONT_SIZES = [
-  10, 12, 13, 14, 15, 16, 18, 20, 22, 24,
-] as const;
+/** Every size the setting accepts, so a size reached by the text-size keys shows. */
+export const TERMINAL_FONT_SIZES: readonly number[] = Array.from(
+  { length: TERMINAL_FONT_SIZE_MAX - TERMINAL_FONT_SIZE_MIN + 1 },
+  (_, i) => TERMINAL_FONT_SIZE_MIN + i,
+);
 
 export const DEFAULT_PREFERENCES: Preferences = {
   lspActivation: {},
@@ -1052,6 +1054,14 @@ export async function setTerminalFontSize(value: number): Promise<void> {
       )
     : TERMINAL_FONT_SIZE_DEFAULT;
   await writePref(KEY_TERMINAL_FONT_SIZE, clamped);
+}
+
+/** The terminal text size one step bigger or smaller (1 px), within its range. */
+export function steppedTerminalFontSize(current: number, delta: 1 | -1): number {
+  return Math.min(
+    TERMINAL_FONT_SIZE_MAX,
+    Math.max(TERMINAL_FONT_SIZE_MIN, Math.round(current) + delta),
+  );
 }
 
 export async function setTerminalScrollback(value: number): Promise<void> {

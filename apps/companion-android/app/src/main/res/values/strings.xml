@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Terax Companion</string>
+
+
+    <string name="action_pair">Pair</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_ok">OK</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_remove_desktop">Remove this desktop</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_close">Close</string>
+
+    <string name="scan_prompt">Scan the pairing QR code shown by Terax</string>
+    <string name="paste_title">Paste pairing code</string>
+    <string name="paste_hint">terax://pair?...</string>
+
+    <string name="pair_confirm_title">Pair with this desktop?</string>
+    <string name="pair_confirm_message">A link wants to pair this phone with %1$s. Continue only if you opened it from your own desktop.</string>
+    <string name="pairing_title">Pairing</string>
+    <string name="pairing_preparing">Preparing this phone...</string>
+    <string name="pairing_connecting">Connecting to %1$s...</string>
+    <string name="pairing_success">Paired with %1$s</string>
+    <string name="pairing_failed_title">Pairing failed</string>
+    <string name="pairing_invalid_title">Invalid pairing code</string>
+
+    <string name="remove_title">Remove desktop</string>
+    <string name="remove_message">Remove %1$s from this phone? You can pair it again later.</string>
+
+    <string name="unnamed_desktop">Terax desktop</string>
+    <string name="device_fallback_name">Android phone</string>
+
+    <string name="desktop_connecting">Connecting to %1$s...</string>
+    <string name="desktop_revoked">This phone is no longer authorized on %1$s. Remove this desktop and pair it again.</string>
+    <string name="desktop_tunnel_failed">The tunnel could not be started.</string>
+    <string name="desktop_page_error">The page could not be loaded: %1$s</string>
+    <string name="desktop_renderer_gone">The web view stopped unexpectedly.</string>
+    <string name="no_app_for_link">No app on this phone can open that link.</string>
+    <string name="log_empty">(no tailcat output)</string>
+
+    <string name="reader_channel">Reader</string>
+    <string name="reader_channel_description">Playback controls while a Reader document plays</string>
+    <string name="reader_preparing">Preparing the reading...</string>
+    <string name="reader_untitled">Reader</string>
+    <string name="reader_album">Terax Reader</string>
+    <string name="reader_mark">Mark here</string>
+    <string name="reader_previous">Previous sentence</string>
+    <string name="reader_next">Next sentence</string>
+    <string name="reader_play">Play</string>
+    <string name="reader_pause">Pause</string>
+
+    <string name="update_companion_title">Update Pi-Terax Companion</string>
+    <string name="update_companion_available">%1$s runs Pi-Terax %2$s and this app is %3$s. Download Pi-Terax Companion %2$s to stay in step with it.</string>
+    <string name="update_companion_required">%1$s runs Pi-Terax %2$s, which this app (%3$s) cannot talk to. Download Pi-Terax Companion %2$s to use it.</string>
+    <string name="update_companion_download">Download</string>
+    <string name="update_later">Later</string>
+    <string name="update_desktop_available">Update Pi-Terax on %1$s: it runs %2$s and this app is %3$s.</string>
+    <string name="update_desktop_required">Update Pi-Terax on %1$s: it runs %2$s, which this app (%3$s) cannot talk to.</string>
+    <string name="update_no_browser">No browser is available to download the update.</string>
+</resources>

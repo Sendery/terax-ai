@@ -15,6 +15,7 @@ import type { TerminalSearch } from "@/modules/terminal/lib/terminalSearch";
 import {
   EngineSession,
   type EngineColors,
+  type NativeKeyEvent,
   type SessionObserver,
 } from "@/modules/terminal/gl/engineSession";
 import type { NativeState } from "@/modules/terminal/gl/nativeState";
@@ -50,7 +51,8 @@ export type NativeLeafView = {
   active?: () => boolean;
   focus: () => void;
 };
-type OpenNative = (
+/** Opens the engine session behind a leaf; a remote pane opens a replica. */
+export type OpenNative = (
   renderer: TerminalRenderer,
   options: TerminalSize & {
     cwd?: string;
@@ -101,6 +103,16 @@ export class NativeLeafSession implements NativeLeaf {
   }
   get commandRunning(): boolean {
     return !this.exited && Boolean(this.state?.commandRunning);
+  }
+
+  get screen(): {
+    cols: number;
+    rows: number;
+    cursorRow: number | null;
+  } | null {
+    if (this.disposed) return null;
+    const { cols, rows } = this.native?.grid ?? this.config.size;
+    return { cols, rows, cursorRow: this.native?.cursor?.y ?? null };
   }
 
   get opened(): Promise<void> {
@@ -297,6 +309,14 @@ export class NativeLeafSession implements NativeLeaf {
     if (!native || this.owner !== owner || this.id === null) return null;
     const text = await native.readText(maxLines);
     return this.owner === owner && this.id !== null ? text : null;
+  }
+  /** Bytes for a key as the terminal's current modes want it. */
+  async encodeKey(event: NativeKeyEvent): Promise<string> {
+    const native = await this.requireNative();
+    const sequence = await native.encodeKey(event);
+    if (native !== this.native || this.id === null)
+      throw new Error("Terminal is no longer available.");
+    return sequence;
   }
   async encodeShiftEnter(): Promise<string> {
     const native = await this.requireNative();

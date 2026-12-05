@@ -2,8 +2,9 @@
  * Which Mermaid sources GraphX draws.
  *
  * The pinned GraphX bundle carries its own Mermaid converter (`GraphX.fromMermaid`), which
- * runs inside the sandboxed GraphX frame. It reads diagrams of parts and connections and
- * refuses data charts (pie, xychart, quadrantChart, radar, packet, venn) and ZenUML.
+ * runs inside the sandboxed GraphX frame. It reads diagrams of parts and connections, and
+ * pie charts (drawn as a donut, since GraphX 1.9), and refuses the other data charts
+ * (xychart, quadrantChart, radar, packet, venn) and ZenUML.
  * Those, and anything it does not recognise, keep the Mermaid renderer as their fallback.
  *
  * The keyword table mirrors the converter's `TYPES` list; `mermaid.test.ts` checks it
@@ -27,6 +28,7 @@ const GRAPHX_MERMAID_TYPES: readonly RegExp[] = [
   /^sankey(-beta)?\b/,
   /^kanban\b/,
   /^treemap(-beta)?\b/,
+  /^pie\b/,
 ];
 
 const FRONTMATTER = /^\s*---\n[\s\S]*?\n---[ \t]*(?:\n|$)/;

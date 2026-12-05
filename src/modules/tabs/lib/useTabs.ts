@@ -8,6 +8,7 @@ import {
   replaceGraph,
   type GraphPlacement,
 } from "@/modules/graphx/lib/document";
+import type { GraphOrigin } from "@/modules/graphx/lib/converted";
 import { isMarkdownPath } from "@/lib/utils";
 import type { NoteCard } from "@/modules/notes/lib/cards";
 import {
@@ -144,6 +145,8 @@ export type GraphTab = TabBase & {
   revision: number;
   placement: GraphPlacement;
   panel?: { x: number; y: number; width: number; height: number };
+  /** The Mermaid or PlantUML text the document was converted from, to edit it again. */
+  origin?: GraphOrigin;
 };
 
 export type AiDiffStatus = "pending" | "approved" | "rejected";
@@ -207,8 +210,17 @@ export type ReaderTab = TabBase & {
   docId: string;
 };
 
+/** An Excalidraw drawing; the scene lives in its own store file (`sketchId`). */
+export type SketchTab = TabBase & {
+  id: number;
+  kind: "sketch";
+  title: string;
+  sketchId: string;
+};
+
 export type Tab =
   | ReaderTab
+  | SketchTab
   | (TabBase & { id: number; kind: "agent-flow"; title: string })
   | PrReviewTab
   | TerminalTab
@@ -278,7 +290,7 @@ export function applyTabPatch(tab: Tab, patch: TabPatch): Tab {
       ...colorPatch,
     };
   }
-  if (tab.kind === "mermaid") {
+  if (tab.kind === "mermaid" || tab.kind === "sketch") {
     return {
       ...tab,
       ...(patch.title !== undefined && { title: patch.title }),
@@ -909,7 +921,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
   }, [setTabs]);
 
   const openGraph = useCallback(
-    (source: string, requestedId?: string) => {
+    (source: string, requestedId?: string, origin?: GraphOrigin) => {
       const spec = parseGraphSource(source);
       if (
         requestedId !== undefined &&
@@ -933,6 +945,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
         source,
         revision: 1,
         placement: "tab",
+        ...(origin && { origin }),
       };
       setTabs((curr) => [...curr, tab]);
       setActiveId(tab.id);
@@ -945,13 +958,20 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     [],
   );
   const updateGraph = useCallback(
-    (graphId: string, documentId: string, revision: number, source: string) => {
+    (
+      graphId: string,
+      documentId: string,
+      revision: number,
+      source: string,
+      origin?: GraphOrigin,
+    ) => {
       const next = replaceGraph(
         tabsRef.current,
         graphId,
         documentId,
         revision,
         source,
+        origin,
       );
       setTabs(next);
       return findGraph(next, graphId);
@@ -1189,6 +1209,33 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     setActiveId(id);
     return activeSpaceIdRef.current;
   }, [setTabs]);
+
+  /** A new drawing, or the existing tab of `sketchId` when it is open. */
+  const openSketchTab = useCallback(
+    (input: { sketchId: string; title?: string }) => {
+      const existing = tabsRef.current.find(
+        (tab) => tab.kind === "sketch" && tab.sketchId === input.sketchId,
+      );
+      if (existing) {
+        setActiveId(existing.id);
+        return existing.id;
+      }
+      const id = nextIdRef.current++;
+      const tab: SketchTab = {
+        id,
+        kind: "sketch",
+        spaceId: activeSpaceIdRef.current,
+        title: input.title ?? "Drawing",
+        sketchId: input.sketchId,
+      };
+      const nextTabs = [...tabsRef.current, tab];
+      tabsRef.current = nextTabs;
+      setTabs(nextTabs);
+      setActiveId(id);
+      return id;
+    },
+    [setTabs],
+  );
 
   const openReaderTab = useCallback(
     (input: { docId: string; title: string; background?: boolean }) => {
@@ -1624,6 +1671,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     openReaderTab,
     openAgentFlowTab,
     closeAgentFlowTab,
+    openSketchTab,
     setPrReviewComparison,
     setAiDiffStatus,
     closeAiDiffTab,

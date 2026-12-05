@@ -22,6 +22,7 @@ function context(
     openNewEditor: noop,
     openNewPreview: noop,
     openNewGraph: vi.fn(),
+    openNewSketch: vi.fn(),
     openGitGraph: noop,
     toggleSourceControl: noop,
     closeActiveTabOrPane: noop,

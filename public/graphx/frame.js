@@ -17,6 +17,11 @@
     // Tauri nonces static styles; reprocess only this trusted engine stylesheet.
     style.textContent = style.textContent;
   };
+  // GraphX 1.9 adds further stylesheets to <head> on demand (data-gx-fx for effects).
+  const authorizeEngineHeadStyle = node => { if (node instanceof HTMLStyleElement && [...node.attributes].some(a => a.name.startsWith("data-gx-"))) authorizeEngineStyle(node); };
+  if (typeof MutationObserver === "function" && document.head) {
+    new MutationObserver(records => { for (const record of records) record.addedNodes.forEach(authorizeEngineHeadStyle); }).observe(document.head, { childList: true });
+  }
   const receipt = () => {
     const svg = Array.from(host.querySelectorAll(".gx-svg")).find(item => getComputedStyle(item).display !== "none");
     const rect = svg?.getBoundingClientRect();
@@ -41,6 +46,33 @@
     if (typeof title === "string" && title.trim() && spec.title === "Diagram") spec.title = title.slice(0, 80);
     const warnings = (Array.isArray(result.warnings) ? result.warnings : []).slice(0, 20).map(item => String(item).slice(0, 200));
     return { spec, warnings };
+  };
+  // PlantUML is converted the same way, by the bundled GraphX converter (GraphX 1.9).
+  const fromPlantUML = (source, title) => {
+    if (typeof GraphX.fromPlantUML !== "function") throw Error("plantuml");
+    if (typeof source !== "string" || !source.trim() || source.length > MAX_MERMAID_CHARS) throw Error("plantuml");
+    const result = GraphX.fromPlantUML(source, { lang: "en" });
+    const spec = result.spec;
+    for (const node of spec.nodes) { delete node.links; delete node.details_html; }
+    if (typeof title === "string" && title.trim() && spec.title === "Diagram") spec.title = title.slice(0, 80);
+    const warnings = (Array.isArray(result.warnings) ? result.warnings : []).slice(0, 20).map(item => String(item).slice(0, 200));
+    return { spec, warnings };
+  };
+  // The editor asks for a conversion without drawing it: the parent stores the result as JSON.
+  const convert = data => {
+    const requestId = data.requestId;
+    if (typeof requestId !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(requestId)) return;
+    const plantuml = data.format === "plantuml";
+    try {
+      const { spec, warnings } = plantuml ? fromPlantUML(data.source, data.title) : fromMermaid(data.source, data.title);
+      reply("terax:graphx:converted", { requestId, spec, warnings });
+    } catch (error) {
+      const known = error?.name === "MermaidError" || error?.name === "PlantUMLError";
+      const message = known ? String(error.message).slice(0, 300)
+        : error?.message === "plantuml" && typeof GraphX.fromPlantUML !== "function" ? "This GraphX engine has no PlantUML converter."
+        : plantuml ? "This PlantUML source could not be converted." : "This Mermaid source could not be converted.";
+      reply("terax:graphx:convert-error", { requestId, message });
+    }
   };
   const cancelCapture = () => { capture?.cancel(); capture = null; };
   async function snapshot(requestId) {
@@ -100,6 +132,7 @@
     if (event.source !== parent || event.data?.token !== token) return;
     const data = event.data;
     if (data.type === "terax:graphx:hello") { reply("terax:graphx:ready"); return; }
+    if (data.type === "terax:graphx:convert") { convert(data); return; }
     if (owner && data.documentId === owner.documentId && data.revision === owner.revision) {
       if (data.type === "terax:graphx:capture") { void snapshot(data.requestId); return; }
       if (data.type === "terax:graphx:cancel-capture") { if (capture?.requestId === data.requestId) cancelCapture(); return; }
@@ -124,7 +157,7 @@
       if (spec.tour) spec.tour.steps = spec.tour.steps.map(step => ({ ...step, body_html: escape(step.body || "") }));
       document.documentElement.dataset.theme = data.theme === "dark" ? "dark" : "light";
       GraphX.injectCSS();
-      authorizeEngineStyle(document.querySelector("style[data-gx-css]"));
+      for (const style of document.querySelectorAll("head style")) authorizeEngineHeadStyle(style);
       graph = GraphX.mount(host, spec, { height: Math.max(180, innerHeight), lang: spec.lang || "en" });
       for (const style of host.querySelectorAll("style")) authorizeEngineStyle(style);
       status.hidden = true;

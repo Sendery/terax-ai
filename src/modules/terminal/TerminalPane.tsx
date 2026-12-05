@@ -1,3 +1,4 @@
+import type { OpenNative } from "@/modules/terminal/gl/nativeLeafSession";
 import type { TerminalFileLocation } from "@/modules/terminal/lib/fileLinks";
 import type { TerminalSearch } from "@/modules/terminal/lib/terminalSearch";
 import { NativeTerminalPane } from "@/modules/terminal/NativeTerminalPane";
@@ -38,6 +39,11 @@ export type TerminalPaneProps = {
   selectionActions?: TerminalSelectionActions;
   /** Hides Read aloud, the same way a private terminal is hidden from AI. */
   privateTerminal?: boolean;
+  /**
+   * The engine session behind the leaf when it is not a local shell: a
+   * remote pane passes one that opens a replica of the host's terminal.
+   */
+  openSession?: OpenNative;
 };
 
 export const TerminalPane = memo(NativeTerminalPane);

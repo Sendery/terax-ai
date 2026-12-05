@@ -15,7 +15,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { BUILD_INFO } from "@/lib/buildInfo";
 import { getLaunchDir } from "@/lib/launchDir";
-import { IS_WINDOWS } from "@/lib/platform";
+import { IS_MAC, IS_WINDOWS } from "@/lib/platform";
 import { usePresence } from "@/lib/usePresence";
 import { quoteShellArg } from "@/lib/shellQuote";
 import { useZoom } from "@/lib/useZoom";
@@ -43,6 +43,7 @@ import {
   useChatLayoutStore,
   useChatStore,
 } from "@/modules/ai";
+import { createAppCommands } from "@/modules/commands/lib/appControl";
 import { createWorkspaceCommands } from "@/modules/commands/lib/workspaceControl";
 import { AiComposerProvider, type AttachDraftFile } from "@/modules/ai/lib/composer";
 import { AiResponseActionsContext } from "@/modules/ai/components/AiResponseContextMenu";
@@ -51,7 +52,11 @@ import {
   checkReadable,
   checkReadableCanonical,
 } from "@/modules/ai/lib/security";
-import { CommandPalette, createCommandItems } from "@/modules/command-palette";
+import {
+  CommandPalette,
+  type CommandPaletteActionContext,
+  createCommandItems,
+} from "@/modules/command-palette";
 import {
   buildAppSnapshot,
   useControlHandlers,
@@ -72,6 +77,9 @@ import {
   type SearchTarget,
 } from "@/modules/header";
 import { validateMermaidSource } from "@/modules/mermaid";
+import type { SketchHost } from "@/modules/sketch/SketchCanvas";
+import { newSketchId } from "@/modules/sketch/lib/ids";
+import { forgetSketch } from "@/modules/sketch/lib/sketchWindow";
 import { type PreviewPaneHandle, samePreviewUrl } from "@/modules/preview";
 import {
   closeReaderDoc,
@@ -113,8 +121,14 @@ import {
 } from "@/modules/terminal/lib/terminalClipboard";
 import type { DocEntry } from "@/modules/reader/store/readerStore";
 import { useFullDiskAccessHint } from "@/modules/privacy";
+import { RemoteFlowSource, useRemoteCommandBridge } from "@/modules/remote";
 import { openSettingsWindow } from "@/modules/settings/openSettingsWindow";
 import { usePreferencesStore } from "@/modules/settings/preferences";
+import {
+  setTerminalFontSize,
+  steppedTerminalFontSize,
+  TERMINAL_FONT_SIZE_DEFAULT,
+} from "@/modules/settings/store";
 import { isMarkdownPath } from "@/lib/utils";
 import {
   shouldYieldTerminalShortcut,
@@ -217,6 +231,14 @@ import {
   useSpacePersistence,
   useSpacesBoot,
 } from "@/modules/spaces";
+import { cn } from "@/lib/utils";
+import {
+  RemoteTabStrip,
+  RemoteWorkspace,
+  remoteOwnsShortcut,
+  useRemotePeers,
+  useRemotePeersBoot,
+} from "@/modules/remote-peer";
 import { ThemeProvider, useThemeFileEditing } from "@/modules/theme";
 import {
   speakText,
@@ -320,6 +342,7 @@ export default function App() {
     openReaderTab,
     openAgentFlowTab,
     closeAgentFlowTab,
+    openSketchTab,
     setPrReviewComparison,
     moveTab,
     setTabPinned,
@@ -375,6 +398,24 @@ export default function App() {
   const [gitHistoryHandle, setGitHistoryHandle] =
     useState<GitHistorySearchHandle | null>(null);
   const { zoomIn, zoomOut, zoomReset } = useZoom();
+  // The text-size keys change the terminal font while a terminal (or a remote
+  // Terax) is in front, and the whole UI's zoom elsewhere.
+  const textSize = useMemo(() => {
+    const terminalInFront = () =>
+      useRemotePeers.getState().activePeerId !== null ||
+      tabsRef.current.find((tab) => tab.id === activeIdRef.current)?.kind === "terminal";
+    const step = (delta: 1 | -1) => {
+      const current = usePreferencesStore.getState().terminalFontSize;
+      const next = steppedTerminalFontSize(current, delta);
+      if (next !== current) void setTerminalFontSize(next);
+    };
+    return {
+      bigger: () => (terminalInFront() ? step(1) : zoomIn()),
+      smaller: () => (terminalInFront() ? step(-1) : zoomOut()),
+      reset: () =>
+        terminalInFront() ? void setTerminalFontSize(TERMINAL_FONT_SIZE_DEFAULT) : zoomReset(),
+    };
+  }, [zoomIn, zoomOut, zoomReset]);
   useTerminalFileDrop();
   const explorerRef = useRef<FileExplorerHandle>(null);
 
@@ -497,6 +538,9 @@ export default function App() {
   ]);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  useRemotePeersBoot();
+  // A remote Terax shown in place of the local workspace (never persisted).
+  const remoteActive = useRemotePeers((s) => s.activePeerId !== null);
 
   const spaceTabs = useMemo(
     () => tabs.filter((t) => t.spaceId === (activeSpaceId ?? DEFAULT_SPACE_ID)),
@@ -683,6 +727,7 @@ export default function App() {
       // handles need explicit cleanup here.
       const tab = tabsRef.current.find((tab) => tab.id === id);
       if (tab?.kind === "editor" || tab?.kind === "markdown") pendingGotoLocation.current.delete(tab.path);
+      if (tab?.kind === "sketch") forgetSketch(tab.sketchId);
       editorRefs.current.delete(id);
       previewRefs.current.delete(id);
       closeTab(id);
@@ -1068,6 +1113,34 @@ export default function App() {
       );
     }
   }, [openGraph]);
+  const openNewSketchTab = useCallback(() => {
+    openSketchTab({ sketchId: newSketchId() });
+  }, [openSketchTab]);
+
+  /** What a drawing can ask for: open its diagram as GraphX or Mermaid, or import one. */
+  const sketchHost = useMemo<SketchHost>(
+    () => ({
+      openGraphx: (source) => {
+        openGraph(source);
+      },
+      openMermaid: (source, title) => {
+        const checked = validateMermaidSource(source);
+        if (!checked.ok) throw new Error(checked.message);
+        newMermaidTab(checked.source, title);
+      },
+      diagramSources: () =>
+        tabsRef.current
+          .flatMap((tab) =>
+            tab.kind === "graphx"
+              ? [{ label: `GraphX: ${labelFor(tab)}`, source: tab.source }]
+              : tab.kind === "mermaid"
+                ? [{ label: `Mermaid: ${labelFor(tab)}`, source: tab.source }]
+                : [],
+          )
+          .slice(0, 12),
+    }),
+    [openGraph, newMermaidTab],
+  );
   const placeGraphPanel = useCallback(
     (graphId: string, placement: GraphPlacement) => {
       const currentTabs = tabsRef.current;
@@ -1588,9 +1661,9 @@ export default function App() {
       "settings.open": () => void openSettingsWindow(),
       "sidebar.toggle": toggleSidebar,
       "explorer.focus": toggleExplorerFocus,
-      "view.zoomIn": zoomIn,
-      "view.zoomOut": zoomOut,
-      "view.zoomReset": zoomReset,
+      "view.zoomIn": textSize.bigger,
+      "view.zoomOut": textSize.smaller,
+      "view.zoomReset": textSize.reset,
       "view.zenMode": () => setZenMode((v) => !v),
       "editor.undo": () => editorRefs.current.get(activeId)?.undo(),
       "editor.redo": () => editorRefs.current.get(activeId)?.redo(),
@@ -1621,14 +1694,18 @@ export default function App() {
       stopReading,
       toggleSidebar,
       toggleExplorerFocus,
-      zoomIn,
-      zoomOut,
-      zoomReset,
+      textSize,
     ],
   );
 
   const shortcutsDisabled = useCallback(
     (id: ShortcutId, e: KeyboardEvent) => {
+      // The remote workspace answers its own tab and pane shortcuts.
+      if (
+        useRemotePeers.getState().activePeerId !== null &&
+        remoteOwnsShortcut(id)
+      )
+        return true;
       if (id === "editor.undo" || id === "editor.redo") {
         return activeTab?.kind !== "editor" && activeTab?.kind !== "markdown";
       }
@@ -1700,6 +1777,9 @@ export default function App() {
   );
 
   useGlobalShortcuts(shortcutHandlers, { isDisabled: shortcutsDisabled });
+  // palette.run reaches shortcut actions that have no palette entry.
+  const shortcutHandlersRef = useRef(shortcutHandlers);
+  shortcutHandlersRef.current = shortcutHandlers;
 
   const registerTerminalHandle = useCallback(
     (leafId: number, h: TerminalPaneHandle | null) => {
@@ -2308,6 +2388,7 @@ export default function App() {
       const t = tabsRef.current.find((x) => x.id === tabId);
       if (!t) return;
       setActiveId(tabId);
+      useRemotePeers.getState().leave();
       useSpaces.getState().setActive(t.spaceId);
       setSwitcherOpen(false);
     },
@@ -2330,10 +2411,8 @@ export default function App() {
     />
   );
 
-  const commandPaletteItems = useMemo(
-    () =>
-      commandPaletteOpen
-        ? createCommandItems({
+  const buildPaletteContext = useCallback(
+    (): CommandPaletteActionContext => ({
             tabs,
             activeId,
             searchTarget,
@@ -2345,6 +2424,7 @@ export default function App() {
             openNewEditor: () => setNewEditorOpen(true),
             openNewPreview: () => openPreviewTab(""),
             openNewGraph: openNewGraphTab,
+            openNewSketch: openNewSketchTab,
             openGitGraph: openGitGraphFromContext,
             toggleSourceControl,
             closeActiveTabOrPane: handleCloseTabOrPane,
@@ -2404,10 +2484,8 @@ export default function App() {
             newSpace: () => void handleNewSpace(),
             switchSpace: (id) => useSpaces.getState().setActive(id),
             openTerminalLab: terminalLabAvailable ? openTerminalLab : undefined,
-          })
-        : [],
+    }),
     [
-      commandPaletteOpen,
       tabs,
       activeId,
       searchTarget,
@@ -2418,6 +2496,7 @@ export default function App() {
       openNewPrivateTab,
       openPreviewTab,
       openNewGraphTab,
+      openNewSketchTab,
       openGitGraphFromContext,
       toggleSourceControl,
       handleCloseTabOrPane,
@@ -2441,6 +2520,13 @@ export default function App() {
       terminalLabAvailable,
     ],
   );
+  const commandPaletteItems = useMemo(
+    () => (commandPaletteOpen ? createCommandItems(buildPaletteContext()) : []),
+    [commandPaletteOpen, buildPaletteContext],
+  );
+  // The command bridge builds the palette on demand (palette.list, palette.run).
+  const paletteContextRef = useRef(buildPaletteContext);
+  paletteContextRef.current = buildPaletteContext;
 
   const attachDraftFileRef = useRef<AttachDraftFile | null>(null);
   const registerAttachment = useCallback((handler: AttachDraftFile | null) => {
@@ -2490,8 +2576,65 @@ export default function App() {
     }
   }, [openPrReviewTab, showSidebar]);
 
+  const appHandlers = useMemo(
+    () =>
+      createAppCommands({
+        tabs: () => tabsRef.current,
+        activeTabId: () => activeIdRef.current,
+        paletteItems: () => createCommandItems(paletteContextRef.current()),
+        paletteState: () => {
+          const active = tabsRef.current.find((t) => t.id === activeIdRef.current);
+          return {
+            activeKind: active?.kind ?? null,
+            activePrivate: active?.kind === "terminal" && active.private === true,
+            hasSelection: Boolean(captureReadableSelection()?.trim()),
+            hasReading: defaultReaderDoc() !== null,
+          };
+        },
+        runShortcut: (id) =>
+          shortcutHandlersRef.current[id]?.(new KeyboardEvent("keydown")),
+        bindings: (id) => usePreferencesStore.getState().shortcuts[id],
+        mac: IS_MAC,
+        focusTab: (tabId) => {
+          const tab = tabsRef.current.find((t) => t.id === tabId);
+          if (!tab) return;
+          useSpaces.getState().setActive(tab.spaceId);
+          activeIdRef.current = tabId;
+          setActiveId(tabId);
+        },
+        openSketchTab,
+        openMermaid: (source, title) => {
+          const checked = validateMermaidSource(source);
+          if (!checked.ok) throw { code: "command_failed", message: checked.message };
+          return newMermaidTab(checked.source, title);
+        },
+        openGraph: (source, graphId, origin) => {
+          const opened = openGraph(source, graphId, origin);
+          useSpaces.getState().setActive(opened.tab.spaceId);
+          warmTab(opened.tab.id);
+          activeIdRef.current = opened.tab.id;
+          setActiveId(opened.tab.id);
+          return opened;
+        },
+        updateGraph,
+        readGraph,
+      }),
+    [
+      captureReadableSelection,
+      defaultReaderDoc,
+      setActiveId,
+      openSketchTab,
+      newMermaidTab,
+      openGraph,
+      warmTab,
+      updateGraph,
+      readGraph,
+    ],
+  );
+
   const controlHandlers = useControlHandlers({
     workspaceHandlers,
+    appHandlers,
     tabsRef,
     activeIdRef,
     terminalRefs,
@@ -2621,6 +2764,7 @@ export default function App() {
           revision: tab.revision,
           source: tab.source,
           placement: tab.placement,
+          ...(tab.origin && { origin: tab.origin }),
         };
       },
       updateGraph: ({ graphId, documentId, expectedRevision, source }) => {
@@ -3061,6 +3205,7 @@ export default function App() {
   );
 
   useExternalCommandBridge(externalCommandHandlers);
+  useRemoteCommandBridge({ tabsRef, activeIdRef, terminalRefs, warmTab });
 
   const openContentHit = useCallback(
     (path: string, line: number) => handleOpenTerminalFileLink(path, { line }),
@@ -3112,6 +3257,7 @@ export default function App() {
               onNewPreview={() => openPreviewTab("")}
               onNewEditor={() => setNewEditorOpen(true)}
               onNewGraph={openNewGraphTab}
+              onNewSketch={openNewSketchTab}
               onNewGitGraph={openGitGraphFromContext}
               onClose={handleClose}
               onPin={pinTab}
@@ -3137,6 +3283,7 @@ export default function App() {
               onActivateLocalAgent={onActivateLocalAgent}
               onOpenSettings={() => void openSettingsWindow()}
               spaceSwitcher={spaceSwitcher}
+              tabStrip={remoteActive ? <RemoteTabStrip /> : undefined}
               searchTarget={searchTarget}
               searchRef={searchInlineRef}
             />
@@ -3217,6 +3364,13 @@ export default function App() {
                   ) : null}
                   <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
                     <div className="relative min-h-0 flex-1">
+                      <div
+                        className={cn(
+                          "h-full min-h-0",
+                          remoteActive && "invisible pointer-events-none",
+                        )}
+                        aria-hidden={remoteActive || undefined}
+                      >
                       <WorkspaceSurface
                         onGraphUpdate={updateGraph}
                         onGraphPlace={placeGraphPanel}
@@ -3256,18 +3410,24 @@ export default function App() {
                         onMermaidVisualLayoutChange={updateMermaidVisualLayout}
                         onActivateAgent={onFocusFlowTerminal}
                         onAgentFlowDetached={closeAgentFlowTab}
+                        sketchHost={sketchHost}
                       />
+                      </div>
+                      {remoteActive ? <RemoteWorkspace /> : null}
                     </div>
 
                     {showChat && chatLayout === "bottom" ? (
                       <AiChatBottomPane state={miniPresence.state} />
                     ) : null}
 
+                    {/* The local AI stays usable while a remote Terax is shown,
+                        but the bar is AI only then: nothing in it may reach the
+                        hidden local tab (shell input, its cwd and branch). */}
                     <WorkspaceInputBar
-                      isBlockTab={isBlockTab}
-                      isTerminalTab={isTerminalTab}
-                      activeLeafId={activeLeafId}
-                      cwd={activeCwd}
+                      isBlockTab={remoteActive ? false : isBlockTab}
+                      isTerminalTab={remoteActive ? false : isTerminalTab}
+                      activeLeafId={remoteActive ? null : activeLeafId}
+                      cwd={remoteActive ? null : activeCwd}
                       home={home}
                       hasComposer={hasComposer}
                       panelOpen={panelOpen}
@@ -3429,6 +3589,7 @@ export default function App() {
             onActivate={onActivateAgent}
           />
           <FlowWindowBridge tabs={tabs} onActivate={onFocusFlowTerminal} onDock={onOpenAgentFlow} />
+          <RemoteFlowSource tabs={tabs} />
           <Toaster position="bottom-right" />
 
           {hasComposer ? (

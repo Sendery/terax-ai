@@ -19,6 +19,8 @@ import {
 } from "@/modules/reader/components/ReadContextMenu";
 import type { Tab } from "@/modules/tabs";
 import { TerminalStack } from "@/modules/terminal";
+import { SketchStack } from "@/modules/sketch/SketchStack";
+import type { SketchHost } from "@/modules/sketch/SketchCanvas";
 import { lazy, Suspense, type ComponentProps, type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const AgentFlow = lazy(() => import("@/modules/agent-flow/AgentFlow"));
@@ -87,6 +89,7 @@ type Props = {
   onMermaidVisualLayoutChange: MermaidStackProps["onVisualLayoutChange"];
   onActivateAgent: (tabId: number, leafId: number) => void;
   onAgentFlowDetached: (tabId: number) => void;
+  sketchHost: SketchHost;
 };
 
 /**
@@ -133,6 +136,7 @@ export function WorkspaceSurface({
   onMermaidVisualLayoutChange,
   onActivateAgent,
   onAgentFlowDetached,
+  sketchHost,
 }: Props) {
   const kind = activeTab?.kind;
   const agentFlowTab = tabs.find((tab) => tab.kind === "agent-flow");
@@ -328,6 +332,9 @@ export function WorkspaceSurface({
               </Suspense>
             </div>
           ) : null}
+          <div className={cn("absolute inset-0", kind !== "sketch" && "hidden")}>
+            <SketchStack tabs={tabs} activeId={activeId} host={sketchHost} />
+          </div>
           {tabPair ? (
             <LinkedTabDivider
               key={tabPair.key}

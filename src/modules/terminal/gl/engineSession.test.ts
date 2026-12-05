@@ -45,7 +45,11 @@ vi.mock("@tauri-apps/api/core", () => {
     Channel,
     invoke: (command: string, args: unknown) => {
       ipc.calls.push({ command, args });
-      if (command === "gterm_open" || command === "gterm_bench_open") {
+      if (
+        command === "gterm_open" ||
+        command === "gterm_bench_open" ||
+        command === "remote_peer_replica_open"
+      ) {
         return new Promise((resolve, reject) => {
           ipc.open = { resolve, reject };
         });
@@ -138,7 +142,10 @@ function frameBuffer(seq: number, full = true): ArrayBuffer {
 
 function channelOf(index: number): { onmessage: (m: unknown) => void } {
   const open = ipc.calls.find(
-    (c) => c.command === "gterm_open" || c.command === "gterm_bench_open",
+    (c) =>
+      c.command === "gterm_open" ||
+      c.command === "gterm_bench_open" ||
+      c.command === "remote_peer_replica_open",
   );
   const args = open?.args as Record<
     string,
@@ -2281,5 +2288,86 @@ describe("selection snapshot refresh", () => {
     );
     expect(session.getSelection()).toBeNull();
     await session.close();
+  });
+});
+
+describe("EngineSession replicas", () => {
+  it("opens through the peer with the host's grid and a status channel", async () => {
+    const renderer = new FakeRenderer();
+    const statuses: unknown[] = [];
+    const pending = EngineSession.openReplica(
+      renderer as unknown as GridRenderer,
+      {
+        peerId: "peer-1",
+        session: 17,
+        cols: 4,
+        rows: 2,
+        onStatus: (status) => statuses.push(status),
+      },
+    );
+    ipc.open?.resolve(5);
+    const session = await pending;
+    const args = commands("remote_peer_replica_open")[0].args as Record<
+      string,
+      unknown
+    >;
+    expect(args).toMatchObject({ id: "peer-1", session: 17, cols: 4, rows: 2 });
+    const live = { kind: "live", code: null, message: null };
+    (args.onStatus as { onmessage: (m: unknown) => void }).onmessage(live);
+    expect(statuses).toEqual([live]);
+    expect(session.id).toBe(5);
+  });
+
+  it("never resizes the host and follows the grid of its frames", async () => {
+    const renderer = new FakeRenderer();
+    const pending = EngineSession.openReplica(
+      renderer as unknown as GridRenderer,
+      { peerId: "peer-1", session: 17, cols: 4, rows: 2, onStatus: () => {} },
+    );
+    ipc.open?.resolve(5);
+    const session = await pending;
+    session.resize(120, 40);
+    await session.resizeAndWait(100, 30);
+    expect(commands("gterm_resize")).toEqual([]);
+    expect(session.grid).toEqual({ cols: 4, rows: 2 });
+    channelOf(0).onmessage(
+      encodeFrame({
+        seq: 1,
+        cols: 6,
+        rows: 3,
+        flags: FRAME_FLAG_FULL,
+        rowRecords: [textRow(0, "host")],
+      }),
+    );
+    expect(session.grid).toEqual({ cols: 6, rows: 3 });
+    session.setCellPixels(9, 18);
+    expect(commands("gterm_resize")).toEqual([
+      {
+        command: "gterm_resize",
+        args: {
+          id: 5,
+          cols: 6,
+          rows: 3,
+          cellWidth: 9,
+          cellHeight: 18,
+          metricsOnly: true,
+        },
+      },
+    ]);
+  });
+
+  it("writes what it encodes through pty_write, which Rust forwards to the host", async () => {
+    const renderer = new FakeRenderer();
+    const pending = EngineSession.openReplica(
+      renderer as unknown as GridRenderer,
+      { peerId: "peer-1", session: 17, cols: 4, rows: 2, onStatus: () => {} },
+    );
+    ipc.open?.resolve(5);
+    const session = await pending;
+    await session.sendKey({ code: "Enter", text: "\r" });
+    expect(commands("gterm_encode_input")).toHaveLength(1);
+    const writes = commands("pty_write");
+    expect(writes).toHaveLength(1);
+    expect(Array.from(writes[0].args as Uint8Array)).toEqual([13]);
   });
 });

@@ -375,6 +375,10 @@ pub fn gterm_set_scrollback_rows(
 pub async fn gterm_clear(state: State<'_, PtyState>, id: u32) -> Result<bool, String> {
     #[cfg(feature = "ghostty-engine")]
     {
+        if state.is_replica(id) {
+            // Clearing only the copy would leave it out of step with the host.
+            return Err("A remote terminal is cleared on the Terax that runs it.".into());
+        }
         let reply = imp::engine(&state, id)?.clear()?;
         tauri::async_runtime::spawn_blocking(move || {
             reply
@@ -449,6 +453,12 @@ pub fn gterm_resize(
         let metrics_only = metrics_only.unwrap_or(false);
         let slot = state.core(id).ok_or("no terminal core")?;
         let engine = slot.handle()?;
+        if state.is_replica(id) {
+            // A replica's grid follows its host; only the cell metrics are
+            // this pane's.
+            engine.set_cell_pixels(width, height);
+            return Ok(());
+        }
         let session = state.sessions.read().unwrap().get(&id).cloned();
         if let Some(session) = session {
             if !session.exited.load(Ordering::Acquire) {

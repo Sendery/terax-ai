@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  companionReleaseUrl,
   compareSemver,
   extensionInstallSnippet,
   extensionReleaseAssetUrl,
@@ -205,6 +206,22 @@ describe("extensionInstallSnippet", () => {
   it("defaults to the bash block when the OS is unknown", () => {
     expect(extensionInstallSnippet(null, url)).toBe(
       extensionInstallSnippet("linux", url),
+    );
+  });
+});
+
+describe("companionReleaseUrl", () => {
+  it("points Android at the APK of the same release", () => {
+    expect(
+      companionReleaseUrl("Sendery/terax-ai", "v0.9.0-dev.33", "android"),
+    ).toBe(
+      "https://github.com/Sendery/terax-ai/releases/download/v0.9.0-dev.33/Pi-Terax-Companion_0.9.0-dev.33.apk",
+    );
+  });
+
+  it("points iPhone at the release page", () => {
+    expect(companionReleaseUrl("Sendery/terax-ai", "0.9.0-dev.33", "ios")).toBe(
+      "https://github.com/Sendery/terax-ai/releases/tag/v0.9.0-dev.33",
     );
   });
 });

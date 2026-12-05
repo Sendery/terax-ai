@@ -33,6 +33,7 @@ export {
   READER_DOCK_DEFAULT_HEIGHT,
   type ReaderDock,
   type ReaderTab,
+  type SketchTab,
   type Tab,
   type TabPatch,
   type TerminalTab,

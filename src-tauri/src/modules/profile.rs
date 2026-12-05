@@ -1,7 +1,8 @@
 //! Which Terax this process is: the installed one, or a sandbox that validates
 //! a build against a copy of its data.
 //!
-//! A sandbox is built with its own bundle identifier (`<id>.sandbox`, see
+//! A sandbox is built with its own bundle identifier (`<id>.sandbox`, or
+//! `<id>.sandbox.<name>` for a second one beside it; see
 //! `scripts/sandbox.mjs`), and that alone separates everything Tauri
 //! derives from the identifier: the persisted stores, window state, the
 //! notification identity and macOS permissions. What is not derived from it is
@@ -29,24 +30,61 @@ pub const SANDBOX_SUFFIX: &str = ".sandbox";
 const CACHE_DIR: &str = "terax-ai";
 /// Stores are small JSON documents; anything larger is not ours to copy.
 const MAX_SEED_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_INSTANCE_CHARS: usize = 16;
 
-static SANDBOX: OnceLock<bool> = OnceLock::new();
+/// None for the installed app; for a sandbox, its instance name, empty for the
+/// default one.
+static SANDBOX: OnceLock<Option<String>> = OnceLock::new();
 
 /// Fixes the profile for the life of the process. The first call wins, so the
 /// profile cannot change under code that already scoped a path with it.
 pub fn init(identifier: &str) {
-    let _ = SANDBOX.set(identifier.ends_with(SANDBOX_SUFFIX));
+    let _ = SANDBOX.set(sandbox_instance(identifier).map(str::to_string));
+}
+
+/// What a bundle identifier says about the profile: None for the installed app,
+/// `Some("")` for the default sandbox (`<installed>.sandbox`), and
+/// `Some(name)` for a named one (`<installed>.sandbox.<name>`), which lets two
+/// sandboxes run side by side, for example a host and a client of the remote
+/// bridge. A name is 1 to 16 lowercase letters or digits.
+pub fn sandbox_instance(identifier: &str) -> Option<&str> {
+    if identifier.ends_with(SANDBOX_SUFFIX) {
+        return Some("");
+    }
+    let (base, name) = identifier.rsplit_once('.')?;
+    let valid = !name.is_empty()
+        && name.len() <= MAX_INSTANCE_CHARS
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    (valid && base.ends_with(SANDBOX_SUFFIX)).then_some(name)
 }
 
 pub fn is_sandbox() -> bool {
-    SANDBOX.get().copied().unwrap_or(false)
+    SANDBOX.get().is_some_and(Option::is_some)
+}
+
+/// This process's sandbox instance name, empty for the default sandbox and
+/// outside one.
+fn instance() -> &'static str {
+    SANDBOX.get().and_then(Option::as_deref).unwrap_or("")
+}
+
+/// `sandbox` or `sandbox<sep><name>`, the tag every scoped name carries.
+fn sandbox_tag(sep: char, name: &str) -> String {
+    if name.is_empty() {
+        "sandbox".to_string()
+    } else {
+        format!("sandbox{sep}{name}")
+    }
 }
 
 pub fn cache_dir_name(sandbox: bool) -> String {
-    if sandbox {
-        format!("{CACHE_DIR}{}", SANDBOX_SUFFIX.replace('.', "-"))
-    } else {
-        CACHE_DIR.to_string()
+    cache_dir_name_for(sandbox.then(instance))
+}
+
+fn cache_dir_name_for(sandbox: Option<&str>) -> String {
+    match sandbox {
+        Some(name) => format!("{CACHE_DIR}-{}", sandbox_tag('-', name)),
+        None => CACHE_DIR.to_string(),
     }
 }
 
@@ -58,14 +96,18 @@ pub fn cache_root() -> Option<PathBuf> {
 /// Scopes a reverse-DNS label (`app.crynta.terax.waker`) or a plain name
 /// (`terax-waker`) to this profile, so a sandbox registers units of its own.
 pub fn scoped_name(base: &str, sandbox: bool) -> String {
-    if !sandbox {
+    scoped_name_for(base, sandbox.then(instance))
+}
+
+fn scoped_name_for(base: &str, sandbox: Option<&str>) -> String {
+    let Some(name) = sandbox else {
         return base.to_string();
-    }
+    };
     match base.strip_prefix("app.crynta.terax") {
-        Some(rest) => format!("app.crynta.terax{SANDBOX_SUFFIX}{rest}"),
+        Some(rest) => format!("app.crynta.terax.{}{rest}", sandbox_tag('.', name)),
         None => match base.strip_prefix("terax-") {
-            Some(rest) => format!("terax-sandbox-{rest}"),
-            None => format!("{base}{SANDBOX_SUFFIX}"),
+            Some(rest) => format!("terax-{}-{rest}", sandbox_tag('-', name)),
+            None => format!("{base}.{}", sandbox_tag('.', name)),
         },
     }
 }
@@ -76,10 +118,13 @@ pub fn scoped(base: &str) -> String {
 
 /// The keychain service a sandbox writes to.
 pub fn scoped_service(service: &str, sandbox: bool) -> String {
-    if sandbox {
-        format!("{service}{SANDBOX_SUFFIX}")
-    } else {
-        service.to_string()
+    scoped_service_for(service, sandbox.then(instance))
+}
+
+fn scoped_service_for(service: &str, sandbox: Option<&str>) -> String {
+    match sandbox {
+        Some(name) => format!("{service}.{}", sandbox_tag('.', name)),
+        None => service.to_string(),
     }
 }
 
@@ -99,7 +144,13 @@ pub fn overlay_secret(own: Option<String>, installed: impl FnOnce() -> Option<St
 
 /// The installed app's data directory, next to the sandbox's own.
 pub fn installed_data_dir(sandbox_data_dir: &Path, sandbox_identifier: &str) -> Option<PathBuf> {
-    let installed = sandbox_identifier.strip_suffix(SANDBOX_SUFFIX)?;
+    let name = sandbox_instance(sandbox_identifier)?;
+    let sandbox = if name.is_empty() {
+        sandbox_identifier
+    } else {
+        sandbox_identifier.strip_suffix(name)?.strip_suffix('.')?
+    };
+    let installed = sandbox.strip_suffix(SANDBOX_SUFFIX)?;
     Some(sandbox_data_dir.parent()?.join(installed))
 }
 
@@ -269,6 +320,26 @@ mod tests {
     }
 
     #[test]
+    fn a_named_sandbox_gets_names_of_its_own() {
+        assert_eq!(sandbox_instance("app.crynta.terax"), None);
+        assert_eq!(sandbox_instance("app.crynta.terax.sandbox"), Some(""));
+        assert_eq!(sandbox_instance("app.crynta.terax.sandbox.peer2"), Some("peer2"));
+        assert_eq!(sandbox_instance("app.crynta.terax.sandbox.Peer"), None);
+        assert_eq!(sandbox_instance("app.crynta.terax.sandbox.a-b"), None);
+        assert_eq!(sandbox_instance("app.crynta.terax.peer"), None);
+        assert_eq!(sandbox_instance("app.crynta.terax.sandbox.waytoolongnameforus"), None);
+
+        let peer = Some("peer");
+        assert_eq!(cache_dir_name_for(peer), "terax-ai-sandbox-peer");
+        assert_eq!(cache_dir_name_for(Some("")), "terax-ai-sandbox");
+        assert_eq!(scoped_name_for("app.crynta.terax.waker", peer), "app.crynta.terax.sandbox.peer.waker");
+        assert_eq!(scoped_name_for("terax-waker.timer", peer), "terax-sandbox-peer-waker.timer");
+        assert_eq!(scoped_name_for("TeraxWaker", peer), "TeraxWaker.sandbox.peer");
+        assert_eq!(scoped_service_for("terax-ai", peer), "terax-ai.sandbox.peer");
+        assert_eq!(scoped_service_for("terax-ai", None), "terax-ai");
+    }
+
+    #[test]
     fn a_sandbox_read_falls_back_but_never_resurrects_a_deletion() {
         let installed = || Some("sk-installed".to_string());
         assert_eq!(overlay_secret(None, installed).as_deref(), Some("sk-installed"));
@@ -284,6 +355,11 @@ mod tests {
             Path::new("/Users/x/Library/Application Support/app.crynta.terax")
         );
         assert!(installed_data_dir(own, "app.crynta.terax").is_none());
+        let named = Path::new("/Users/x/Library/Application Support/app.crynta.terax.sandbox.peer");
+        assert_eq!(
+            installed_data_dir(named, "app.crynta.terax.sandbox.peer").unwrap(),
+            Path::new("/Users/x/Library/Application Support/app.crynta.terax")
+        );
     }
 
     fn temp(name: &str) -> PathBuf {

@@ -60,8 +60,13 @@ src-tauri/src/modules/pty/
     frame.rs      pure frame model and encoder, no libghostty types, fully unit tested
     snapshot.rs   libghostty RenderState -> frame model (feature gated)
     bench.rs      synthetic payload generators and the bench session (feature gated)
+    stream.rs     output log and snapshot cache a desktop peer follows (pure)
+    vt_snapshot.rs the terminal state as VT bytes, for a replica (feature gated)
     fixtures.rs   test only: writes and checks tests/fixtures/terminal-frames
   gterm.rs        the gterm_* commands
+  wire.rs         the record format of a peer's terminal stream (pure)
+  peer.rs         the host side of a peer's stream and input
+  replica.rs      a replica of a peer's terminal: an engine session with no PTY
 ```
 
 `frame.rs` is the functional core: it takes a plain description of rows and cells and produces bytes. It compiles and is tested without the feature, so CI covers the codec on every platform even where Zig is absent.
@@ -79,6 +84,10 @@ There is no flusher thread on this path.
 After every queue message (at most one 16 KiB chunk of output, so a flood cannot starve commands), the engine sends a frame when all of these hold: it has a credit, the render state reports dirty or a full frame was requested, and at least 4 ms have passed since the previous frame. The frame is built from `RenderState::update`, encoded by `frame.rs` and sent on the session's `Channel<Response>` as raw bytes. Sending consumes the credit. Dirty flags are cleared only for rows that were encoded.
 
 A session starts with one credit and a pending full frame, so the first frame can leave before `gterm_open` has returned the id; the webview holds its credit until it knows the id. A credit counts only when it acknowledges the frame in flight; stale and duplicate credits are ignored. The frame sent at shutdown ignores the credit and the 4 ms rule, since nothing can follow it.
+
+A desktop peer (`docs/remote-peers.md`) never sees these frames: it runs a replica, an engine session of its own with no process, fed the bytes this terminal parses. `engine/stream.rs` keeps them, only while a peer follows, in a bounded log of records (`pty/wire.rs`: output, resize, exit) appended in `feed_filtered`, after the erase-wrap fix, and with the prompt erase written before a reflow; a resize of the grid adds a resize record in order. A peer without a usable offset first gets a snapshot that `engine/vt_snapshot.rs` builds with the Ghostty formatter on the engine thread between two feeds, so it agrees with the log's offset. A host clear and a return to a primary screen the peer never received start the log over. With no peer the tap costs one atomic load per feed, and the frame and credit path is unchanged.
+
+A replica (`EngineOptions::replica`, `start_replica`) takes the snapshot through `EngineInput::replica_reset` (full reset, colour overrides reset, the host's size) and `feed`, and resizes through `replica_resize`, both ordered with its input queue. It skips the erase-wrap fix the host already applied, has no reply sink, so it answers no terminal queries, and no clipboard handler.
 
 ### Session integration
 

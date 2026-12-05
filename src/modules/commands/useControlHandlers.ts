@@ -22,12 +22,14 @@ import {
   createReaderHandlers,
   type ReaderHost,
 } from "@/modules/reader/lib/readerCommands";
+import type { AppCommandHandlers } from "./lib/appCommands";
 import type { WorkspaceCommandHandlers } from "./lib/workspaceCommands";
 import type { ControlHandlers } from "./lib/controlCommands";
 import { createTerminalControl } from "./lib/terminalControl";
 
 type Params = {
   workspaceHandlers: WorkspaceCommandHandlers;
+  appHandlers: AppCommandHandlers;
   tabsRef: RefObject<Tab[]>;
   activeIdRef: RefObject<number>;
   terminalRefs: RefObject<Map<number, TerminalPaneHandle>>;
@@ -87,6 +89,7 @@ async function deliverToAgent(message: string): Promise<boolean> {
 export function useControlHandlers(params: Params): ControlHandlers {
   const {
     workspaceHandlers,
+    appHandlers,
     tabsRef,
     activeIdRef,
     terminalRefs,
@@ -153,6 +156,7 @@ export function useControlHandlers(params: Params): ControlHandlers {
     return {
       ...terminals,
       ...workspaceHandlers,
+      ...appHandlers,
       openGitComparison,
       listSpaces: () => {
         const { spaces, activeId } = useSpaces.getState();
@@ -214,6 +218,7 @@ export function useControlHandlers(params: Params): ControlHandlers {
     };
   }, [
     workspaceHandlers,
+    appHandlers,
     tabsRef,
     activeIdRef,
     terminalRefs,

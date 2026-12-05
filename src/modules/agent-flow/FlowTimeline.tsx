@@ -93,7 +93,7 @@ function ShellTrack({
 }
 
 export function FlowTimeline({
-  marks: allMarks, lanes, time, setTime, playing, setPlaying,
+  marks: allMarks, lanes, time, setTime, playing, setPlaying, focus = null,
 }: {
   marks: readonly TimeMark[];
   lanes: readonly TimeLane[];
@@ -101,6 +101,8 @@ export function FlowTimeline({
   setTime: (time: number | null) => void;
   playing: boolean;
   setPlaying: (playing: boolean) => void;
+  /** An event selected elsewhere, marked on the track without moving the cursor. */
+  focus?: number | null;
 }) {
   const [speed, setSpeed] = useState(1);
   const [expanded, setExpanded] = useState(false);
@@ -182,6 +184,10 @@ export function FlowTimeline({
           </div>
           <div className="flow-track-area">
             <TimeMarkers bins={bins} />
+            {focus !== null && end > start ? (
+              <span className="flow-time-focus" aria-hidden
+                style={{ left: `${Math.min(100, Math.max(0, ((focus - start) / (end - start)) * 100))}%` }} />
+            ) : null}
             <input aria-label="Timeline position" type="range" min={0} max={TRACK_RESOLUTION}
               value={Math.round(progress * TRACK_RESOLUTION)} disabled={!playable}
               aria-valuetext={marks.length ? flowDate.format(cursor) : "No recorded activity"}

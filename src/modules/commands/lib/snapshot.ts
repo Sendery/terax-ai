@@ -14,6 +14,7 @@ import type { TtsStatus } from "@/modules/tts/lib/native";
 
 export type SnapshotTab =
   | { id: number; kind: "agent-flow"; spaceId: string; title: string; color?: TabColor }
+  | { id: number; kind: "sketch"; spaceId: string; title: string; sketchId: string; color?: TabColor }
   | {
       id: number;
       kind: "graphx";
@@ -413,6 +414,17 @@ function serializeTab(tab: Tab): SnapshotTab {
       head: tab.head,
       base: tab.base,
       ...(tab.compareMode && { compareMode: tab.compareMode }),
+      ...(tab.color ? { color: tab.color } : {}),
+    };
+  }
+
+  if (tab.kind === "sketch") {
+    return {
+      id: tab.id,
+      kind: "sketch",
+      spaceId: tab.spaceId,
+      title: displayTitle(tab),
+      sketchId: tab.sketchId,
       ...(tab.color ? { color: tab.color } : {}),
     };
   }

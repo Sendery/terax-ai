@@ -11,6 +11,7 @@ import {
   UserMultiple02Icon,
   KeyboardIcon,
   Mic01Icon,
+  SmartPhone01Icon,
   VolumeHighIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -21,6 +22,7 @@ import { AgentsSection } from "./sections/AgentsSection";
 import { DictationSection } from "./sections/DictationSection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { ModelsSection } from "./sections/ModelsSection";
+import { RemoteSection } from "./sections/RemoteSection";
 import { ShortcutsSection } from "./sections/ShortcutsSection";
 import { ThemesSection } from "./sections/ThemesSection";
 import { VoiceSection } from "./sections/VoiceSection";
@@ -34,6 +36,7 @@ const TABS: { id: SettingsTab; label: string; icon: typeof Settings01Icon, compo
     { id: "voice", label: "Voice", icon: VolumeHighIcon, component: VoiceSection },
     { id: "dictation", label: "Dictation", icon: Mic01Icon, component: DictationSection },
     { id: "agents", label: "Agents", icon: UserMultiple02Icon, component: AgentsSection },
+    { id: "remote", label: "Remote", icon: SmartPhone01Icon, component: RemoteSection },
     { id: "about", label: "About", icon: InformationCircleIcon, component: AboutSection },
   ];
 
@@ -45,6 +48,7 @@ const VALID_TABS: SettingsTab[] = [
   "voice",
   "dictation",
   "agents",
+  "remote",
   "about",
 ];
 

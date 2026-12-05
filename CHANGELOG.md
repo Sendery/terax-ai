@@ -1,5 +1,55 @@
 # Changelog
 
+## Pi-Terax v0.9.0-dev.36 (2026-12-05)
+
+- Un DMG por Mac (Apple Silicon e Intel, LZMA, unos 14 y 16 MB) y tailcat dentro de la app, sin servidor SSH: el acceso remoto ya no pide instalarlo.
+- Dibujos con Excalidraw: pestañas que se guardan solas, ventana propia con Detach y Bring it back, e importar y exportar Mermaid y GraphX.
+- GraphX 1.9 con PlantUML y anotaciones `%% @gx`; el panel escribe GraphX en Mermaid o PlantUML con vista previa, y el botón «?» explica las anotaciones.
+- Los agentes controlan toda la app: `palette.list` y `palette.run` para cada entrada de la paleta y cada atajo, la guía `terax_inspect action=guide`, y comandos nuevos para dibujos, GraphX, temas, acceso remoto y el chat de IA.
+- Agent Flow con leyenda «?», clic que selecciona un mensaje, salvaguardas para no perder agentes vivos; atajos de tamaño de texto simétricos; la barra de IA sigue en la vista remota; README propio con capturas.
+- [Changelog detallado](docs/releases/v0.9.0-dev.36.md).
+
+## Pi-Terax v0.9.0-dev.35 (2026-12-03)
+
+- Companion Android: terminales con la identidad de Agent Flow, teclas por el codificador del panel, ajustes de pestaña desde la cabecera y adjuntar archivos.
+- Los Terax remotos son espacios en el menú de Spaces, con acciones en su fila y emparejado desde la lista; arreglado el `[object Object]` de los terminales sin arrancar.
+- [Notas de la versión](https://github.com/Sendery/terax-ai/releases/tag/v0.9.0-dev.35).
+
+## Pi-Terax v0.9.0-dev.34 (2026-12-02)
+
+- Chat de Terax AI en el móvil con Markdown, bloques de código, razonamiento y adjuntos; conversaciones y Reader en el companion.
+- [Notas de la versión](https://github.com/Sendery/terax-ai/releases/tag/v0.9.0-dev.34).
+
+## Pi-Terax v0.9.0-dev.33 (2026-12-02)
+
+- Primera versión del companion Android y del acceso remoto por túnel tailcat cifrado, sin cuenta ni puertos abiertos; un Terax remoto como espacio.
+- [Notas de la versión](https://github.com/Sendery/terax-ai/releases/tag/v0.9.0-dev.33).
+
+## Pi-Terax v0.9.0-dev.32 (2026-11-27)
+
+- Vista de pestañas enlazadas (Split view with), imágenes y adjuntos en el chat de Terax AI, Read here en las respuestas y gráficos Kitty para Codex.
+- [Notas de la versión](https://github.com/Sendery/terax-ai/releases/tag/v0.9.0-dev.32).
+
+## Pi-Terax v0.9.0-dev.31 (2026-11-25)
+
+- Agent Flow: subagentes de Codex y Copilot, actividad del chat de Terax AI, ventana propia, filtro por shell y Auto Fit.
+- [Notas de la versión](https://github.com/Sendery/terax-ai/releases/tag/v0.9.0-dev.31).
+
+## Pi-Terax v0.9.0-dev.30 (2026-11-23)
+
+- Agent Flow como mapa interactivo: varias pestañas en filas o columnas, relés de terminal, línea temporal compartida y monitores en vivo.
+- [Notas de la versión](https://github.com/Sendery/terax-ai/releases/tag/v0.9.0-dev.30).
+
+## Pi-Terax v0.9.0-dev.29 (2026-11-23)
+
+- Primera versión de Agent Flow desde el Agent Monitor, con actividad de Claude Code, Codex, Pi, Copilot CLI y Antigravity.
+- [Notas de la versión](https://github.com/Sendery/terax-ai/releases/tag/v0.9.0-dev.29).
+
+## Pi-Terax v0.9.0-dev.28 (2026-11-23)
+
+- Ghostty como motor del terminal, Voice Isolator, campana de notificaciones con acciones, un llavero por perfil y vista previa de diagramas con GraphX.
+- [Notas de la versión](https://github.com/Sendery/terax-ai/releases/tag/v0.9.0-dev.28).
+
 ## Pi-Terax v0.9.0-dev.27 (2026-11-21)
 
 - Dictado local en el chat de IA: Terax instala y ejecuta Rumble-2-Flash (1 GB, sin cuantizar) y transcribe mientras hablas, sin enviar audio fuera.

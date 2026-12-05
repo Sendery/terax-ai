@@ -11,6 +11,7 @@ import {
   FileEditIcon,
   FileSearchIcon,
   Flowchart01Icon,
+  DrawingModeIcon,
   Globe02Icon,
   IncognitoIcon,
   KeyboardIcon,
@@ -56,6 +57,7 @@ export type CommandPaletteActionContext = {
   openNewEditor: () => void;
   openNewPreview: () => void;
   openNewGraph: () => void;
+  openNewSketch: () => void;
   openGitGraph: () => void;
   toggleSourceControl: () => void;
   closeActiveTabOrPane: () => void;
@@ -229,6 +231,14 @@ export function createCommandItems(
       keywords: ["graphx", "interactive", "diagram", "pi-terax", "graph"],
       icon: Flowchart01Icon,
       run: ctx.openNewGraph,
+    },
+    {
+      id: "tab.newSketch",
+      title: "New drawing (Excalidraw)",
+      group: "Tabs",
+      keywords: ["excalidraw", "draw", "sketch", "whiteboard", "diagram", "mermaid"],
+      icon: DrawingModeIcon,
+      run: ctx.openNewSketch,
     },
     {
       id: "tab.close",

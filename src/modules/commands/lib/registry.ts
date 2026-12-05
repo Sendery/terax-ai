@@ -947,6 +947,7 @@ const COMMAND_SCHEMAS: Record<CommandId, CommandSchema> = {
           "voice",
           "dictation",
           "agents",
+          "remote",
           "themes",
           "shortcuts",
           "about",
@@ -1641,6 +1642,7 @@ function validateSettingsTab(value: unknown): value is SettingsTab | undefined {
     value === "models" ||
     value === "voice" ||
     value === "agents" ||
+    value === "remote" ||
     value === "themes" ||
     value === "dictation" ||
     value === "shortcuts" ||

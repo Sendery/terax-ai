@@ -1,3 +1,4 @@
+import type { NativeKeyEvent } from "@/modules/terminal/gl/engineSession";
 import type { NativeBlockInput } from "@/modules/terminal/gl/nativeBlockInput";
 export type NativeLeaf = {
   readonly submissionIdentity?: object;
@@ -10,6 +11,12 @@ export type NativeLeaf = {
   readonly focused: boolean;
   readonly tuiReady: boolean;
   readonly alternateScreen: boolean;
+  /** The grid the program sees and the cursor's row in it, when known. */
+  readonly screen?: {
+    cols: number;
+    rows: number;
+    cursorRow: number | null;
+  } | null;
   getSelection: () => string | null;
   navigateBlocks?: (direction: -1 | 1) => Promise<void>;
   clearBlockSelection?: () => boolean;
@@ -17,6 +24,7 @@ export type NativeLeaf = {
   write: (text: string) => boolean;
   writeOwned?: (text: string, current?: () => boolean) => Promise<void>;
   encodeShiftEnter?: () => Promise<string>;
+  encodeKey?: (event: NativeKeyEvent) => Promise<string>;
   readText?: (maxLines?: number) => Promise<string | null>;
   paste: (text: string) => Promise<void>;
   submit: (

@@ -23,6 +23,7 @@ If a guide conflicts with `TERAX.md`, `TERAX.md` wins.
 
 - [Reviewing a branch locally](branch-review.md) - the Review branch button, what it compares, and the two diff view toggles.
 - [Mermaid diagrams](mermaid-diagrams.md) - the Mermaid tab, Source and Visual modes, the visual editing subset, and how positions are stored.
+- [Drawings](drawings.md) - the Excalidraw drawing tab, Mermaid and GraphX import and export, its own window, and what it costs in size.
 - [Scheduled tasks](scheduled-tasks.md) - waking Pi sessions on a schedule, run targets, accounting, and the recovery, overlap and failure policies.
 - [Reading text aloud](tts.md) - local speech output: the private directory, engines and models, voice profiles, the read-aloud surfaces, and the Pi commands.
 
@@ -36,3 +37,5 @@ If a guide conflicts with `TERAX.md`, `TERAX.md` wins.
 - [Pi Terax bridge](pi-terax.md) - usage, protocol, and security details of the `@crynta/pi-terax` package.
 - [Pi visual QA](pi-visual-qa.md) - semantic state checks, screenshots, recording, and SSIM baselines.
 - [Local releases](local-releases.md) - signing setup and cross-platform local release builds.
+- [Remote access and the companion app](remote-access.md) - reaching a running Terax from a phone over tailcat: pairing, protocol, security model and limits.
+- [Remote access test plan](remote-access-test-plan.md) - what was checked statically and the phases that verify the bridge, the tunnel and the Android app.

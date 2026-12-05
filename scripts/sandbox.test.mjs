@@ -39,6 +39,18 @@ describe("sandbox config override", () => {
     ]);
   });
 
+  it("names a second sandbox so it runs beside the default one", () => {
+    const override = sandboxConfigOverride(
+      { identifier: "app.crynta.terax", app: { windows: [{ title: "Terax" }] } },
+      { name: "peer" },
+    );
+    expect(override.identifier).toBe("app.crynta.terax.sandbox.peer");
+    expect(override.productName).toBe(`${SANDBOX_PRODUCT_NAME} peer`);
+    expect(override.app.windows[0].title).toBe(`${SANDBOX_PRODUCT_NAME} peer`);
+    expect(() => sandboxConfigOverride({ identifier: "a" }, { name: "Peer 2" })).toThrow();
+    expect(() => sandboxConfigOverride({ identifier: "a" }, { name: "" })).toThrow();
+  });
+
   it("refuses a config without an identifier to derive from", () => {
     expect(() => sandboxConfigOverride({})).toThrow();
   });

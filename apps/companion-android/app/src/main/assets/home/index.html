@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Terax connections</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;family=DM+Sans:wght@400;500;600;700&amp;family=Manrope:wght@400;500;600;700;800&amp;family=Source+Sans+3:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Fira+Code:wght@400;500&amp;family=Source+Code+Pro:wght@400;500&amp;family=Roboto+Mono:wght@400;500&amp;family=Ubuntu+Mono&amp;display=swap">
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+
+<main id="home" class="screen">
+  <header class="top">
+    <div class="top-text">
+      <div id="summary" class="summary"></div>
+      <h1>Pi-Terax</h1>
+    </div>
+    <button type="button" id="open-appearance" class="icon-btn" aria-label="App appearance" data-icon="gear"></button>
+    <button type="button" id="open-pair" class="primary-btn" aria-label="Pair another desktop with a QR code"><span data-icon="qr"></span>Pair</button>
+  </header>
+  <div class="cards-scroll">
+    <section id="cards" class="cards" aria-label="Paired desktops"></section>
+    <div id="empty" class="empty" hidden>
+      <p class="empty-title">No paired desktops yet</p>
+      <p>Open Terax on your desktop, go to Settings &gt; Remote, show the pairing code and scan it here.</p>
+      <button type="button" class="primary-btn" data-action="scan"><span data-icon="qr"></span>Scan a QR code</button>
+    </div>
+    <p id="hint" class="hint" hidden><span data-icon="pencil"></span>Long-press a card to change its colour, icon and order</p>
+  </div>
+</main>
+
+<div id="pair-scrim" class="scrim" hidden>
+  <section class="sheet" role="dialog" aria-label="Pair a desktop">
+    <span class="grabber"></span>
+    <h2>Pair a desktop</h2>
+    <button type="button" class="row-btn" data-action="scan"><span data-icon="qr"></span>Scan a QR code</button>
+    <button type="button" class="row-btn" data-action="paste"><span data-icon="copy"></span>Paste a pairing link</button>
+    <button type="button" class="row-btn muted" data-action="close-sheet">Cancel</button>
+  </section>
+</div>
+
+<div id="look-scrim" class="scrim" hidden>
+  <div id="look-preview" class="look-preview" aria-hidden="true"></div>
+  <section id="look" class="sheet tall" role="dialog" aria-label="Customise connection">
+    <span class="grabber"></span>
+    <div class="sheet-head">
+      <h2>Customise connection</h2>
+      <button type="button" class="link-btn" data-action="close-sheet">Done</button>
+    </div>
+    <div class="sheet-body">
+      <label class="field">Name
+        <input id="look-name" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+      </label>
+      <div>
+        <div class="label">Colour of the card and of its views</div>
+        <div id="look-colors" class="swatches" role="radiogroup" aria-label="Colour"></div>
+        <input id="look-custom-color" type="color" class="visually-hidden" tabindex="-1" aria-hidden="true">
+      </div>
+      <div>
+        <div class="label">Icon</div>
+        <div id="look-icons" class="icon-grid" role="radiogroup" aria-label="Icon"></div>
+        <label id="look-initials-field" class="field" hidden>Initials
+          <input id="look-initials" type="text" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        </label>
+      </div>
+      <div class="toggles">
+        <div class="toggle-row" data-toggle="rememberState" role="switch" tabindex="0">
+          <span><b>Remember the last state</b><small>Offline, the card shows the tasks and terminals it saw last</small></span>
+          <span class="switch"></span>
+        </div>
+        <div class="toggle-row" data-toggle="notify" role="switch" tabindex="0">
+          <span><b>Notify me when it needs me</b><small>A notification when an agent waits for an answer</small></span>
+          <span class="switch"></span>
+        </div>
+      </div>
+      <div class="order-row">
+        <span class="label">Order</span>
+        <button type="button" class="chip-btn" data-action="move-up"><span data-icon="up"></span>Move up</button>
+        <button type="button" class="chip-btn" data-action="move-down"><span data-icon="down"></span>Move down</button>
+      </div>
+      <button type="button" class="danger-btn" data-action="remove">Remove this desktop</button>
+    </div>
+  </section>
+</div>
+
+<section id="appearance" class="screen overlay" hidden aria-label="Appearance">
+  <header class="top small">
+    <button type="button" class="icon-btn bare" data-action="close-appearance" aria-label="Back to connections" data-icon="back"></button>
+    <h1>Appearance</h1>
+  </header>
+  <div class="appearance-body">
+    <div id="mode" class="segmented" role="radiogroup" aria-label="Mode">
+      <button type="button" role="radio" data-mode="light">Light</button>
+      <button type="button" role="radio" data-mode="dark">Dark</button>
+      <button type="button" role="radio" data-mode="system">System</button>
+    </div>
+    <div class="card-row toggle-row" data-toggle="followDesktop" role="switch" tabindex="0">
+      <span><b>Use the desktop's theme</b><small>Each desktop looks like its Terax</small></span>
+      <span class="switch"></span>
+    </div>
+    <div>
+      <div id="theme-label" class="label"></div>
+      <div id="themes" class="theme-grid"></div>
+    </div>
+    <div>
+      <div id="accent-label" class="label"></div>
+      <div id="accents" class="swatches small" role="radiogroup" aria-label="Accent colour"></div>
+    </div>
+    <div class="card-row list">
+      <label class="list-row">Interface font
+        <select id="ui-font"></select>
+      </label>
+      <label class="list-row">Terminal font
+        <select id="mono-font"></select>
+      </label>
+      <div class="list-row column">
+        <div class="list-line"><span>Text size</span><span id="scale-value" class="muted"></span></div>
+        <input id="scale" type="range" min="80" max="140" step="5" aria-label="Text size">
+      </div>
+    </div>
+    <div class="preview" aria-label="Preview"><span class="t-accent">arb</span> <span class="t-muted">~/terax-ai</span> <span class="t-violet">[feat/companion-app]</span> $ cargo test
+<span class="t-ok">test result: ok.</span> 41 passed; 0 failed
+<span class="t-err">error:</span> could not compile</div>
+    <p class="footnote">Applies to the whole app. With "Use the desktop's theme", each desktop page uses its own theme; the colour of each connection is changed on its card.</p>
+  </div>
+</section>
+
+<script src="themes.js"></script>
+<script src="home.js"></script>
+</body>
+</html>

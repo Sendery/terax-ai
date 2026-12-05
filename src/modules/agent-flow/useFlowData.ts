@@ -41,8 +41,9 @@ export function useFlowData(tabs: readonly Tab[], open: boolean, refresh: number
           hidden.add(shellKey);
           return;
         }
-        const active = sessions?.[leafId];
-        const session = active?.tabId === tab.id ? active : undefined;
+        // The pane decides: a session follows its pane when it is moved to
+        // another tab, whatever tab it started in.
+        const session = sessions?.[leafId];
         panes.push({ leafId, tabId: tab.id, shellKey, title, color: tab.color,
           slot: index + 1, split: leaves.length > 1, session,
           runKey: session ? flowRunKey(session) : undefined });
@@ -145,8 +146,12 @@ export function useFlowData(tabs: readonly Tab[], open: boolean, refresh: number
     const currentTabs = new Map(tabs.map((tab) => [tab.id, tab]));
     const publicPanes = new Map(panes.map((pane) => [pane.leafId, pane]));
     for (const session of Object.values(sessions)) {
-      const tab = currentTabs.get(session.tabId);
-      if (tab?.kind !== "terminal" || tab.private || !hasLeaf(tab.paneTree, session.leafId)) continue;
+      const started = currentTabs.get(session.tabId);
+      // A pane moved to another tab keeps its session: find it where it is now.
+      const tab = started?.kind === "terminal" && hasLeaf(started.paneTree, session.leafId)
+        ? started
+        : tabs.find((entry) => entry.kind === "terminal" && hasLeaf(entry.paneTree, session.leafId));
+      if (tab?.kind !== "terminal" || tab.private) continue;
       const key = flowRunKey(session);
       const record = byKey.get(key);
       const pane = publicPanes.get(session.leafId);

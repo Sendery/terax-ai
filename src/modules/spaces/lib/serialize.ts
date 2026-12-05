@@ -12,8 +12,13 @@ import {
   GRAPH_PLACEMENTS,
   type GraphPlacement,
 } from "@/modules/graphx/lib/document";
+import {
+  type GraphOrigin,
+  parseGraphOrigin,
+} from "@/modules/graphx/lib/converted";
 import { validateMermaidDraftSource } from "@/modules/mermaid";
 import { isNoteCard, type NoteCard } from "@/modules/notes/lib/cards";
+import { isSketchId } from "@/modules/sketch/lib/ids";
 import {
   clampDockHeight,
   type EditorTab,
@@ -24,6 +29,7 @@ import {
   type PreviewTab,
   type PrReviewTab,
   type ReaderTab,
+  type SketchTab,
   type Tab,
   type TabColor,
   type TerminalTab,
@@ -87,6 +93,7 @@ export type SerializedTab =
       revision: number;
       placement: GraphPlacement;
       panel?: { x: number; y: number; width: number; height: number };
+      origin?: GraphOrigin;
     })
   | (SerializedTabBase & {
       kind: "terminal";
@@ -110,6 +117,12 @@ export type SerializedTab =
       title: string;
       source: string;
       visualLayout?: MermaidVisualLayout;
+    })
+  | (SerializedTabBase & {
+      kind: "sketch";
+      title: string;
+      customTitle?: string;
+      sketchId: string;
     });
 
 const MAX_MERMAID_LAYOUT_NODES = 256;
@@ -191,6 +204,7 @@ export function isSerializableTab(tab: Tab): boolean {
     case "mermaid":
     case "pr-review":
     case "reader":
+    case "sketch":
       return true;
     default:
       return false;
@@ -253,7 +267,16 @@ function serializeTab(tab: Tab): SerializedTab | null {
         revision: tab.revision,
         placement: tab.placement,
         panel: tab.panel,
+        ...(tab.origin && { origin: tab.origin }),
         ...(tab.color && { color: tab.color }),
+      };
+    case "sketch":
+      return {
+        kind: "sketch",
+        title: tab.title,
+        ...(tab.customTitle !== undefined && { customTitle: tab.customTitle }),
+        sketchId: tab.sketchId,
+        ...(tab.color !== undefined && { color: tab.color }),
       };
     case "mermaid": {
       const visualLayout = validateMermaidVisualLayout(tab.visualLayout);
@@ -465,6 +488,7 @@ function hydrateTab(
         !graphDocumentIdSchema.safeParse(s.documentId).success
       )
         return null;
+      const origin = parseGraphOrigin(s.origin);
       const panel = s.panel;
       const validPanel =
         panel &&
@@ -489,8 +513,31 @@ function hydrateTab(
           Number.isSafeInteger(s.revision) && s.revision > 0 ? s.revision : 1,
         placement: GRAPH_PLACEMENTS.includes(s.placement) ? s.placement : "tab",
         ...(validPanel ? { panel } : {}),
+        ...(origin && { origin }),
         ...color,
       };
+    }
+    case "sketch": {
+      // The scene itself lives in the drawing's store file.
+      if (!isSketchId(s.sketchId)) return null;
+      const title =
+        typeof s.title === "string" && s.title.trim()
+          ? s.title.trim().slice(0, 80)
+          : "Drawing";
+      const customTitle =
+        typeof s.customTitle === "string" && s.customTitle.trim()
+          ? s.customTitle.trim().slice(0, 80)
+          : undefined;
+      return {
+        id: allocId(),
+        kind: "sketch",
+        spaceId,
+        cold: true,
+        title,
+        ...(customTitle && { customTitle }),
+        sketchId: s.sketchId,
+        ...color,
+      } satisfies SketchTab;
     }
     case "mermaid": {
       if (typeof s.source !== "string") return null;
