@@ -8,6 +8,7 @@ import {
   replaceGraph,
   type GraphPlacement,
 } from "@/modules/graphx/lib/document";
+import type { GraphOrigin } from "@/modules/graphx/lib/converted";
 import { isMarkdownPath } from "@/lib/utils";
 import type { NoteCard } from "@/modules/notes/lib/cards";
 import {
@@ -144,6 +145,8 @@ export type GraphTab = TabBase & {
   revision: number;
   placement: GraphPlacement;
   panel?: { x: number; y: number; width: number; height: number };
+  /** The Mermaid or PlantUML text the document was converted from, to edit it again. */
+  origin?: GraphOrigin;
 };
 
 export type AiDiffStatus = "pending" | "approved" | "rejected";
@@ -945,13 +948,20 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     [],
   );
   const updateGraph = useCallback(
-    (graphId: string, documentId: string, revision: number, source: string) => {
+    (
+      graphId: string,
+      documentId: string,
+      revision: number,
+      source: string,
+      origin?: GraphOrigin,
+    ) => {
       const next = replaceGraph(
         tabsRef.current,
         graphId,
         documentId,
         revision,
         source,
+        origin,
       );
       setTabs(next);
       return findGraph(next, graphId);

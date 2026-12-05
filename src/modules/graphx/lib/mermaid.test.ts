@@ -31,6 +31,8 @@ type Frame = {
     spec: Spec | null;
     replies: Reply[];
   }>;
+  /** Posts any message to a fresh adapter and answers its replies. */
+  request: (data: Record<string, unknown>) => Promise<Reply[]>;
   engine: {
     fromMermaid: (text: string, options?: object) => {
       spec: Spec;
@@ -117,6 +119,14 @@ function loadFrame(): Frame {
   let revision = 0;
   return {
     engine,
+    async request(data: Record<string, unknown>) {
+      replies = [];
+      runInContext(frameSource, context);
+      const listener = listeners.get("message");
+      if (!listener) throw new Error("frame did not listen for messages");
+      await listener({ source: parent, data: { token: "token", ...data } });
+      return replies;
+    },
     async render(mermaid: string, title?: string) {
       // A frame renders once, so every call evaluates a fresh adapter over the same engine.
       replies = [];
@@ -515,5 +525,41 @@ describe("GraphX Mermaid conversion in the frame", () => {
     expect(titled.spec?.title).toBe("Order flow");
     const warned = await convert("flowchart LR\n  A --> B\n  ??? nothing");
     expect(warned.spec?.nodes).toHaveLength(2);
+  });
+});
+
+describe("conversion requests from the editor", () => {
+  const ask = async (data: Record<string, unknown>) => {
+    shared ??= loadFrame();
+    const replies = await shared.request({ type: "terax:graphx:convert", ...data });
+    return replies.filter((reply) => reply.type !== "terax:graphx:ready");
+  };
+
+  it("answers Mermaid and PlantUML as GraphX specs without drawing them", async () => {
+    const [mermaid] = await ask({
+      requestId: "r1",
+      format: "mermaid",
+      source: 'flowchart LR\n  A --> B\n  click A href "https://example.com"',
+    });
+    expect(mermaid?.type).toBe("terax:graphx:converted");
+    expect(mermaid?.requestId).toBe("r1");
+    const spec = mermaid?.spec as Spec;
+    expect(spec.nodes.map((n) => n.id)).toEqual(["A", "B"]);
+    expect(spec.nodes.every((n) => !("links" in n))).toBe(true);
+    const [plant] = await ask({
+      requestId: "r2",
+      format: "plantuml",
+      source: "@startuml\nAlice -> Bob : hi\n@enduml",
+      title: "Greeting",
+    });
+    expect(plant?.type).toBe("terax:graphx:converted");
+    expect((plant?.spec as Spec).flows?.[0]?.messages).toHaveLength(1);
+  });
+
+  it("reports why a source cannot be converted, and ignores malformed requests", async () => {
+    const [refused] = await ask({ requestId: "r3", format: "plantuml", source: "@startgantt\n@endgantt" });
+    expect(refused?.type).toBe("terax:graphx:convert-error");
+    expect(String(refused?.message)).toMatch(/startgantt|UML/);
+    expect(await ask({ requestId: "bad id!", format: "mermaid", source: "flowchart LR\nA-->B" })).toEqual([]);
   });
 });

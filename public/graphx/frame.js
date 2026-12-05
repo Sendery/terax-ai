@@ -47,6 +47,33 @@
     const warnings = (Array.isArray(result.warnings) ? result.warnings : []).slice(0, 20).map(item => String(item).slice(0, 200));
     return { spec, warnings };
   };
+  // PlantUML is converted the same way, by the bundled GraphX converter (GraphX 1.9).
+  const fromPlantUML = (source, title) => {
+    if (typeof GraphX.fromPlantUML !== "function") throw Error("plantuml");
+    if (typeof source !== "string" || !source.trim() || source.length > MAX_MERMAID_CHARS) throw Error("plantuml");
+    const result = GraphX.fromPlantUML(source, { lang: "en" });
+    const spec = result.spec;
+    for (const node of spec.nodes) { delete node.links; delete node.details_html; }
+    if (typeof title === "string" && title.trim() && spec.title === "Diagram") spec.title = title.slice(0, 80);
+    const warnings = (Array.isArray(result.warnings) ? result.warnings : []).slice(0, 20).map(item => String(item).slice(0, 200));
+    return { spec, warnings };
+  };
+  // The editor asks for a conversion without drawing it: the parent stores the result as JSON.
+  const convert = data => {
+    const requestId = data.requestId;
+    if (typeof requestId !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(requestId)) return;
+    const plantuml = data.format === "plantuml";
+    try {
+      const { spec, warnings } = plantuml ? fromPlantUML(data.source, data.title) : fromMermaid(data.source, data.title);
+      reply("terax:graphx:converted", { requestId, spec, warnings });
+    } catch (error) {
+      const known = error?.name === "MermaidError" || error?.name === "PlantUMLError";
+      const message = known ? String(error.message).slice(0, 300)
+        : error?.message === "plantuml" && typeof GraphX.fromPlantUML !== "function" ? "This GraphX engine has no PlantUML converter."
+        : plantuml ? "This PlantUML source could not be converted." : "This Mermaid source could not be converted.";
+      reply("terax:graphx:convert-error", { requestId, message });
+    }
+  };
   const cancelCapture = () => { capture?.cancel(); capture = null; };
   async function snapshot(requestId) {
     if (!rendered || capture || typeof requestId !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(requestId)) {
@@ -105,6 +132,7 @@
     if (event.source !== parent || event.data?.token !== token) return;
     const data = event.data;
     if (data.type === "terax:graphx:hello") { reply("terax:graphx:ready"); return; }
+    if (data.type === "terax:graphx:convert") { convert(data); return; }
     if (owner && data.documentId === owner.documentId && data.revision === owner.revision) {
       if (data.type === "terax:graphx:capture") { void snapshot(data.requestId); return; }
       if (data.type === "terax:graphx:cancel-capture") { if (capture?.requestId === data.requestId) cancelCapture(); return; }

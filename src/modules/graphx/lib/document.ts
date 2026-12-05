@@ -1,5 +1,10 @@
 import type { GraphTab, Tab } from "@/modules/tabs";
 import { z } from "zod";
+import {
+  CONVERTED_SCHEMA,
+  type GraphOrigin,
+  validateConvertedSpec,
+} from "./converted";
 
 export const MAX_GRAPH_BYTES = 48 * 1024;
 export const GRAPH_PLACEMENTS = ["tab", "left", "right", "floating"] as const;
@@ -271,7 +276,15 @@ export function parseGraphSource(source: string): GraphSpec {
     new TextEncoder().encode(source).length > MAX_GRAPH_BYTES
   )
     throw new Error("GraphX source exceeds 48 KiB");
-  const parsed = graphSchema.safeParse(JSON.parse(source));
+  const json: unknown = JSON.parse(source);
+  // Converted from Mermaid or PlantUML: the engine's own spec (converted.ts).
+  if (
+    typeof json === "object" &&
+    json !== null &&
+    (json as { schema?: unknown }).schema === CONVERTED_SCHEMA
+  )
+    return validateConvertedSpec(json);
+  const parsed = graphSchema.safeParse(json);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new Error(`Invalid GraphX ${issue.path.join(".")}: ${issue.message}`);
@@ -370,6 +383,8 @@ export function replaceGraph(
   documentId: string,
   expectedRevision: number,
   source: string,
+  /** The Mermaid or PlantUML text `source` was converted from; absent clears it. */
+  origin?: GraphOrigin,
 ): Tab[] {
   const tab = findGraph(tabs, graphId);
   if (tab.documentId !== documentId)
@@ -383,11 +398,17 @@ export function replaceGraph(
   const spec = parseGraphSource(source);
   if (tab.revision >= Number.MAX_SAFE_INTEGER)
     throw new Error("GraphX revision exhausted");
-  return tabs.map((t) =>
-    t === tab
-      ? { ...tab, source, title: spec.title, revision: tab.revision + 1 }
-      : t,
-  );
+  return tabs.map((t) => {
+    if (t !== tab) return t;
+    const { origin: _previous, ...rest } = tab;
+    return {
+      ...rest,
+      source,
+      title: spec.title,
+      revision: tab.revision + 1,
+      ...(origin && { origin }),
+    };
+  });
 }
 export function placeGraph(
   tabs: readonly Tab[],

@@ -12,6 +12,10 @@ import {
   GRAPH_PLACEMENTS,
   type GraphPlacement,
 } from "@/modules/graphx/lib/document";
+import {
+  type GraphOrigin,
+  parseGraphOrigin,
+} from "@/modules/graphx/lib/converted";
 import { validateMermaidDraftSource } from "@/modules/mermaid";
 import { isNoteCard, type NoteCard } from "@/modules/notes/lib/cards";
 import {
@@ -87,6 +91,7 @@ export type SerializedTab =
       revision: number;
       placement: GraphPlacement;
       panel?: { x: number; y: number; width: number; height: number };
+      origin?: GraphOrigin;
     })
   | (SerializedTabBase & {
       kind: "terminal";
@@ -253,6 +258,7 @@ function serializeTab(tab: Tab): SerializedTab | null {
         revision: tab.revision,
         placement: tab.placement,
         panel: tab.panel,
+        ...(tab.origin && { origin: tab.origin }),
         ...(tab.color && { color: tab.color }),
       };
     case "mermaid": {
@@ -465,6 +471,7 @@ function hydrateTab(
         !graphDocumentIdSchema.safeParse(s.documentId).success
       )
         return null;
+      const origin = parseGraphOrigin(s.origin);
       const panel = s.panel;
       const validPanel =
         panel &&
@@ -489,6 +496,7 @@ function hydrateTab(
           Number.isSafeInteger(s.revision) && s.revision > 0 ? s.revision : 1,
         placement: GRAPH_PLACEMENTS.includes(s.placement) ? s.placement : "tab",
         ...(validPanel ? { panel } : {}),
+        ...(origin && { origin }),
         ...color,
       };
     }

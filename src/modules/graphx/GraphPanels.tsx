@@ -1,4 +1,16 @@
+import { GraphAnnotationsHelp } from "./GraphAnnotationsHelp";
 import { GraphJsonEditor } from "./GraphJsonEditor";
+import { GraphTextEditor } from "./GraphTextEditor";
+import engine from "@/modules/graphx/engine.json";
+import {
+  type GraphConversion,
+  type GraphOrigin,
+  type GraphOriginFormat,
+  originFormatOf,
+  STARTER_TEXT,
+  toGraphDocument,
+} from "@/modules/graphx/lib/converted";
+import { useGraphConverter } from "@/modules/graphx/lib/converter";
 import { RenderableLayout } from "@/modules/renderable/RenderableLayout";
 import { ViewModeToggle } from "@/modules/renderable/ViewModeToggle";
 import { GraphSourcePreview } from "@/modules/renderable/GraphSourcePreview";
@@ -22,6 +34,7 @@ export type GraphPanelProps = {
     documentId: string,
     revision: number,
     source: string,
+    origin?: GraphOrigin,
   ) => GraphTab;
   onPlace: (graphId: string, placement: GraphPlacement) => GraphTab;
   onPanel: (graphId: string, panel: GraphTab["panel"]) => void;
@@ -47,16 +60,45 @@ function GraphPanel({
 }) {
   const viewMode = resolveViewMode(tab);
   const [draft, setDraft] = useState(tab.source);
+  // What the editor shows: the JSON itself, or the Mermaid or PlantUML it is converted from.
+  const [format, setFormat] = useState<"json" | GraphOriginFormat>(
+    tab.origin?.format ?? "json",
+  );
+  const [texts, setTexts] = useState<Record<GraphOriginFormat, string>>(() => ({
+    ...STARTER_TEXT,
+    ...(tab.origin && { [tab.origin.format]: tab.origin.text }),
+  }));
+  const text = format === "json" ? "" : texts[format];
+  const [conversion, setConversion] = useState<GraphConversion | null>(null);
+  const converter = useGraphConverter();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: converter() is the same converter for the panel's lifetime.
+  useEffect(() => {
+    if (format === "json" || !visible) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      void converter()
+        .convert(format, text, tab.customTitle ?? tab.title)
+        .then((result) => {
+          if (live) setConversion(toGraphDocument(result, tab.customTitle ?? tab.title));
+        });
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [format, text, visible, tab.customTitle, tab.title]);
+  const previewSource =
+    format === "json" ? draft : conversion?.ok ? conversion.source : null;
   const [preview, setPreview] = useState({
     source: tab.source, documentId: tab.documentId, revision: tab.revision,
   });
   useEffect(() => {
-    if (!visible || viewMode === "raw") return;
+    if (!visible || viewMode === "raw" || previewSource === null) return;
     const timer = setTimeout(() => setPreview({
-      source: draft, documentId: tab.documentId, revision: tab.revision,
+      source: previewSource, documentId: tab.documentId, revision: tab.revision,
     }), 300);
     return () => clearTimeout(timer);
-  }, [draft, visible, viewMode, tab.documentId, tab.revision]);
+  }, [previewSource, visible, viewMode, tab.documentId, tab.revision]);
   const [baseRevision, setBaseRevision] = useState(tab.revision);
   const sourceBase = useRef(tab.source);
   useEffect(() => {
@@ -160,9 +202,116 @@ function GraphPanel({
       : tab.placement === "left"
         ? { left: 0, top: 0, bottom: 0, width }
         : { right: 0, top: 0, bottom: 0, width };
-  const raw = (
+  const formats: ("json" | GraphOriginFormat)[] = [
+    "json",
+    "mermaid",
+    ...(engine.converters.includes("plantuml") ? (["plantuml"] as const) : []),
+  ];
+  const applyText = () => {
+    if (format === "json" || !conversion?.ok) return;
+    try {
+      const next = onUpdate(tab.graphId, tab.documentId, baseRevision, conversion.source, { format, text });
+      setBaseRevision(next.revision);
+      setDraft(conversion.source);
+      sourceBase.current = conversion.source;
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Update failed");
+    }
+  };
+  const formatBar = (
+    <div className="mb-1 flex items-center gap-1 text-xs" role="tablist" aria-label="GraphX source format">
+      {formats.map((item) => (
+        <button
+          key={item}
+          type="button"
+          role="tab"
+          aria-selected={format === item}
+          className={`rounded px-2 py-1 ${format === item ? "bg-accent font-medium" : "hover:bg-accent"}`}
+          onClick={() => {
+            setFormat(item);
+            setConversion(null);
+          }}
+        >
+          {item === "json" ? "JSON" : item === "mermaid" ? "Mermaid" : "PlantUML"}
+        </button>
+      ))}
+      <span className="ml-auto" />
+      <GraphAnnotationsHelp />
+    </div>
+  );
+  const textView = format !== "json" && (
+    <div className="flex h-full min-h-0 flex-col p-2">
+      {formatBar}
+      <GraphTextEditor
+        format={format}
+        text={text}
+        onChange={(next) => setTexts((curr) => ({ ...curr, [format]: next }))}
+      />
+      <div className="mt-1 max-h-24 shrink-0 overflow-y-auto text-xs" role="status">
+        {!conversion ? (
+          <span className="text-muted-foreground">Converting...</span>
+        ) : conversion.ok ? (
+          <>
+            <span className="text-muted-foreground">
+              Valid GraphX: {conversion.nodes} nodes, {conversion.edges} edges
+              {conversion.warnings.length > 0 && `, ${conversion.warnings.length} warning${conversion.warnings.length === 1 ? "" : "s"}`}.
+              {conversion.dropped.length > 0 && ` Left out: ${conversion.dropped.join(", ")}.`}
+            </span>
+            {conversion.warnings.length > 0 && (
+              <ul className="mt-0.5 list-disc pl-4 text-amber-600 dark:text-amber-400">
+                {conversion.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : (
+          <span className="text-destructive">{conversion.message}</span>
+        )}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+        <button
+          type="button"
+          className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-50"
+          disabled={!conversion?.ok}
+          onClick={applyText}
+        >
+          Apply as GraphX
+        </button>
+        <label className="cursor-pointer rounded px-2 py-1 hover:bg-accent">
+          Import file
+          <input
+            type="file"
+            accept=".mmd,.mermaid,.puml,.plantuml,.pu,.iuml,.wsd,.txt,text/plain"
+            className="sr-only"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              if (file.size > 49152) {
+                setError("Mermaid and PlantUML sources are limited to 48 KiB");
+                return;
+              }
+              const next = await file.text();
+              const kind = originFormatOf(file.name) ?? (/^\s*@start/m.test(next) ? "plantuml" : format);
+              setTexts((curr) => ({ ...curr, [kind]: next }));
+              setFormat(kind);
+              setConversion(null);
+              setError("");
+            }}
+          />
+        </label>
+        <span className="ml-auto text-muted-foreground">
+          Stored as GraphX JSON, revision {tab.revision}
+        </span>
+      </div>
+    </div>
+  );
+  const raw = textView || (
 
     <div className="flex h-full min-h-0 flex-col p-2">
+      {formatBar}
       <GraphJsonEditor source={draft} onChange={setDraft} />
       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
         <button
@@ -263,7 +412,7 @@ function GraphPanel({
           <option value="right">Dock right</option>
           <option value="floating">Float</option>
         </select>
-        {draft !== tab.source && <span role="status" className="text-[11px] text-muted-foreground">Unsaved preview</span>}
+        {(format === "json" ? draft !== tab.source : text !== tab.origin?.text) && <span role="status" className="text-[11px] text-muted-foreground">Unsaved preview</span>}
         <ViewModeToggle mode={viewMode} onChange={(mode) => onSetView(tab.id, mode)} />
         <button
           type="button"

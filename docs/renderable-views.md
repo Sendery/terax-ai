@@ -29,6 +29,14 @@ Syntax errors are underlined and announced with a 1-based line and column. The s
 
 The existing 48 KiB GraphX validation limit still applies. Drafts can remain editable beyond it; JSON tooling stops at 512 KiB, and formatting refuses nesting beyond 128 levels or output beyond 1 MiB without changing the draft. Generic `.json` files retain their existing editor.
 
+## Write a GraphX document in Mermaid or PlantUML
+
+The GraphX panel's editor has three sources: **JSON**, **Mermaid** and **PlantUML** (PlantUML when the vendored engine carries its converter, GraphX 1.9 and later; see [the GraphX engine](graphx-engine.md)). In Mermaid or PlantUML, type or paste the text, or **Import file** (`.mmd`, `.mermaid`, `.puml`, `.plantuml`...). The engine's own converter turns it into GraphX inside a hidden copy of the sandboxed frame, 400 ms after the last keystroke; the status under the editor says whether it is valid GraphX, how many nodes and edges it has, the converter's warnings line by line and what Terax left out. The preview draws the converted document. **Apply as GraphX** stores it as the document's JSON, a new revision like **Apply JSON**, and keeps the text with the tab (`origin`, saved with the space) so the editor reopens on it. Applying JSON, from the editor or an agent, forgets the text, since the two would no longer match.
+
+The **?** button lists what GraphX reads beyond plain Mermaid: `id@{ ... }` keys in flowcharts and block diagrams, `%% @gx` lines for every diagram type (data, blocks, KPIs, effects, owners, tours), edge keys, and what the PlantUML converter keeps and ignores.
+
+Converted documents keep the engine's own spec (`"schema": "graphx/1"`), which carries more than the strict document schema: per-theme colours, legends, icons, layout modes (gantt, git, grid, sankey, treemap), pie parts and `%% @gx` annotations. `src/modules/graphx/lib/converted.ts` checks them instead of the strict schema, for the panel and for agents alike: at most 300 nodes and 800 edges, text up to 4000 characters, lists up to 1000 items, nesting up to 12 levels, ids of 1 to 64 characters without spaces or markup characters, every parent, lane, edge end and flow participant present, and no links or markup at all (`links`, `url`, `href`, `src`, `on*` and every `*_html` field are refused; when converting, they are dropped, and a tour step's `body_html` becomes its plain `body`). The 48 KiB limit still applies; a conversion that only fits as compact JSON is stored compact.
+
 ## Mermaid and GraphX
 
 Mermaid's **Preview / Visual** tools select the rendered-side surface. Raw always shows source. Visual retains the existing supported flowchart/sequence editing subset, validation, private layout and history. Unsupported Mermaid syntax stays readable in Preview and source-editable in Raw. Raw mode pauses diagram rendering.
