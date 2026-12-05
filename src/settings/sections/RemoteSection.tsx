@@ -17,7 +17,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
 import { SettingRow } from "../components/SettingRow";
 
-const INSTALL_COMMAND = "brew install tailcat";
 const PAIRING_POLL_MS = 2000;
 
 function formatDate(ms: number): string {
@@ -158,12 +157,9 @@ export function RemoteSection() {
               <div className="rounded-lg border border-border/60 bg-card/60 px-3 py-2.5 text-[11.5px]">
                 <p className="font-medium">tailcat is not available</p>
                 <p className="mt-0.5 text-muted-foreground">
-                  Remote access runs on tailcat. Released builds carry it; this
-                  one does not. Install it and turn the switch on again:
+                  Remote access needs tailcat. Use an installer that includes
+                  it or put it on PATH, then turn the switch on again.
                 </p>
-                <pre className="mt-1.5 overflow-x-auto rounded-md bg-muted/60 px-2 py-1.5 font-mono text-[11px] select-text">
-                  {INSTALL_COMMAND}
-                </pre>
               </div>
             ) : null}
             {error ? (

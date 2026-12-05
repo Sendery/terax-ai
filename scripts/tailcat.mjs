@@ -3,16 +3,15 @@
  * Puts a pinned tailcat next to the app, so remote access works without the
  * user installing anything (docs/remote-access.md).
  *
- * tailcat publishes no macOS binaries, so on macOS it is built from the pinned
- * source with Go, the same flags and build tags as its own releases plus
+ * macOS and Windows build tailcat from the pinned source with Go, using the
+ * same flags and build tags as its own releases plus
  * `OMIT_TAGS` (Terax only runs `genkey`, `serve` and `forward`), and the two
  * architectures are joined for a universal build. A build for one
  * architecture carries only that slice, half the size. Linux takes the official
  * release archive. Every download is checked against a pinned SHA-256; Go
- * checks the modules against the source's go.sum. Windows has no remote
- * access, so nothing is bundled there.
+ * checks the modules against the source's go.sum.
  *
- * The result is `src-tauri/binaries/tailcat-<target triple>`, the name Tauri's
+ * The result is `src-tauri/binaries/tailcat-<target triple>[.exe]`, the name Tauri's
  * `bundle.externalBin` expects; the bundled app finds it next to its own
  * executable. A stamp beside it skips the work while the pin is unchanged.
  *
@@ -75,6 +74,11 @@ const DARWIN_ARCH = {
   "x86_64-apple-darwin": "amd64",
 };
 
+const WINDOWS_ARCH = {
+  "aarch64-pc-windows-msvc": "arm64",
+  "x86_64-pc-windows-msvc": "amd64",
+};
+
 export const UNIVERSAL_DARWIN = "universal-apple-darwin";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -96,8 +100,9 @@ export function hostTriple(platform = process.platform, arch = process.arch) {
 export function bundlesTailcat(triple) {
   return (
     triple === UNIVERSAL_DARWIN ||
-    triple in DARWIN_ARCH ||
-    triple in TAILCAT_ARCHIVES
+    Object.hasOwn(DARWIN_ARCH, triple) ||
+    Object.hasOwn(WINDOWS_ARCH, triple) ||
+    Object.hasOwn(TAILCAT_ARCHIVES, triple)
   );
 }
 
@@ -115,7 +120,8 @@ export function stampFor(triple) {
 }
 
 export function outputPath(triple) {
-  return join(BINARIES_DIR, `tailcat-${triple}`);
+  const suffix = Object.hasOwn(WINDOWS_ARCH, triple) ? ".exe" : "";
+  return join(BINARIES_DIR, `tailcat-${triple}${suffix}`);
 }
 
 function sha256(file) {
@@ -141,7 +147,7 @@ function download(url, file, expected) {
     throw new Error(`sha256 mismatch for ${url}\n  expected ${expected}\n  actual   ${actual}`);
 }
 
-function buildDarwin(work, goarch, out) {
+function buildFromSource(work, goos, goarch, out) {
   const archive = join(work, "source.tar.gz");
   if (!existsSync(join(work, TAILCAT_SOURCE.dir))) {
     download(TAILCAT_SOURCE.url, archive, TAILCAT_SOURCE.sha256);
@@ -166,7 +172,7 @@ function buildDarwin(work, goarch, out) {
       env: {
         ...process.env,
         CGO_ENABLED: "0",
-        GOOS: "darwin",
+        GOOS: goos,
         GOARCH: goarch,
         // go.mod asks for a newer Go than many machines have; let Go fetch it.
         GOTOOLCHAIN: "auto",
@@ -201,12 +207,12 @@ export function ensureTailcat(triple = hostTriple()) {
   mkdirSync(BINARIES_DIR, { recursive: true });
   const work = mkdtempSync(join(tmpdir(), "terax-tailcat-"));
   try {
-    if (triple === UNIVERSAL_DARWIN || triple in DARWIN_ARCH) {
+    if (triple === UNIVERSAL_DARWIN || Object.hasOwn(DARWIN_ARCH, triple)) {
       const arches =
         triple === UNIVERSAL_DARWIN ? Object.entries(DARWIN_ARCH) : [[triple, DARWIN_ARCH[triple]]];
       const slices = arches.map(([, goarch]) => {
         const slice = join(work, `tailcat-${goarch}`);
-        buildDarwin(work, goarch, slice);
+        buildFromSource(work, "darwin", goarch, slice);
         return slice;
       });
       if (slices.length > 1) run("lipo", ["-create", "-output", out, ...slices]);
@@ -214,6 +220,10 @@ export function ensureTailcat(triple = hostTriple()) {
       // Bundled code must be signed for the app's deep signature check; the
       // app's own signing re-signs it with the app's identity.
       run("codesign", ["--force", "--sign", "-", out]);
+    } else if (Object.hasOwn(WINDOWS_ARCH, triple)) {
+      const binary = join(work, "tailcat.exe");
+      buildFromSource(work, "windows", WINDOWS_ARCH[triple], binary);
+      copyFileSync(binary, out);
     } else {
       fetchLinux(work, TAILCAT_ARCHIVES[triple], out);
     }

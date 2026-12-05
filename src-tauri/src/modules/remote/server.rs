@@ -13,10 +13,6 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::BufReader,
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -25,7 +21,14 @@ use std::{
     thread,
     time::Duration,
 };
+#[cfg(unix)]
+use std::os::unix::{
+    fs::PermissionsExt,
+    net::{UnixListener, UnixStream},
+};
 use tauri::{AppHandle, Manager};
+#[cfg(windows)]
+use uds_windows::{UnixListener, UnixStream};
 
 const EVENT_REMOTE_COMMAND: &str = "terax:remote-command";
 pub(super) const PROTOCOL: u32 = 1;
@@ -133,14 +136,41 @@ struct CommandBody {
     payload: Value,
 }
 
-pub fn spawn(app: AppHandle, socket: &Path, stop: Arc<AtomicBool>) -> Result<(), String> {
+fn bind(socket: &Path) -> std::io::Result<UnixListener> {
     if let Some(parent) = socket.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        fs::create_dir_all(parent)?;
+        #[cfg(windows)]
+        super::private_fs::create_dir(parent)?;
     }
-    let _ = fs::remove_file(socket);
-    let listener = UnixListener::bind(socket)
-        .map_err(|e| format!("Could not open the bridge socket: {e}"))?;
-    fs::set_permissions(socket, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    remove_socket(socket)?;
+    let listener = UnixListener::bind(socket)?;
+    #[cfg(unix)]
+    fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+fn remove_socket(socket: &Path) -> std::io::Result<()> {
+    let metadata = match fs::symlink_metadata(socket) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    #[cfg(unix)]
+    let is_socket = std::os::unix::fs::FileTypeExt::is_socket(&metadata.file_type());
+    #[cfg(windows)]
+    let is_socket = std::os::windows::fs::MetadataExt::file_attributes(&metadata)
+        & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+        != 0
+        && !metadata.is_dir();
+    if !is_socket {
+        return Err(std::io::Error::other("The bridge socket path is occupied"));
+    }
+    fs::remove_file(socket)
+}
+
+pub fn spawn(app: AppHandle, socket: &Path, stop: Arc<AtomicBool>) -> Result<(), String> {
+    let listener = bind(socket).map_err(|e| format!("Could not open the bridge socket: {e}"))?;
     thread::Builder::new()
         .name("remote-bridge".to_string())
         .spawn(move || accept_loop(app, listener, stop))
@@ -152,7 +182,7 @@ pub fn halt(stop: &AtomicBool, socket: &Path) {
     stop.store(true, Ordering::SeqCst);
     // Unblocks the accept loop so it sees the flag.
     let _ = UnixStream::connect(socket);
-    let _ = fs::remove_file(socket);
+    let _ = remove_socket(socket);
 }
 
 fn accept_loop(app: AppHandle, listener: UnixListener, stop: Arc<AtomicBool>) {
@@ -852,6 +882,38 @@ fn serve_file(path: &Path, request: &Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_socket_carries_bytes_and_can_be_rebound() {
+        use std::io::{Read, Write};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("terax é").join("bridge.sock");
+        let listener = bind(&path).expect("bind");
+        let mut client = UnixStream::connect(&path).expect("connect");
+        let (mut connection, _) = listener.accept().expect("accept");
+        connection
+            .set_read_timeout(Some(IDLE_TIMEOUT))
+            .expect("timeout");
+        client.write_all(b"hello").expect("write");
+        let mut bytes = [0; 5];
+        connection.read_exact(&mut bytes).expect("read");
+        assert_eq!(&bytes, b"hello");
+        drop(connection);
+        drop(client);
+        drop(listener);
+        drop(bind(&path).expect("rebind"));
+        remove_socket(&path).expect("remove");
+    }
+
+    #[test]
+    fn socket_cleanup_preserves_a_regular_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("bridge.sock");
+        fs::write(&path, "keep").expect("write");
+        assert!(bind(&path).is_err());
+        assert_eq!(fs::read_to_string(path).expect("read"), "keep");
+    }
 
     #[test]
     fn read_commands_need_no_write_permission() {

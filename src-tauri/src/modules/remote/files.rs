@@ -10,7 +10,6 @@ use super::devices;
 use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -158,8 +157,7 @@ fn stored_name(name: &str) -> bool {
 }
 
 fn create_private_dir(dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())
+    super::private_fs::create_dir(dir).map_err(|e| e.to_string())
 }
 
 /// `<id>-<name>`: a terminal file.
@@ -217,12 +215,7 @@ fn write_new(dir: &Path, ext: &str, bytes: &[u8], keep: usize) -> Result<String,
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| e.to_string())?;
+    let mut file = super::private_fs::new_file(path).map_err(|e| e.to_string())?;
     if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
         drop(file);
         let _ = fs::remove_file(path);
@@ -478,8 +471,11 @@ mod tests {
             Some(format!("{id}-Q3_plan__v2_.pdf").as_str())
         );
         assert_eq!(fs::read(&path).expect("read"), b"%PDF-1.7");
-        let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).expect("meta").permissions().mode() & 0o777, 0o600);
+        }
         let image = store_upload(tmp.path(), "png", &png()).expect("stored");
         assert!(upload_path(tmp.path(), cache.path(), &image)
             .is_some_and(|p| p.ends_with(format!("{image}.png"))));
@@ -563,15 +559,13 @@ mod tests {
         let id = store_upload(tmp.path(), "png", &png()).expect("stored");
         assert!(is_file_id(&id));
         assert_eq!(read_upload(tmp.path(), &id).expect("read"), png());
-        let path = tmp.path().join(UPLOADS_DIR).join(format!("{id}.png"));
-        let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
-        let dir_mode = fs::metadata(tmp.path().join(UPLOADS_DIR))
-            .expect("meta")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(dir_mode, 0o700);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = tmp.path().join(UPLOADS_DIR).join(format!("{id}.png"));
+            assert_eq!(fs::metadata(&path).expect("meta").permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(path.parent().unwrap()).expect("meta").permissions().mode() & 0o777, 0o700);
+        }
         assert!(read_upload(tmp.path(), "../../etc/passwd").is_err());
         assert!(read_upload(tmp.path(), &"0".repeat(32)).is_err());
     }

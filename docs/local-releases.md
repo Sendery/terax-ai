@@ -35,6 +35,8 @@ gh auth login
 gh auth status
 ```
 
+Install Go 1.27.4 or newer on Windows and macOS to build the bundled tailcat executable.
+
 The authenticated GitHub account needs permission to create releases in `Sendery/terax-ai`.
 
 Tauri updater signatures are mandatory. Configure the private key matching the public key in `src-tauri/tauri.conf.json`:

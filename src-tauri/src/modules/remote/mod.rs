@@ -12,34 +12,36 @@ use tauri::{
     AppHandle, WebviewWindow,
 };
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod devices;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod files;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod grants;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod host;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod http;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod peer_http;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod peers;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
+mod private_fs;
+#[cfg(any(unix, windows))]
 mod server;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod sidecar;
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 mod unsupported;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use host as platform;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use peers as peer_platform;
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 use unsupported as platform;
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 use unsupported as peer_platform;
 
 pub use peer_platform::PeerState;
@@ -408,7 +410,7 @@ pub async fn remote_peer_replica_open(
     require_main_window_for_peers(&window)?;
     // A replica never writes the clipboard (see `EngineOptions::replica`).
     let _ = on_clipboard;
-    #[cfg(all(unix, feature = "ghostty-engine"))]
+    #[cfg(all(any(unix, windows), feature = "ghostty-engine"))]
     {
         use crate::modules::pty::engine;
         let colors = colors
@@ -437,7 +439,7 @@ pub async fn remote_peer_replica_open(
         })
         .await
     }
-    #[cfg(not(all(unix, feature = "ghostty-engine")))]
+    #[cfg(not(all(any(unix, windows), feature = "ghostty-engine")))]
     {
         let _ = (
             app, id, session, cols, rows, colors, cursor_blink, scrollback_rows, on_frame,

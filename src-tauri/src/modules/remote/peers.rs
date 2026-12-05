@@ -139,22 +139,20 @@ fn load_store(path: &Path) -> PeerStore {
 }
 
 fn save_store(path: &Path, store: &PeerStore) -> Result<(), String> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let bytes = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
     let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
     let _ = fs::remove_file(&tmp);
     {
         use std::io::Write;
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
+        let mut file = super::private_fs::new_file(&tmp).map_err(|e| e.to_string())?;
         file.write_all(&bytes).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
     }
-    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
     fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
@@ -384,10 +382,7 @@ fn resolve_paths(app: &AppHandle) -> Result<Paths, PeerError> {
 }
 
 fn create_private_dir(dir: &Path) -> Result<(), PeerError> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::create_dir_all(dir).map_err(|e| PeerError::new("storage", e.to_string()))?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-        .map_err(|e| PeerError::new("storage", e.to_string()))
+    super::private_fs::create_dir(dir).map_err(|e| PeerError::new("storage", e.to_string()))
 }
 
 fn lock(state: &PeerState) -> MutexGuard<'_, Inner> {
@@ -642,6 +637,7 @@ fn mark_revoked(app: &AppHandle, id: &str) {
 
 pub fn connect(app: &AppHandle, id: &str) -> Result<PeerView, PeerError> {
     let paths = resolve_paths(app)?;
+    #[cfg(unix)]
     sidecar::reap_forward_orphans_once(&paths.pids);
     let state = app.state::<PeerState>();
     let stop = {
@@ -1460,16 +1456,8 @@ pub fn replica_open(
 
 /// The machine's own name, which the host lists the new device under.
 fn device_name() -> String {
-    let mut buf = [0_u8; 256];
-    // SAFETY: the pointer and length describe `buf`, which outlives the call.
-    let status = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
-    if status != 0 {
-        return "Terax".to_string();
-    }
-    let end = buf.iter().position(|byte| *byte == 0).unwrap_or(buf.len());
-    let name = String::from_utf8_lossy(&buf[..end]);
-    let name = name.trim_end_matches(".local").trim();
-    devices::sanitize_name(name, "Terax")
+    let name = super::host::hostname().unwrap_or_default();
+    devices::sanitize_name(&name, "Terax")
 }
 
 fn ensure_client_key(app: &AppHandle, tailcat: &Path, paths: &Paths) -> Result<String, PeerError> {
@@ -1483,6 +1471,7 @@ fn ensure_client_key(app: &AppHandle, tailcat: &Path, paths: &Paths) -> Result<S
     }
     let key = sidecar::generate_client_key(tailcat, &paths.key)
         .map_err(|e| PeerError::new("tunnel", e))?;
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&paths.key, fs::Permissions::from_mode(0o600));
@@ -1533,6 +1522,7 @@ pub fn pair(app: &AppHandle, text: &str, name: &str) -> Result<PeerView, PeerErr
         }
     }
     let tailcat = sidecar::resolve_tailcat().ok_or_else(no_tailcat)?;
+    #[cfg(unix)]
     sidecar::reap_forward_orphans_once(&paths.pids);
     let client_key = ensure_client_key(app, &tailcat, &paths)?;
     let port = free_port()?;
@@ -1709,7 +1699,6 @@ mod tests {
 
     #[test]
     fn the_store_survives_a_round_trip_with_private_permissions() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("peers.json");
         let id = "0123456789abcdef0123456789abcdef";
@@ -1721,8 +1710,12 @@ mod tests {
             peers: vec![peer(id), bad],
         };
         save_store(&path, &store).expect("save");
-        let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         let loaded = load_store(&path);
         assert_eq!(loaded.peers.len(), 1);
         assert_eq!(loaded.peers[0].id, id);

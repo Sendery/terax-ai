@@ -362,7 +362,3 @@ without **Can type**.
   three times in a row (1, 2, 3 s apart) before the pane says it is
   unavailable; `410` or an exit record ends the pane.
 - Input requests stay under 32 KiB of bytes each, in order, one in flight.
-
-### Not done yet
-
-- Windows: the commands answer `unsupported`, like the bridge itself.

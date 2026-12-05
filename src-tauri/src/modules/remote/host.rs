@@ -3,8 +3,9 @@
 //! or a wait on the webview.
 
 use super::{devices, files, grants, server, sidecar, DeviceView, PairingView, RemoteStatus};
+#[cfg(any(test, debug_assertions))]
+use std::fs;
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -137,9 +138,12 @@ fn resolve_paths(app: &AppHandle) -> Result<Paths, String> {
         .app_local_data_dir()
         .map_err(|e| e.to_string())?
         .join("remote");
-    let socket = crate::modules::profile::cache_root()
-        .ok_or_else(|| "Unable to resolve cache directory".to_string())?
-        .join("remote.sock");
+    let cache = crate::modules::profile::cache_root()
+        .ok_or_else(|| "Unable to resolve cache directory".to_string())?;
+    #[cfg(unix)]
+    let socket = cache.join("remote.sock");
+    #[cfg(windows)]
+    let socket = cache.join("remote").join("bridge.sock");
     Ok(Paths {
         config: dir.join("remote.json"),
         key: dir.join("server.private.json"),
@@ -163,9 +167,7 @@ fn now_ms() -> u64 {
 }
 
 fn create_private_dir(dir: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())
+    super::private_fs::create_dir(dir).map_err(|e| e.to_string())
 }
 
 fn loaded<'a>(inner: &'a mut Inner, paths: &Paths) -> &'a mut devices::Config {
@@ -198,15 +200,9 @@ fn persist(state: &RemoteState, paths: &Paths, snapshot: ConfigSnapshot) -> Resu
 }
 
 /// The machine's own name, which is how a phone tells its desktops apart.
-fn hostname() -> Option<String> {
-    let mut buf = [0_u8; 256];
-    // SAFETY: the pointer and length describe `buf`, which outlives the call.
-    let status = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
-    if status != 0 {
-        return None;
-    }
-    let end = buf.iter().position(|byte| *byte == 0).unwrap_or(buf.len());
-    let name = String::from_utf8_lossy(&buf[..end]);
+pub(super) fn hostname() -> Option<String> {
+    let hostname = gethostname::gethostname();
+    let name = hostname.to_string_lossy();
     let name = name.trim_end_matches(".local").trim();
     (!name.is_empty()).then(|| name.to_string())
 }
@@ -348,7 +344,7 @@ fn start(app: &AppHandle, paths: &Paths) -> Result<(), String> {
 
 fn bring_up(app: &AppHandle, paths: &Paths) -> Result<Running, String> {
     let tailcat = sidecar::resolve_tailcat().ok_or_else(|| {
-        "This build carries no tailcat and none is installed. Install it (for example with `brew install tailcat`) and turn remote access on again.".to_string()
+        "tailcat was not found. Use an installer that includes it, or put tailcat on PATH and turn remote access on again.".to_string()
     })?;
     create_private_dir(&paths.dir)?;
     files::prune_all(&paths.dir);
@@ -361,6 +357,7 @@ fn bring_up(app: &AppHandle, paths: &Paths) -> Result<Running, String> {
         let mut guard = lock(&state);
         devices::allow_arg(&loaded(&mut guard, paths).devices)
     };
+    #[cfg(unix)]
     sidecar::reap_orphans_once(&sidecar::pid_file(&paths.socket));
     let stop = Arc::new(AtomicBool::new(false));
     server::spawn(app.clone(), &paths.socket, Arc::clone(&stop))?;
@@ -690,8 +687,7 @@ pub fn upload_read(app: &AppHandle, id: &str) -> Result<Vec<u8>, String> {
     files::read_upload(&data_dir(app)?, id)
 }
 
-/// Where files a phone hands to a terminal are kept: the profile's cache,
-/// whose path has no spaces.
+/// Where files a phone hands to a terminal are kept.
 pub(super) fn files_root() -> Result<PathBuf, String> {
     crate::modules::profile::cache_root()
         .map(|dir| dir.join("remote"))
@@ -960,6 +956,7 @@ fn test_peer_from_file(app: &AppHandle) {
 /// Stops this profile's tailcat children from their pid registries alone,
 /// without any lock of the bridge or the peers: the last resort of a process
 /// that must exit although its exit path did not finish.
+#[cfg(unix)]
 pub fn stop_tunnels_now() {
     let Some(root) = crate::modules::profile::cache_root() else {
         return;

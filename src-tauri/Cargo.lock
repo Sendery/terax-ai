@@ -4988,13 +4988,14 @@ dependencies = [
 
 [[package]]
 name = "terax"
-version = "0.9.0-dev.27"
+version = "0.9.0-dev.37"
 dependencies = [
  "base64 0.22.1",
  "bytes",
  "dirs 6.0.0",
  "flate2",
  "futures-util",
+ "gethostname",
  "getrandom 0.3.4",
  "globset",
  "grep-matcher",
@@ -5034,6 +5035,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "tempfile",
  "tokio",
+ "uds_windows",
  "which",
  "windows-sys 0.61.2",
 ]

@@ -15,7 +15,7 @@ if (args[0] === "build" && process.env.TERAX_GRAPHX_UPDATE !== "0") {
 }
 // A built app carries its own tailcat (scripts/tailcat.mjs) so remote access
 // needs nothing installed; TERAX_BUNDLE_TAILCAT=0 builds without it.
-if (args[0] === "build" && process.env.TERAX_BUNDLE_TAILCAT !== "0") {
+if (["build", "bundle"].includes(args[0]) && process.env.TERAX_BUNDLE_TAILCAT !== "0") {
   if (ensureTailcat(targetOf(args) ?? hostTriple())) {
     args = withExternalBin(args, {
       writeConfig: (json) => {

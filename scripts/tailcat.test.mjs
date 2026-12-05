@@ -4,6 +4,7 @@ import {
   bundlesTailcat,
   buildTags,
   hostTriple,
+  outputPath,
   stampFor,
   TAILCAT_VERSION,
   targetOf,
@@ -24,7 +25,15 @@ describe("the bundled tailcat", () => {
     expect(bundlesTailcat("aarch64-apple-darwin")).toBe(true);
     expect(bundlesTailcat("x86_64-unknown-linux-gnu")).toBe(true);
     expect(bundlesTailcat("aarch64-unknown-linux-gnu")).toBe(true);
-    expect(bundlesTailcat("x86_64-pc-windows-msvc")).toBe(false);
+    expect(bundlesTailcat("x86_64-pc-windows-msvc")).toBe(true);
+    expect(bundlesTailcat("aarch64-pc-windows-msvc")).toBe(true);
+    expect(bundlesTailcat("constructor")).toBe(false);
+  });
+
+  it("uses the executable suffix Tauri needs on Windows", () => {
+    expect(outputPath("x86_64-pc-windows-msvc")).toMatch(/tailcat-x86_64-pc-windows-msvc\.exe$/);
+    expect(outputPath("aarch64-pc-windows-msvc")).toMatch(/tailcat-aarch64-pc-windows-msvc\.exe$/);
+    expect(outputPath("x86_64-unknown-linux-gnu")).toMatch(/tailcat-x86_64-unknown-linux-gnu$/);
   });
 
   it("reads the target of a tauri build", () => {

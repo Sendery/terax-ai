@@ -22,48 +22,27 @@ const MAX_SOCKET_PATH_BYTES: usize = 100;
 const REDACT_RUN_CHARS: usize = 40;
 
 pub struct Tunnel {
-    child: Arc<SharedChild>,
-    pids: PathBuf,
+    child: ManagedChild,
     pub address: String,
 }
 
 impl Tunnel {
     pub fn alive(&self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
-    }
-}
-
-/// Callers drop tunnels while holding the state lock, so the drop only signals
-/// the child and leaves the reaping to a thread.
-impl Drop for Tunnel {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let child = Arc::clone(&self.child);
-        let pids = self.pids.clone();
-        let reaped = thread::Builder::new()
-            .name("remote-tailcat-reap".to_string())
-            .spawn(move || {
-                let _ = child.wait();
-                forget_pid(&pids, child.id());
-            });
-        if reaped.is_err() {
-            forget_pid(&self.pids, self.child.id());
-        }
+        self.child.alive()
     }
 }
 
 /// A `tailcat forward` to a desktop peer: a loopback port that reaches the
 /// peer's bridge. Dropping it stops the process, like a [`Tunnel`].
 pub struct Forward {
-    child: Arc<SharedChild>,
-    pids: PathBuf,
+    child: ManagedChild,
     tail: Arc<Mutex<VecDeque<String>>>,
     pub port: u16,
 }
 
 impl Forward {
     pub fn alive(&self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.child.alive()
     }
 
     /// The last stderr lines, already redacted.
@@ -74,25 +53,72 @@ impl Forward {
     }
 }
 
-impl Drop for Forward {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let child = Arc::clone(&self.child);
-        let pids = self.pids.clone();
-        let reaped = thread::Builder::new()
-            .name("remote-forward-reap".to_string())
-            .spawn(move || {
-                let _ = child.wait();
-                forget_pid(&pids, child.id());
-            });
-        if reaped.is_err() {
-            forget_pid(&self.pids, self.child.id());
-        }
+struct ManagedChild {
+    process: Arc<SharedChild>,
+    #[cfg(unix)]
+    pids: PathBuf,
+    #[cfg(windows)]
+    _job: crate::modules::proc::job::ProcessJob,
+}
+
+impl ManagedChild {
+    fn spawn(cmd: &mut Command, pids: PathBuf) -> Result<Self, String> {
+        let process = Arc::new(
+            SharedChild::spawn(cmd).map_err(|e| format!("Could not start tailcat: {e}"))?,
+        );
+        #[cfg(unix)]
+        remember_pid(&pids, process.id());
+        #[cfg(windows)]
+        let _ = pids;
+        #[cfg(windows)]
+        let job = crate::modules::proc::job::ProcessJob::create_for(process.id())
+            .map_err(|e| {
+                let _ = process.kill();
+                let _ = process.wait();
+                format!("Could not supervise the tailcat process: {e}")
+            })?;
+        Ok(Self {
+            process,
+            #[cfg(unix)]
+            pids,
+            #[cfg(windows)]
+            _job: job,
+        })
+    }
+
+    fn alive(&self) -> bool {
+        matches!(self.process.try_wait(), Ok(None))
     }
 }
 
+/// Callers drop tunnels under a state lock, so leave the wait to a thread.
+impl Drop for ManagedChild {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let process = Arc::clone(&self.process);
+        #[cfg(unix)]
+        let pids = self.pids.clone();
+        let reaped = thread::Builder::new()
+            .name("remote-tailcat-reap".to_string())
+            .spawn(move || {
+                let _ = process.wait();
+                #[cfg(unix)]
+                forget_pid(&pids, process.id());
+            });
+        #[cfg(unix)]
+        if reaped.is_err() {
+            forget_pid(&self.pids, self.process.id());
+        }
+        #[cfg(windows)]
+        let _ = reaped;
+    }
+}
+
+#[cfg(unix)]
 static PID_REGISTRY: Mutex<()> = Mutex::new(());
+#[cfg(unix)]
 static REAPED: std::sync::Once = std::sync::Once::new();
+#[cfg(unix)]
 static REAPED_FORWARDS: std::sync::Once = std::sync::Once::new();
 
 /// Where the tunnels of this profile record their process ids. A Terax that
@@ -103,6 +129,7 @@ pub fn pid_file(socket: &Path) -> PathBuf {
     socket.with_file_name("remote-tailcat.pids")
 }
 
+#[cfg(unix)]
 fn read_pids(file: &Path) -> Vec<u32> {
     std::fs::read_to_string(file)
         .unwrap_or_default()
@@ -111,6 +138,7 @@ fn read_pids(file: &Path) -> Vec<u32> {
         .collect()
 }
 
+#[cfg(unix)]
 fn write_pids(file: &Path, pids: &[u32]) {
     if pids.is_empty() {
         let _ = std::fs::remove_file(file);
@@ -120,6 +148,7 @@ fn write_pids(file: &Path, pids: &[u32]) {
     let _ = std::fs::write(file, text);
 }
 
+#[cfg(unix)]
 fn remember_pid(file: &Path, pid: u32) {
     let _guard = PID_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     let mut pids = read_pids(file);
@@ -129,6 +158,7 @@ fn remember_pid(file: &Path, pid: u32) {
     write_pids(file, &pids);
 }
 
+#[cfg(unix)]
 fn forget_pid(file: &Path, pid: u32) {
     let _guard = PID_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     let mut pids = read_pids(file);
@@ -137,6 +167,7 @@ fn forget_pid(file: &Path, pid: u32) {
 }
 
 /// Pids are reused, so only a process that is still a tailcat is stopped.
+#[cfg(unix)]
 fn is_tailcat(pid: u32) -> bool {
     Command::new("/bin/ps")
         .args(["-o", "comm=", "-p", &pid.to_string()])
@@ -155,16 +186,19 @@ fn is_tailcat(pid: u32) -> bool {
 }
 
 /// Runs once per process: later starts must not stop this run's own tunnels.
+#[cfg(unix)]
 pub fn reap_orphans_once(file: &Path) {
     REAPED.call_once(|| reap_orphans(file));
 }
 
 /// The same for the forwards to desktop peers, which keep their own registry
 /// so the bridge's reaping and theirs never stop each other's children.
+#[cfg(unix)]
 pub fn reap_forward_orphans_once(file: &Path) {
     REAPED_FORWARDS.call_once(|| reap_orphans(file));
 }
 
+#[cfg(unix)]
 fn reap_orphans(file: &Path) {
     let _guard = PID_REGISTRY.lock().unwrap_or_else(|p| p.into_inner());
     stop_listed(file);
@@ -174,11 +208,13 @@ fn reap_orphans(file: &Path) {
 /// Stops every tailcat a registry lists, for a process about to exit without
 /// its normal exit path. It never waits for the registry lock, which a stuck
 /// thread may hold, and leaves the file for the next start to check again.
+#[cfg(unix)]
 pub fn stop_registered_now(file: &Path) {
     let _guard = PID_REGISTRY.try_lock();
     stop_listed(file);
 }
 
+#[cfg(unix)]
 fn stop_listed(file: &Path) {
     for pid in read_pids(file) {
         let Ok(raw) = i32::try_from(pid) else {
@@ -196,10 +232,12 @@ fn stop_listed(file: &Path) {
 
 /// The tailcat a built app carries next to its own executable
 /// (`bundle.externalBin`, see scripts/tailcat.mjs): `Contents/MacOS/tailcat`
-/// on macOS, beside the binary on Linux.
+/// on macOS, beside the binary on Linux and Windows.
+const TAILCAT_BINARY: &str = if cfg!(windows) { "tailcat.exe" } else { "tailcat" };
+
 fn bundled_tailcat() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let path = exe.parent()?.join("tailcat");
+    let path = exe.parent()?.join(TAILCAT_BINARY);
     path.is_file().then_some(path)
 }
 
@@ -215,23 +253,30 @@ pub fn resolve_tailcat() -> Option<PathBuf> {
     if let Some(path) = bundled_tailcat() {
         return Some(path);
     }
-    if let Ok(path) = which::which("tailcat") {
+    if let Ok(path) = which::which(TAILCAT_BINARY) {
         return Some(path);
+    }
+    #[cfg(windows)]
+    {
+        None
     }
     // A GUI launch on macOS gets a bare PATH, so look where package managers
     // put it.
-    let mut candidates = vec![
-        PathBuf::from("/opt/homebrew/bin/tailcat"),
-        PathBuf::from("/usr/local/bin/tailcat"),
-        PathBuf::from("/usr/bin/tailcat"),
-        PathBuf::from("/snap/bin/tailcat"),
-    ];
-    if let Some(home) = dirs::home_dir() {
-        candidates.push(home.join(".local/bin/tailcat"));
-        candidates.push(home.join("go/bin/tailcat"));
-        candidates.push(home.join(".nix-profile/bin/tailcat"));
+    #[cfg(unix)]
+    {
+        let mut candidates = vec![
+            PathBuf::from("/opt/homebrew/bin/tailcat"),
+            PathBuf::from("/usr/local/bin/tailcat"),
+            PathBuf::from("/usr/bin/tailcat"),
+            PathBuf::from("/snap/bin/tailcat"),
+        ];
+        if let Some(home) = dirs::home_dir() {
+            candidates.push(home.join(".local/bin/tailcat"));
+            candidates.push(home.join("go/bin/tailcat"));
+            candidates.push(home.join(".nix-profile/bin/tailcat"));
+        }
+        candidates.into_iter().find(|path| path.is_file())
     }
-    candidates.into_iter().find(|path| path.is_file())
 }
 
 pub fn valid_address(value: &str) -> bool {
@@ -273,19 +318,18 @@ fn parse_listen_line(line: &str) -> Option<String> {
     valid_address(address).then(|| address.to_string())
 }
 
-/// tailcat splits its serve arguments on commas and reads one that starts
-/// with `/` as a socket path.
-fn socket_arg(socket: &Path) -> Result<&str, String> {
+/// tailcat splits targets on commas. The explicit scheme accepts drive paths.
+fn socket_arg(socket: &Path) -> Result<String, String> {
     let text = socket
         .to_str()
         .ok_or_else(|| "The bridge socket path is not valid UTF-8".to_string())?;
-    if !text.starts_with('/') || text.contains(',') || text != text.trim() {
+    if !socket.is_absolute() || text.contains(',') || text != text.trim() {
         return Err(format!("The bridge socket path cannot be served: {text}"));
     }
     if text.len() > MAX_SOCKET_PATH_BYTES {
         return Err(format!("The bridge socket path is too long: {text}"));
     }
-    Ok(text)
+    Ok(format!("unix:{text}"))
 }
 
 fn key_arg(key: Option<&Path>) -> OsString {
@@ -368,25 +412,20 @@ pub fn serve(
     allow: Option<&str>,
     socket: &Path,
 ) -> Result<Tunnel, String> {
-    let socket = socket_arg(socket)?;
     let mut cmd = Command::new(tailcat);
     cmd.arg("serve").arg("--json").arg(key_arg(key));
     if let Some(allow) = allow {
         cmd.arg(format!("--allow={allow}"));
     }
-    cmd.arg(socket)
+    cmd.arg(socket_arg(socket)?)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     crate::modules::proc::hide_console(&mut cmd);
-    let child = Arc::new(
-        SharedChild::spawn(&mut cmd).map_err(|e| format!("Could not start tailcat: {e}"))?,
-    );
-    let pids = pid_file(Path::new(socket));
-    remember_pid(&pids, child.id());
+    let child = ManagedChild::spawn(&mut cmd, pid_file(socket))?;
 
     let (tx, rx) = mpsc::channel::<String>();
-    if let Some(stdout) = child.take_stdout() {
+    if let Some(stdout) = child.process.take_stdout() {
         let _ = thread::Builder::new()
             .name("remote-tailcat-out".to_string())
             .spawn(move || {
@@ -404,7 +443,7 @@ pub fn serve(
             });
     }
     let tail = Arc::new(Mutex::new(VecDeque::<String>::new()));
-    let errors = child.take_stderr().and_then(|stderr| {
+    let errors = child.process.take_stderr().and_then(|stderr| {
         let tail = Arc::clone(&tail);
         thread::Builder::new()
             .name("remote-tailcat-err".to_string())
@@ -425,15 +464,10 @@ pub fn serve(
     });
 
     match rx.recv_timeout(ADDRESS_TIMEOUT) {
-        Ok(address) => Ok(Tunnel {
-            child,
-            pids,
-            address,
-        }),
+        Ok(address) => Ok(Tunnel { child, address }),
         Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            forget_pid(&pids, child.id());
+            let _ = child.process.kill();
+            let _ = child.process.wait();
             if let Some(handle) = errors {
                 let _ = handle.join();
             }
@@ -529,12 +563,9 @@ pub fn forward(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     crate::modules::proc::hide_console(&mut cmd);
-    let child = Arc::new(
-        SharedChild::spawn(&mut cmd).map_err(|e| format!("Could not start tailcat: {e}"))?,
-    );
-    remember_pid(pids, child.id());
+    let child = ManagedChild::spawn(&mut cmd, pids.to_path_buf())?;
     let tail = Arc::new(Mutex::new(VecDeque::<String>::new()));
-    if let Some(stderr) = child.take_stderr() {
+    if let Some(stderr) = child.process.take_stderr() {
         let tail = Arc::clone(&tail);
         let _ = thread::Builder::new()
             .name("remote-forward-err".to_string())
@@ -554,7 +585,6 @@ pub fn forward(
     }
     Ok(Forward {
         child,
-        pids: pids.to_path_buf(),
         tail,
         port,
     })
@@ -595,17 +625,22 @@ mod tests {
 
     #[test]
     fn serves_only_a_plain_absolute_socket_path() {
+        #[cfg(unix)]
+        let path = "/tmp/terax/remote.sock";
+        #[cfg(windows)]
+        let path = r"C:\Users\Andrés\AppData\Local\terax-ai\remote\bridge.sock";
         assert_eq!(
-            socket_arg(Path::new("/tmp/terax/remote.sock")),
-            Ok("/tmp/terax/remote.sock")
+            socket_arg(Path::new(path)),
+            Ok(format!("unix:{path}"))
         );
-        for bad in ["relative/remote.sock", "/tmp/a,b/remote.sock", "/tmp/remote.sock "] {
-            assert!(socket_arg(Path::new(bad)).is_err(), "{bad}");
+        for bad in ["relative/remote.sock".to_string(), format!("{path},"), format!("{path} ")] {
+            assert!(socket_arg(Path::new(&bad)).is_err(), "{bad}");
         }
-        let long = format!("/{}", "a".repeat(MAX_SOCKET_PATH_BYTES));
+        let long = format!("{path}{}", "a".repeat(MAX_SOCKET_PATH_BYTES));
         assert!(socket_arg(Path::new(&long)).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_pid_registry_adds_and_removes_each_tunnel_once() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -620,6 +655,7 @@ mod tests {
         assert!(!file.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn reaping_never_stops_a_process_that_is_not_tailcat() {
         let dir = tempfile::tempdir().expect("tempdir");

@@ -17,14 +17,14 @@ Phone                                         Desktop
 ```
 
 - **The tunnel is tailcat.** [tailcat](https://github.com/tailscale/tailcat) is Tailscale's data plane without its control plane: userspace WireGuard, NAT traversal, and a relay as the fallback. It needs no account and no open port. Both ends run the stock `tailcat` binary as a child process; neither links it.
-- **The desktop serves a Unix socket**, never a TCP port, so no browser or other machine on the network can reach the bridge. `tailcat serve` is the only intended client of that socket.
+- **The desktop serves a local AF_UNIX socket** on macOS, Linux and Windows. On Windows the socket lives in a directory restricted to its owner and SYSTEM. `tailcat serve` is the intended client of that socket.
 - **The phone's interface comes from the desktop.** The companion app is a thin shell: a list of paired desktops, the tunnel process, and a WebView. The page it shows is served by the desktop it is connected to, built from this repository (`remote.html`). The interface therefore always matches the desktop's version, and the same page works from any browser behind a tunnel.
 
 ## Using it
 
 ### Desktop
 
-1. Nothing to install: built apps carry tailcat 0.8.0 next to their executable (`Contents/MacOS/tailcat` on macOS), the same version the Android app pins. `scripts/tailcat.mjs` provides it at build time: tailcat publishes no macOS binaries, so on macOS it is built from the tag's source (SHA-256 pinned, the checksum Homebrew uses) with Go and the release's own flags and build tags plus `ts_omit_ssh` (Terax runs only `genkey`, `serve` and `forward`, so the SSH and SFTP server stays out: 17 MB instead of 18 MB per architecture), both architectures joined with `lipo` for a universal build (34 MB; a build for one architecture carries only its own slice); Linux takes the official release archive, checked against its pinned SHA-256. `scripts/tauri-native.mjs build` runs it and adds it to `bundle.externalBin` (set `TERAX_BUNDLE_TAILCAT=0` to build without it; Windows has no remote access and bundles nothing). Lookup order: `TERAX_TAILCAT=/absolute/path`, then the bundled one, then `PATH` and the usual package manager directories, so a development build (`tauri dev`) still uses an installed tailcat, for example `brew install tailcat`.
+1. Install Pi-Terax. The desktop installers carry tailcat 0.8.0 beside the application executable, as `tailcat.exe` on Windows and `tailcat` on macOS and Linux. It matches the version pinned by the Android app. `scripts/tailcat.mjs` builds the SHA-256-pinned source with Go on macOS and Windows, with the upstream release tags plus `ts_omit_ssh`. Universal macOS bundles join both slices with `lipo`. Linux uses the SHA-256-pinned official release archives. Tauri includes the sidecar through `bundle.externalBin`. Set `TERAX_BUNDLE_TAILCAT=0` to omit it from a build. At runtime, Terax checks the absolute path in `TERAX_TAILCAT`, then the bundled executable, then `PATH` and the usual Unix package manager directories.
 2. Open **Settings > Remote** and turn on **Allow remote access**. The first time, Terax asks tailcat for a key and a relay region; this needs the network.
 3. Choose **Show a pairing code** and scan it from the phone.
 
@@ -163,7 +163,7 @@ A remote terminal is a shell on the machine. Pair only devices you control, and 
 - **Chat approvals follow the desktop's active session.** A session the phone reads but that is not active on the desktop shows its waiting approvals, but they are answered after sending to it (which makes it active) or from the desktop.
 - **Android only, arm64 only.** tailcat ships one Android binary. iOS needs a shell built on tailcat's Swift package.
 - **Foreground only.** The tunnel lives while the companion app is on screen. There are no push notifications.
-- **Unix only on the desktop.** The bridge is a Unix socket; on Windows the setting reports itself unavailable.
+- **Windows 10 version 1803 or later** is required for AF_UNIX. Windows Job Objects stop the tailcat children when the desktop process exits.
 - **tailcat has no stability promise** for its CLI or wire format. Use the same tailcat version on both ends; the Android app pins 0.8.0.
 - **Arrow keys use the normal cursor encoding**, which shells and the agent CLIs accept. A program that only understands application cursor mode will not see them.
 

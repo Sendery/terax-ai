@@ -20,11 +20,11 @@ Treat the first compile of the Rust module and of the Android app as part of the
 Build machine (native builds must not run from a terminal inside the Terax instance under test):
 
 - the usual Terax toolchain (`pnpm`, Rust, the terminal engine prebuilt route);
-- tailcat 0.8.0 on `PATH` (`brew install tailcat`);
+- tailcat 0.8.0 beside the executable or on `PATH`. Windows and macOS builds use Go to build the sidecar;
 - JDK 17, the Android SDK (platform 35, build-tools 35, platform-tools) with `ANDROID_HOME` set;
 - an arm64 Android phone with USB debugging, or an arm64 emulator image.
 
-All desktop runs use the **sandbox build** (`pnpm build:sandbox`), so the installed app and its stores are never touched. The sandbox has its own data directory and its own socket (`<cache>/terax-ai-sandbox/remote.sock`).
+All desktop runs use the **sandbox build** (`pnpm build:sandbox`) with its own data directory and socket. The socket is `<cache>/terax-ai-sandbox/remote.sock` on Unix or `<cache>/terax-ai-sandbox/remote/bridge.sock` on Windows.
 
 ## Phase 1: automated checks
 
