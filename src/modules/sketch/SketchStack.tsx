@@ -13,7 +13,7 @@ import type { SketchTab, Tab } from "@/modules/tabs";
 import { labelFor } from "@/modules/tabs/lib/tabLabel";
 import { useTheme } from "@/modules/theme";
 import { isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { toast } from "sonner";
 
@@ -32,11 +32,13 @@ function useSketchWindows(host: SketchHost) {
   hostRef.current = host;
   useEffect(() => {
     if (!isTauri()) return;
+    // The same window-scoped listening as the Agent Flow window bridge.
+    const main = getCurrentWebviewWindow();
     const subscriptions = [
-      listen<string>(SKETCH_CLOSED, ({ payload }) =>
+      main.listen<string>(SKETCH_CLOSED, ({ payload }) =>
         sketchWindowClosed(payload),
       ),
-      listen<SketchWindowRequest>(SKETCH_REQUEST, ({ payload }) => {
+      main.listen<SketchWindowRequest>(SKETCH_REQUEST, ({ payload }) => {
         try {
           if (payload.kind === "open-graphx")
             hostRef.current.openGraphx(payload.source);
