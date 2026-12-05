@@ -17,6 +17,11 @@
     // Tauri nonces static styles; reprocess only this trusted engine stylesheet.
     style.textContent = style.textContent;
   };
+  // GraphX 1.9 adds further stylesheets to <head> on demand (data-gx-fx for effects).
+  const authorizeEngineHeadStyle = node => { if (node instanceof HTMLStyleElement && [...node.attributes].some(a => a.name.startsWith("data-gx-"))) authorizeEngineStyle(node); };
+  if (typeof MutationObserver === "function" && document.head) {
+    new MutationObserver(records => { for (const record of records) record.addedNodes.forEach(authorizeEngineHeadStyle); }).observe(document.head, { childList: true });
+  }
   const receipt = () => {
     const svg = Array.from(host.querySelectorAll(".gx-svg")).find(item => getComputedStyle(item).display !== "none");
     const rect = svg?.getBoundingClientRect();
@@ -124,7 +129,7 @@
       if (spec.tour) spec.tour.steps = spec.tour.steps.map(step => ({ ...step, body_html: escape(step.body || "") }));
       document.documentElement.dataset.theme = data.theme === "dark" ? "dark" : "light";
       GraphX.injectCSS();
-      authorizeEngineStyle(document.querySelector("style[data-gx-css]"));
+      for (const style of document.querySelectorAll("head style")) authorizeEngineHeadStyle(style);
       graph = GraphX.mount(host, spec, { height: Math.max(180, innerHeight), lang: spec.lang || "en" });
       for (const style of host.querySelectorAll("style")) authorizeEngineStyle(style);
       status.hidden = true;

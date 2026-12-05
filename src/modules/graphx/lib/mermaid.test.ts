@@ -181,7 +181,7 @@ describe("Mermaid routing", () => {
     expect(mermaidDiagramType("  \n%% only a comment\n")).toBeNull();
   });
 
-  it("sends graph diagrams to GraphX and data charts to the Mermaid fallback", () => {
+  it("sends graph diagrams and pies to GraphX and other data charts to the Mermaid fallback", () => {
     for (const source of [
       "graph TD\nA-->B",
       "flowchart LR\nA-->B",
@@ -201,10 +201,10 @@ describe("Mermaid routing", () => {
       "sankey-beta\nA,B,1",
       "kanban\n  todo[Todo]",
       "treemap-beta\n\"A\"",
+      "pie title Pets\n\"Dogs\" : 1",
     ])
       expect(graphxDrawsMermaid(source), source).toBe(true);
     for (const source of [
-      "pie title Pets\n\"Dogs\" : 1",
       "quadrantChart\n  title x",
       "xychart-beta\n  x-axis [a]",
       "radar-beta\n  axis a",
@@ -234,6 +234,7 @@ describe("GraphX Mermaid conversion in the frame", () => {
         "journey",
         "kanban",
         "mindmap",
+        "pie",
         "requirementDiagram",
         "sankey",
         "sequenceDiagram",
@@ -489,7 +490,6 @@ describe("GraphX Mermaid conversion in the frame", () => {
 
   it("refuses data charts and ZenUML with a reason the parent can show", async () => {
     for (const [source, reason] of [
-      ['pie title Pets\n  "Dogs" : 386', /data chart/],
       ["xychart-beta\n  x-axis [a, b]", /data chart/],
       ["quadrantChart\n  title Reach", /data chart/],
       ["zenuml\n  A.b()", /ZenUML/],

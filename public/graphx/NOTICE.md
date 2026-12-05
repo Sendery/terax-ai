@@ -1,13 +1,14 @@
 # GraphX in Terax
 
 Source: https://github.com/Sendery/graphx
-Pinned commit: 919e2408f62d04241b12df7920cf23746da6424b
-Upstream package version: 1.7.0. The supplied bundle header still says 1.4.
-engine.js is upstream dist/graphx.bundle.min.js with three trailing-whitespace
-sequences inside JavaScript template literals encoded as escapes. Their string
-values are unchanged (two ELK parser literals and one warning string).
-Bundled SHA-256: 01843c5890c952c7221fe69e479ed7947826ac006d4ad3db4c013330b63f89d3
-Upstream SHA-256: 211f5848f3c4ae0867d7716b082679d4663fe626eee8dde1ca19b1170cfeddd7
+Pinned commit: bb099ee0033e58da99ae06df1ef4e30f2e0e6968
+Upstream package version: 1.9.0.
+engine.js is upstream dist/graphx.bundle.min.js with the trailing-whitespace
+sequences inside JavaScript template literals encoded as escapes; their string
+values are unchanged. scripts/graphx-engine.mjs vendors it, checks it and keeps
+this record and src/modules/graphx/engine.json current.
+Bundled SHA-256: 5758927f35f78725cf3cb89e22d4ed8c7cee08c7051c319e8092c3057eceb414
+Upstream SHA-256: b60571d33f50dbbdecce56ced960712082d8950a931abcc27f473ef604347931
 
 Integration requested by the owner of Sendery/graphx. Upstream contains no LICENSE file
 and its package declares no license; Terax does not assign an invented license to it.

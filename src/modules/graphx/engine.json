@@ -1,0 +1,11 @@
+{
+  "version": "1.9.0",
+  "tag": null,
+  "commit": "bb099ee0033e58da99ae06df1ef4e30f2e0e6968",
+  "converters": [
+    "mermaid",
+    "plantuml"
+  ],
+  "upstreamSha256": "b60571d33f50dbbdecce56ced960712082d8950a931abcc27f473ef604347931",
+  "bundledSha256": "5758927f35f78725cf3cb89e22d4ed8c7cee08c7051c319e8092c3057eceb414"
+}

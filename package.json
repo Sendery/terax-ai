@@ -23,6 +23,7 @@
     "tauri": "node scripts/tauri-native.mjs",
     "dev:sandbox": "node scripts/sandbox.mjs dev",
     "build:sandbox": "node scripts/sandbox.mjs build",
+    "graphx:engine": "node scripts/graphx-engine.mjs",
     "test": "vitest run",
     "gen:mcp-surface": "vitest run src/modules/commands/lib/mcpSurface.test.ts -u",
     "test:watch": "vitest",
