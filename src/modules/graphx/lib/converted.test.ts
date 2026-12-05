@@ -108,6 +108,7 @@ describe("GraphX documents converted from Mermaid and PlantUML", () => {
     const tab: GraphTab = {
       id: 1,
       kind: "graphx",
+      spaceId: "space",
       title: "T",
       graphId: "g1",
       documentId: "00000000-0000-4000-8000-000000000001",

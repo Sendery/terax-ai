@@ -37,6 +37,7 @@ import {
   ComputerTerminal02Icon,
   Copy01Icon,
   Flowchart01Icon,
+  DrawingModeIcon,
   GitBranchIcon,
   GitCompareIcon,
   Globe02Icon,
@@ -76,6 +77,7 @@ type Props = {
   onNewPreview: () => void;
   onNewEditor: () => void;
   onNewGraph: () => void;
+  onNewSketch: () => void;
   onNewGitGraph: () => void;
   onClose: (id: number) => void;
   /** Pin (promote) a preview tab to persistent on double-click. */
@@ -101,6 +103,7 @@ export function TabBar({
   onNewPreview,
   onNewEditor,
   onNewGraph,
+  onNewSketch,
   onNewGitGraph,
   onClose,
   onPin,
@@ -633,6 +636,10 @@ export function TabBar({
               <HugeiconsIcon icon={Flowchart01Icon} size={14} />
               New GraphX diagram
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onNewSketch()}>
+              <HugeiconsIcon icon={DrawingModeIcon} size={14} strokeWidth={1.75} />
+              <span className="flex-1">Drawing</span>
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onNewGitGraph()}>
               <HugeiconsIcon
                 icon={GitBranchIcon}
@@ -681,6 +688,16 @@ export function TabIcon({ tab }: { tab: Tab }) {
     return (
       <HugeiconsIcon
         icon={Flowchart01Icon}
+        size={14}
+        strokeWidth={2}
+        className="shrink-0"
+      />
+    );
+  }
+  if (tab.kind === "sketch") {
+    return (
+      <HugeiconsIcon
+        icon={DrawingModeIcon}
         size={14}
         strokeWidth={2}
         className="shrink-0"

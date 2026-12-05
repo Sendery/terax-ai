@@ -210,8 +210,17 @@ export type ReaderTab = TabBase & {
   docId: string;
 };
 
+/** An Excalidraw drawing; the scene lives in its own store file (`sketchId`). */
+export type SketchTab = TabBase & {
+  id: number;
+  kind: "sketch";
+  title: string;
+  sketchId: string;
+};
+
 export type Tab =
   | ReaderTab
+  | SketchTab
   | (TabBase & { id: number; kind: "agent-flow"; title: string })
   | PrReviewTab
   | TerminalTab
@@ -281,7 +290,7 @@ export function applyTabPatch(tab: Tab, patch: TabPatch): Tab {
       ...colorPatch,
     };
   }
-  if (tab.kind === "mermaid") {
+  if (tab.kind === "mermaid" || tab.kind === "sketch") {
     return {
       ...tab,
       ...(patch.title !== undefined && { title: patch.title }),
@@ -1200,6 +1209,33 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     return activeSpaceIdRef.current;
   }, [setTabs]);
 
+  /** A new drawing, or the existing tab of `sketchId` when it is open. */
+  const openSketchTab = useCallback(
+    (input: { sketchId: string; title?: string }) => {
+      const existing = tabsRef.current.find(
+        (tab) => tab.kind === "sketch" && tab.sketchId === input.sketchId,
+      );
+      if (existing) {
+        setActiveId(existing.id);
+        return existing.id;
+      }
+      const id = nextIdRef.current++;
+      const tab: SketchTab = {
+        id,
+        kind: "sketch",
+        spaceId: activeSpaceIdRef.current,
+        title: input.title ?? "Drawing",
+        sketchId: input.sketchId,
+      };
+      const nextTabs = [...tabsRef.current, tab];
+      tabsRef.current = nextTabs;
+      setTabs(nextTabs);
+      setActiveId(id);
+      return id;
+    },
+    [setTabs],
+  );
+
   const openReaderTab = useCallback(
     (input: { docId: string; title: string; background?: boolean }) => {
       const curr = tabsRef.current;
@@ -1634,6 +1670,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     openReaderTab,
     openAgentFlowTab,
     closeAgentFlowTab,
+    openSketchTab,
     setPrReviewComparison,
     setAiDiffStatus,
     closeAiDiffTab,

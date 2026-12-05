@@ -553,7 +553,7 @@ describe("conversion requests from the editor", () => {
       title: "Greeting",
     });
     expect(plant?.type).toBe("terax:graphx:converted");
-    expect((plant?.spec as Spec).flows?.[0]?.messages).toHaveLength(1);
+    expect((plant?.spec as Spec | undefined)?.flows?.[0]?.messages).toHaveLength(1);
   });
 
   it("reports why a source cannot be converted, and ignores malformed requests", async () => {

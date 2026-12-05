@@ -38,6 +38,7 @@ type Props = {
   onNewPreview: () => void;
   onNewEditor: () => void;
   onNewGraph: () => void;
+  onNewSketch: () => void;
   onNewGitGraph: () => void;
   onClose: (id: number) => void;
   /** Promote a preview (transient) tab to persistent. */
@@ -88,6 +89,7 @@ export function Header({
   onNewPreview,
   onNewEditor,
   onNewGraph,
+  onNewSketch,
   onNewGitGraph,
   onClose,
   onPin,
@@ -292,6 +294,7 @@ export function Header({
           onNewPreview={onNewPreview}
           onNewEditor={onNewEditor}
           onNewGraph={onNewGraph}
+          onNewSketch={onNewSketch}
           onNewGitGraph={onNewGitGraph}
           onClose={onClose}
           onPin={onPin}

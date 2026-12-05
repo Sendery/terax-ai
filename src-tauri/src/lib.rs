@@ -152,6 +152,74 @@ async fn close_agent_flow_window(app: tauri::AppHandle, window: WebviewWindow) -
     Ok(())
 }
 
+/// The window label of a detached drawing; the id is the drawing's UUID.
+fn sketch_window_label(sketch_id: &str) -> Result<String, String> {
+    let valid = sketch_id.len() == 36
+        && sketch_id
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c) || c == '-');
+    if !valid {
+        return Err("Invalid drawing id".into());
+    }
+    Ok(format!("sketch-{sketch_id}"))
+}
+
+/// Opens a drawing in a window of its own, which can move to another screen.
+/// The main window gets `sketch:closed` with the id once it is gone, and then
+/// shows the drawing in its tab again.
+#[tauri::command]
+async fn open_sketch_window(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    sketch_id: String,
+    title: String,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("A drawing can only be detached from the main window".into());
+    }
+    let label = sketch_window_label(&sketch_id)?;
+    if let Some(existing) = app.get_webview_window(&label) {
+        existing.show().map_err(|e| e.to_string())?;
+        return existing.set_focus().map_err(|e| e.to_string());
+    }
+    let mut title: String = title.chars().filter(|c| !c.is_control()).take(80).collect();
+    if title.trim().is_empty() {
+        title = "Drawing".into();
+    }
+    let url = format!("sketch.html?id={sketch_id}");
+    let detached = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .title(title)
+        .inner_size(1200.0, 820.0)
+        .min_inner_size(520.0, 380.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    detached.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.emit("sketch:closed", sketch_id.clone());
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Closes a drawing's window. The window saves before it goes.
+#[tauri::command]
+async fn close_sketch_window(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    sketch_id: String,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("A drawing can only be docked from the main window".into());
+    }
+    let label = sketch_window_label(&sketch_id)?;
+    match app.get_webview_window(&label) {
+        Some(detached) => detached.close().map_err(|error| error.to_string()),
+        None => Err("The drawing window is not open".into()),
+    }
+}
+
 /// Detachable floating notes window. Always-on-top but deliberately NOT focused
 /// on open/reuse, so the user keeps interacting with the terminal in the main
 /// window. Singleton by the stable "notes" label.
@@ -307,6 +375,11 @@ pub fn run() {
                     if matches!(event, WindowEvent::Destroyed) {
                         if let Some(flow) = handle.get_webview_window("agent-flow") {
                             let _ = flow.close();
+                        }
+                        for (label, sketch) in handle.webview_windows() {
+                            if label.starts_with("sketch-") {
+                                let _ = sketch.close();
+                            }
                         }
                     }
                 });
@@ -490,6 +563,8 @@ pub fn run() {
             open_settings_window,
             open_agent_flow_window,
             close_agent_flow_window,
+            open_sketch_window,
+            close_sketch_window,
             open_notes_window,
             close_notes_window,
             open_terminal_lab_window,
