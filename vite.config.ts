@@ -8,6 +8,7 @@ import { defineConfig, type PluginOption, type UserConfig } from "vite";
 import Inspect from "vite-plugin-inspect";
 import { configDefaults } from "vitest/config";
 import { createBuildInfo } from "./scripts/build-info.mjs";
+import { excalidrawFonts } from "./scripts/excalidraw-fonts.mjs";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -24,6 +25,37 @@ const packageVersion = JSON.parse(
 
 const buildInfo = createBuildInfo({ version: packageVersion });
 
+type ModuleInfoLookup = (
+  id: string,
+) => { importers: readonly string[]; dynamicImporters: readonly string[] } | null;
+
+const excalidrawOnlyCache = new Map<string, boolean>();
+
+/**
+ * Whether only the lazy Excalidraw drawing imports a module. Excalidraw brings
+ * its own older Radix versions; pinned to the eager radix chunk they would
+ * load at startup for everyone, so they stay with the drawing instead.
+ */
+function onlyExcalidraw(
+  id: string,
+  getModuleInfo: ModuleInfoLookup,
+  visiting = new Set<string>(),
+): boolean {
+  if (id.includes("/@excalidraw/")) return true;
+  const known = excalidrawOnlyCache.get(id);
+  if (known !== undefined) return known;
+  // A cycle is decided by the importers outside it.
+  if (visiting.has(id)) return true;
+  visiting.add(id);
+  const info = getModuleInfo(id);
+  const importers = info ? [...info.importers, ...info.dynamicImporters] : [];
+  const only =
+    importers.length > 0 &&
+    importers.every((importer) => onlyExcalidraw(importer, getModuleInfo, visiting));
+  excalidrawOnlyCache.set(id, only);
+  return only;
+}
+
 // https://vite.dev/config/
 export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
   define: {
@@ -35,6 +67,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
     }),
     react(),
     tailwindcss(),
+    excalidrawFonts(),
     // Module-graph inspector at /__inspect (who-imports-what, per-plugin
     // transforms). Opt-in via `pnpm dev:inspect`, never in a production build.
     ...(mode === "development" && inspectGraph
@@ -73,6 +106,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
         settings: path.resolve(__dirname, "settings.html"),
         notes: path.resolve(__dirname, "notes.html"),
         "agent-flow": path.resolve(__dirname, "agent-flow.html"),
+        sketch: path.resolve(__dirname, "sketch.html"),
         "terminal-lab": path.resolve(__dirname, "terminal-lab.html"),
         remote: path.resolve(__dirname, "remote.html"),
       },
@@ -86,7 +120,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
         ],
       },
       output: {
-        manualChunks(id: string) {
+        manualChunks(id: string, { getModuleInfo }) {
           // Vite's __vitePreload helper is a virtual module. Left to Rollup it
           // gets hoisted into whichever chunk it happens to land in (observed:
           // the 480kB streamdown chunk), and since every lazy importer pulls the
@@ -147,7 +181,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
           )
             return "react";
           if (id.includes("@radix-ui/") || id.includes("/radix-ui/"))
-            return "radix";
+            return onlyExcalidraw(id, getModuleInfo) ? null : "radix";
 
           return null;
         },
