@@ -54,19 +54,32 @@ store files, set its title, close itself and talk to the main window.
 
 ## Size
 
-Excalidraw (about 2.5 MB of script, minified) loads the first time a drawing
-opens, in its own chunks; the start of Terax does not grow. Its older Radix
-copies stay in those chunks instead of the shared startup one
-(`onlyExcalidraw` in `vite.config.ts`). The Mermaid import loads Mermaid only
-when used, and shares the copy the Mermaid tab uses.
+Measured with `vite build` against the commit before drawings:
+
+- **Startup:** the assets the main window loads at start grow by 9.6 KB (the
+  tab, its menu entry and chunk reshuffling). Excalidraw's older Radix copies
+  and jotai stay in its own chunks instead of the shared startup ones
+  (`onlyExcalidraw` in `vite.config.ts`).
+- **Opening the first drawing** loads about 1.25 MB of script and CSS (375 KB
+  gzipped). It also loads the CodeMirror chunk (226 KB) when no editor was
+  open yet, because the existing chunk rules put Babel's shared `extends`
+  helper there.
+- **Only when used:** the font subsetter Excalidraw uses to embed fonts in
+  exports (1.8 MB, WebAssembly inside a worker), the Mermaid import (52 KB plus
+  the Mermaid copy the Mermaid tab already uses).
+- **Left out:** Excalidraw's 54 interface translations (about 1.7 MB) resolve
+  to an empty module (`excalidrawEnglishOnly` in
+  `scripts/excalidraw-fonts.mjs`); Terax is in English and the drawing has no
+  language menu.
+
+In all, the built frontend grows by 3.7 MB.
 
 Fonts are served from the app (`scripts/excalidraw-fonts.mjs`), never from a
 CDN: the hand-drawn (Excalifont), normal (Nunito) and code (Comic Shanns)
 fonts of the picker, Lilita, and the three older drawings use (Virgil,
 Helvetica as Liberation Sans, Cascadia), about 400 KB. Excalidraw's 12 MB
 Chinese, Japanese and Korean set is left out; those characters use the system
-font. The interface uses Terax's font, so Excalidraw's own UI font is never
-downloaded.
+font. Excalidraw's menus use Terax's interface font.
 
 ## Remote and the companion
 
