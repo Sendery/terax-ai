@@ -148,8 +148,11 @@ function GraphFrameSession({
     theme,
     mermaid,
   ]);
+  // zoom-exempt: under the app's CSS zoom (Settings > Zoom, Cmd+-) WebKit draws
+  // the frame's document scaled inside a frame of the unscaled size, so at 0.8
+  // the graph filled 80% of the frame and the rest showed the frame's white canvas.
   return (
-    <div className="relative min-h-0 flex-1">
+    <div className="zoom-exempt relative min-h-0 flex-1">
       <iframe
         ref={frame}
         data-terax-capture-frame=""
