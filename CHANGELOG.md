@@ -1,5 +1,11 @@
 # Changelog
 
+## Pi-Terax v0.9.0-dev.37 (2026-12-07)
+
+- Acceso remoto en Windows: el puente usa un socket AF_UNIX local con ACL de propietario y SYSTEM, Job Objects para los procesos de tailcat, y los Terax remotos también funcionan desde Windows.
+- Las compilaciones de Windows llevan `tailcat.exe` compilado con Go, igual que las de macOS; en macOS solo cambia el aviso de Ajustes cuando falta tailcat.
+- [Changelog detallado](docs/releases/v0.9.0-dev.37.md).
+
 ## Pi-Terax v0.9.0-dev.36 (2026-12-05)
 
 - Un DMG por Mac (Apple Silicon e Intel, LZMA, unos 14 y 16 MB) y tailcat dentro de la app, sin servidor SSH: el acceso remoto ya no pide instalarlo.
