@@ -93,6 +93,9 @@ run(zig, [
   "build", "-j2", `-Dtarget=${zigTarget}`, "-Dcpu=baseline", "-Doptimize=ReleaseFast",
   "-Demit-exe=false", "-Demit-bench=false", "-Demit-macos-app=false", "-Demit-lib-vt=true",
   "-Demit-xcframework=false", "-Dapp-runtime=none", "--prefix", prefix,
+  // Zig 0.15 on Windows asserts when its global cache and the checkout sit on
+  // different drives (no relative path between them); keep both together.
+  ...(process.platform === "win32" ? ["--global-cache-dir", join(output, "zig-global-cache")] : []),
 ], { cwd: checkout });
 const windows = triple.endsWith("-windows");
 const macOS = triple.endsWith("-macos");
