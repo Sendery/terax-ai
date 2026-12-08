@@ -29,6 +29,10 @@ jobs:
       name: ${{ steps.produce.outputs.name }}
       sha256: ${{ steps.produce.outputs.sha256 }}
     steps:
+      # The patch, manifest and license files are verified byte for byte, so
+      # Windows must not turn their LF line endings into CRLF.
+      - name: Keep line endings exact
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
         with:
