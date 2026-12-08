@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { archiveName, assertVendoredPkgConfig, hostTriple } from "../core.mjs";
+import { archiveName, assertVendoredPkgConfig, hostTriple, systemTar } from "../core.mjs";
 import { loadLicenseBundle, writeLicenseBundle } from "../licenses.mjs";
 import { ensureZig } from "../source.mjs";
 import {
@@ -57,11 +57,6 @@ function findNm() {
   if (!existsSync(nm)) throw new Error("llvm-nm not found: run `rustup component add llvm-tools` or set TERAX_GHOSTTY_NM");
   return nm;
 }
-
-/** Windows' own bsdtar: Git's GNU tar reads `C:` in a path as a remote host. */
-const tarExe = process.platform === "win32"
-  ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
-  : "tar";
 
 const { source, output } = canonicalProducerPaths(input, destination);
 const manifest = loadBundle();
@@ -152,7 +147,7 @@ writeFileSync(join(stage, "build.json"), JSON.stringify({
 }, null, 2) + "\n");
 const name = archiveName({ crateVersion: manifest.crateVersion, commit: manifest.upstreamCommit }, triple);
 const archive = join(output, name);
-run(tarExe, ["-czf", archive, "-C", stage, "."]);
+run(systemTar(), ["-czf", archive, "-C", stage, "."]);
 const sha256 = digest(readFileSync(archive));
 writeFileSync(archive + ".sha256", `${sha256}  ${name}\n`);
 console.log(`${sha256}  ${archive}`);

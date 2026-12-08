@@ -94,3 +94,11 @@ export function assertVendoredPkgConfig(pc) {
     if (field?.[1].trim()) throw new Error("unexpected non-vendored private dependency");
   }
 }
+
+/**
+ * Windows' own bsdtar. Under Git Bash (and on Actions) GNU tar comes first on
+ * PATH and reads a drive letter such as `D:` in an archive path as a host.
+ */
+export function systemTar(platform = process.platform, env = process.env) {
+  return platform === "win32" ? `${env.SystemRoot ?? "C:\\Windows"}\\System32\\tar.exe` : "tar";
+}
