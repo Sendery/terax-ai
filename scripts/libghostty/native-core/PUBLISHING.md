@@ -90,6 +90,10 @@ node scripts/with-zig.mjs --native-core -- cargo build --manifest-path src-tauri
 node scripts/with-zig.mjs --native-core -- cargo test  --manifest-path src-tauri/Cargo.toml
 ```
 
+The wrapper needs `pkg-config` on PATH. On Windows install it once with
+`choco install pkgconfiglite` (what CI uses) or
+`winget install bloodrock.pkg-config-lite`; on macOS `brew install pkgconf`.
+
 Offline, or before an archive is published, put the archive in a folder and
 set `TERAX_GHOSTTY_ARCHIVE_DIR=<folder>`, or set `TERAX_GHOSTTY_ARCHIVE=<file>`
 for the host archive. The checksum must still match the pin.
@@ -141,3 +145,4 @@ them to the same state as Windows:
 
 | Target | SHA-256 | Built by | Signature | Date |
 | --- | --- | --- | --- | --- |
+| x86_64-windows | `6a29f4da9ef8552b4414d5122464e33670b39bfed4073fefaa0d0a34854be0a3` | [Actions run 48184036588](https://github.com/Sendery/terax-ai/actions/runs/48184036588) (windows-2022, commit 620fbbc) | Build provenance attestation | 2026-12-09 |
