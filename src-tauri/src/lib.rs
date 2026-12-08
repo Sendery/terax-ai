@@ -1,7 +1,7 @@
 pub mod modules;
 
 use modules::{
-    agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, exit_signals, fs, git, history, lsp, mcp, net, notify,
+    agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, clipboard_image, exit_signals, fs, git, history, lsp, mcp, net, notify,
     oauth, pi,
     pisessions, privacy, profile,
     pty, reader, remote, scheduler, secrets, shell, slotmonit, tts, waker, workspace,
@@ -589,6 +589,7 @@ pub fn run() {
             agent::agent_enable_claude_hooks,
             agent::agent_claude_hooks_status,
             agent_cli::agent_cli_which,
+            clipboard_image::terminal_stage_clipboard_image,
             agent_cli::agent_cli_spawn,
             agent_cli::agent_cli_kill,
             agent_cli::agent_cli_pi_defaults,

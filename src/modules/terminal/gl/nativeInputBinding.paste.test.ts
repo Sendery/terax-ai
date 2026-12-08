@@ -14,7 +14,8 @@ vi.mock("@/lib/platform", () => ({
   },
 }));
 vi.mock("@/modules/terminal/lib/terminalClipboard", () => ({
-  readTerminalClipboard: clipboard.read,
+  readTerminalPaste: clipboard.read,
+  stageTerminalImage: vi.fn(async () => null),
   writeTerminalClipboard: clipboard.write,
 }));
 beforeEach(() => {

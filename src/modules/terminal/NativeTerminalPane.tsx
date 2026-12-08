@@ -31,7 +31,7 @@ import {
 import { terminalCopyText } from "@/modules/terminal/lib/agentCopy";
 import { errorText, QuietOpenError } from "@/modules/terminal/lib/openErrors";
 import { isSecondaryClick, usesTerminalContextMenu } from "@/modules/terminal/lib/pointer";
-import { readTerminalClipboard } from "@/modules/terminal/lib/terminalClipboard";
+import { readTerminalPaste } from "@/modules/terminal/lib/terminalClipboard";
 import {
   markSessionReady,
   resetSessionReady,
@@ -507,7 +507,7 @@ export const NativeTerminalPane = forwardRef<
     if (!target) return;
     void target
       .pasteFromClipboard(
-        readTerminalClipboard,
+        readTerminalPaste,
         () => adapter.current === target,
       )
       .catch((cause) => setError(errorText(cause)));

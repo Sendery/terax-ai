@@ -25,7 +25,7 @@ import { type ReactNode, useState } from "react";
 import { selectionCopyChoices } from "./lib/agentCopy";
 import { pasteIntoLeaf, repaintLeaf } from "./lib/leafSession";
 import {
-  readTerminalClipboard,
+  readTerminalPaste,
   writeTerminalClipboard,
 } from "./lib/terminalClipboard";
 
@@ -144,7 +144,7 @@ function MenuBody({
             onPaste();
             return;
           }
-          void readTerminalClipboard().then((text) => {
+          void readTerminalPaste().then((text) => {
             if (text && leafId !== undefined) pasteIntoLeaf(leafId, text);
           });
         }}

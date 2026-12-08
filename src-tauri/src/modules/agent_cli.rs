@@ -91,6 +91,11 @@ fn executable_exts() -> Vec<String> {
 
 /// Resolve a bare binary name to an absolute path by scanning `login_path()`.
 /// Mirrors `command -v` semantics without spawning a shell per lookup.
+///
+/// On Windows a bare name only matches a `PATHEXT` file: npm drops an
+/// extensionless POSIX `sh` shim (`claude`, `codex`) next to `claude.cmd`,
+/// and handing that one to `CreateProcess` fails with os error 193
+/// ("%1 is not a valid Win32 application").
 pub(crate) fn resolve_bin(bin: &str) -> Option<PathBuf> {
     if bin.is_empty() {
         return None;
@@ -100,21 +105,113 @@ pub(crate) fn resolve_bin(bin: &str) -> Option<PathBuf> {
         let p = PathBuf::from(bin);
         return p.is_file().then_some(p);
     }
+    resolve_in(bin, login_path())
+}
+
+fn resolve_in(bin: &str, search_path: &str) -> Option<PathBuf> {
     let sep = if cfg!(windows) { ';' } else { ':' };
-    for dir in login_path().split(sep).filter(|s| !s.is_empty()) {
-        let base = PathBuf::from(dir).join(bin);
-        if base.is_file() {
-            return Some(base);
-        }
+    for dir in search_path.split(sep).filter(|s| !s.trim().is_empty()) {
+        let dir = PathBuf::from(dir.trim().trim_matches('"'));
         #[cfg(windows)]
-        for ext in executable_exts() {
-            let cand = PathBuf::from(dir).join(format!("{bin}.{ext}"));
-            if cand.is_file() {
-                return Some(cand);
+        {
+            if PathBuf::from(bin).extension().is_some() && dir.join(bin).is_file() {
+                return Some(dir.join(bin));
+            }
+            for ext in executable_exts() {
+                let cand = dir.join(format!("{bin}.{ext}"));
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let base = dir.join(bin);
+            if base.is_file() {
+                return Some(base);
             }
         }
     }
     None
+}
+
+/// How to start a resolved binary without a shell in between.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Launch {
+    pub program: PathBuf,
+    /// Arguments that go before the caller's own (a script for `node`).
+    pub prefix: Vec<OsString>,
+}
+
+impl Launch {
+    pub(crate) fn command(&self) -> Command {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&self.prefix);
+        cmd
+    }
+}
+
+/// Resolve `bin` to something `CreateProcess` can start directly. npm's
+/// `.cmd` shims are unwrapped to the `.exe` or `node script.js` they call:
+/// running them through `cmd.exe` re-parses every argument, which mangles
+/// JSON (`claude mcp add-json`), `%` and non-ASCII paths.
+pub(crate) fn resolve_launch(bin: &str) -> Option<Launch> {
+    let program = resolve_bin(bin)?;
+    #[cfg(windows)]
+    if let Some(launch) = unwrap_cmd_shim(&program) {
+        return Some(launch);
+    }
+    Some(Launch { program, prefix: Vec::new() })
+}
+
+/// The target of an npm `cmd-shim`: the quoted `"%dp0%\..."` path on its
+/// launch line, either an executable or a JavaScript file run by node.
+#[cfg(any(windows, test))]
+fn parse_cmd_shim(shim_dir: &std::path::Path, text: &str) -> Option<(PathBuf, bool)> {
+    let line = text
+        .lines()
+        .rev()
+        .find(|l| l.contains("%dp0%") && l.contains("%*"))?;
+    let mut target = None;
+    for quoted in line.split('"').skip(1).step_by(2) {
+        let lower = quoted.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("%dp0%") {
+            if rest.ends_with(".exe") || rest.ends_with(".js") || rest.ends_with(".cjs") || rest.ends_with(".mjs") {
+                target = Some(quoted[5..].trim_start_matches(['\\', '/']).to_string());
+            }
+        }
+    }
+    let rel = target?;
+    let path = rel
+        .split(['\\', '/'])
+        .filter(|p| !p.is_empty())
+        .fold(shim_dir.to_path_buf(), |acc, part| acc.join(part));
+    let is_script = !rel.to_ascii_lowercase().ends_with(".exe");
+    Some((path, is_script))
+}
+
+#[cfg(windows)]
+fn unwrap_cmd_shim(program: &std::path::Path) -> Option<Launch> {
+    let ext = program.extension()?.to_string_lossy().to_ascii_lowercase();
+    if ext != "cmd" && ext != "bat" {
+        return None;
+    }
+    let meta = std::fs::metadata(program).ok()?;
+    if meta.len() > 64 * 1024 {
+        return None;
+    }
+    let text = std::fs::read_to_string(program).ok()?;
+    let dir = program.parent()?;
+    let (target, is_script) = parse_cmd_shim(dir, &text)?;
+    if !target.is_file() {
+        return None;
+    }
+    if !is_script {
+        return Some(Launch { program: target, prefix: Vec::new() });
+    }
+    let bundled = dir.join("node.exe");
+    let node = if bundled.is_file() { bundled } else { resolve_bin("node")? };
+    Some(Launch { program: node, prefix: vec![target.into_os_string()] })
 }
 
 /// Map each requested binary name to its absolute path, or `None` if not found.
@@ -142,7 +239,7 @@ struct AgentCliImage {
     data: String,
 }
 
-fn image_extension(media_type: &str, bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn image_extension(media_type: &str, bytes: &[u8]) -> Option<&'static str> {
     match media_type {
         "image/png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Some("png"),
         "image/jpeg" if bytes.starts_with(b"\xff\xd8\xff") => Some("jpg"),
@@ -254,10 +351,10 @@ pub async fn agent_cli_spawn(
     let workspace = WorkspaceEnv::from_option(workspace);
     authorize_spawn_cwd(&registry, cwd.as_deref(), &workspace)?;
 
-    let program = resolve_bin(bin).ok_or_else(|| format!("{bin} not found on PATH"))?;
+    let launch = resolve_launch(bin).ok_or_else(|| format!("{bin} not found on PATH"))?;
 
     let attachments = stage_cli_images(bin, args, images)?;
-    let mut cmd = Command::new(&program);
+    let mut cmd = launch.command();
     match &attachments {
         Some((_, image_args)) if bin == "codex" => {
             cmd.arg(&args[0]).args(image_args).args(&args[1..]);
@@ -548,6 +645,39 @@ mod tests {
         );
         assert_eq!(parse_pi_defaults(r#"{"defaultModel":"a
 b"}"#), None);
+    }
+
+    #[test]
+    fn cmd_shim_to_native_exe() {
+        let shim = "@ECHO off\r\nGOTO start\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n";
+        let dir = PathBuf::from("npm");
+        let (path, script) = parse_cmd_shim(&dir, shim).expect("target");
+        assert!(!script);
+        assert_eq!(
+            path,
+            dir.join("node_modules").join("@anthropic-ai").join("claude-code").join("bin").join("claude.exe")
+        );
+    }
+
+    #[test]
+    fn cmd_shim_to_node_script() {
+        let shim = "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n";
+        let dir = PathBuf::from("npm");
+        let (path, script) = parse_cmd_shim(&dir, shim).expect("target");
+        assert!(script);
+        assert_eq!(path, dir.join("node_modules").join("@openai").join("codex").join("bin").join("codex.js"));
+        assert!(parse_cmd_shim(&dir, "@echo off\r\nnode foo.js %*\r\n").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolve_bin_never_returns_an_extensionless_shim() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("zzshim"), "#!/bin/sh\n").unwrap();
+        let search = dir.path().to_str().unwrap();
+        assert_eq!(resolve_in("zzshim", search), None);
+        std::fs::write(dir.path().join("zzshim.cmd"), "@echo off\r\n").unwrap();
+        assert_eq!(resolve_in("zzshim", search), Some(dir.path().join("zzshim.cmd")));
     }
 
     #[cfg(unix)]

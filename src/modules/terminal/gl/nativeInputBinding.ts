@@ -18,7 +18,8 @@ import {
 import { isSecondaryClick, usesTerminalContextMenu } from "@/modules/terminal/lib/pointer";
 import { terminalCopyText } from "@/modules/terminal/lib/agentCopy";
 import {
-  readTerminalClipboard,
+  readTerminalPaste,
+  stageTerminalImage,
   writeTerminalClipboard,
 } from "@/modules/terminal/lib/terminalClipboard";
 
@@ -256,7 +257,7 @@ export function bindNativeInput(
       event.preventDefault();
       const owner = session.id;
       watch(
-        readTerminalClipboard().then((text) => {
+        readTerminalPaste().then((text) => {
           if (session.id === owner) return paste(text);
         }),
       );
@@ -359,7 +360,22 @@ export function bindNativeInput(
     if (event.defaultPrevented) return;
     event.preventDefault();
     if (!canPaste()) return;
-    watch(paste(event.clipboardData?.getData("text/plain") ?? ""));
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    const image = text
+      ? undefined
+      : Array.from(event.clipboardData?.files ?? []).find((file) =>
+          file.type.startsWith("image/"),
+        );
+    if (!image) {
+      watch(paste(text));
+      return;
+    }
+    const owner = session.id;
+    watch(
+      stageTerminalImage(image).then((path) => {
+        if (path && session.id === owner) return paste(path);
+      }),
+    );
   };
   const point = (clientX: number, clientY: number) => {
     const box = host.getBoundingClientRect();
