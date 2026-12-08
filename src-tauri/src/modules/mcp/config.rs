@@ -8,14 +8,14 @@
 //! comments stays untouched and the user gets the entry to paste).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use super::MCP_FLAG;
-use crate::modules::agent_cli::{login_path, resolve_bin};
+use crate::modules::agent_cli::{login_path, resolve_bin, resolve_launch, Launch};
 
 pub const SERVER_NAME: &str = "terax";
 const CLI_TIMEOUT: Duration = Duration::from_secs(20);
@@ -224,8 +224,9 @@ struct CliOutput {
 
 /// Run an agent CLI with the login PATH, no stdin and a deadline, so a CLI
 /// waiting on input can never hang the settings flow.
-fn run_cli(program: &Path, args: &[&str]) -> Result<CliOutput, String> {
-    let mut cmd = Command::new(program);
+fn run_cli(launch: &Launch, args: &[&str]) -> Result<CliOutput, String> {
+    let program = &launch.program;
+    let mut cmd = launch.command();
     cmd.args(args)
         .env("PATH", login_path())
         .stdin(Stdio::null())
@@ -345,7 +346,7 @@ fn status_of(target: Target, command: &str) -> TargetStatus {
             );
         }
         Target::Codex => {
-            let Some(codex) = resolve_bin("codex") else {
+            let Some(codex) = resolve_launch("codex") else {
                 return status;
             };
             status.location =
@@ -428,7 +429,7 @@ fn configure_target(target: Target, current: &TargetStatus, command: &str) -> Re
     let replacing = current.state == TargetState::Stale;
     match target {
         Target::Claude => {
-            let claude = resolve_bin("claude").ok_or("claude is not installed")?;
+            let claude = resolve_launch("claude").ok_or("claude is not installed")?;
             if replacing {
                 let _ = run_cli(&claude, &["mcp", "remove", SERVER_NAME, "-s", "user"]);
             }
@@ -442,7 +443,7 @@ fn configure_target(target: Target, current: &TargetStatus, command: &str) -> Re
                 .ok_or_else(|| last_line(&format!("{}\n{}", out.stdout, out.stderr)))
         }
         Target::Codex => {
-            let codex = resolve_bin("codex").ok_or("codex is not installed")?;
+            let codex = resolve_launch("codex").ok_or("codex is not installed")?;
             if replacing {
                 let _ = run_cli(&codex, &["mcp", "remove", SERVER_NAME]);
             }
@@ -464,7 +465,7 @@ fn configure_target(target: Target, current: &TargetStatus, command: &str) -> Re
         }
         Target::Agy => {
             // `add` replaces an entry of the same name and re-enables it.
-            let agy = resolve_bin("agy").ok_or("agy is not installed")?;
+            let agy = resolve_launch("agy").ok_or("agy is not installed")?;
             let out = run_cli(&agy, &["mcp", "add", SERVER_NAME, "--", command, MCP_FLAG])?;
             out.success
                 .then_some(())
@@ -488,7 +489,31 @@ fn edit_json(path: &Path, parent: &[&str], entry: Value) -> Result<(), String> {
 pub fn server_command() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
-    Ok(exe.to_string_lossy().into_owned())
+    Ok(plain_windows_path(&exe.to_string_lossy()))
+}
+
+/// `canonicalize` yields `\\?\C:\...` on Windows; node-based CLIs and the
+/// Claude/Codex config readers expect the ordinary `C:\...` form.
+fn plain_windows_path(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::plain_windows_path;
+
+    #[test]
+    fn strips_the_verbatim_prefix() {
+        assert_eq!(plain_windows_path(r"\\?\C:\Apps\terax.exe"), r"C:\Apps\terax.exe");
+        assert_eq!(plain_windows_path(r"\\?\UNC\srv\share\t.exe"), r"\\srv\share\t.exe");
+        assert_eq!(plain_windows_path("/usr/bin/terax"), "/usr/bin/terax");
+    }
 }
 
 pub fn collect_status() -> Result<McpStatus, String> {
