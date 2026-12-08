@@ -128,7 +128,11 @@ export async function ensureZig(triple) {
     await download(url, archive, ZIG_SHA256[triple]);
     mkdirSync(staging);
     // -m: fresh mtimes, so cleaners that prune by age never eat the toolchain.
-    const tar = spawnSync("tar", ["-xmf", archive, "-C", staging], { stdio: "inherit" });
+    // Windows' own bsdtar reads .zip; Git Bash's GNU tar would take `C:` as a host.
+    const tarExe = process.platform === "win32"
+      ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+      : "tar";
+    const tar = spawnSync(tarExe, ["-xmf", archive, "-C", staging], { stdio: "inherit" });
     if (tar.status !== 0) fail(`could not extract ${name}`);
     const extracted = join(staging, zigDirName(triple));
     if (!existsSync(extracted)) fail(`${name} did not contain ${zigDirName(triple)}`);
