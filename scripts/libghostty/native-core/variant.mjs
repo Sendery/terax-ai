@@ -69,7 +69,8 @@ export function canonicalProducerPaths(sourceArg, outputArg) {
   const requested = resolve(outputArg);
   const output = join(realpathSync(dirname(requested)), basename(requested));
   const rel = relative(source, output);
-  const outside = rel === ".." || rel.startsWith("../") || isAbsolute(rel);
+  // `relative` uses the platform separator: `..\out` on Windows.
+  const outside = rel.split(/[\\/]/)[0] === ".." || isAbsolute(rel);
   if (!outside || existsSync(output)) {
     throw new Error("output must be a new directory outside the real source checkout");
   }
