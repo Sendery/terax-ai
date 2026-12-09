@@ -186,6 +186,7 @@ export class RecordingSession {
   private lastFrame: ImageData | null = null;
   private readonly cleanups: (() => void)[] = [];
   private stopped = false;
+  private finishing: Promise<FinishedRecording> | null = null;
 
   private constructor(
     target: RecorderTarget,
@@ -473,7 +474,13 @@ export class RecordingSession {
   }
 
   /** Stops recording and writes every file; the transcript is left pending when there is speech. */
-  async finish(): Promise<FinishedRecording> {
+  finish(): Promise<FinishedRecording> {
+    // Stop and the drawing going away can both ask; they share one result.
+    this.finishing ??= this.writeFiles();
+    return this.finishing;
+  }
+
+  private async writeFiles(): Promise<FinishedRecording> {
     if (this.stopped) throw new Error("The recording has already stopped");
     if (!this.clock.paused) {
       this.runDiff();
@@ -561,9 +568,10 @@ export class RecordingSession {
     return { manifest, start: this.start, dir: this.dir, gif };
   }
 
-  /** Stops recording and deletes everything it wrote. */
+  /** Stops recording and deletes everything it wrote, once any write in progress is done. */
   async discard(): Promise<void> {
     if (!this.stopped) this.stopWatching();
+    await this.finishing?.catch(() => undefined);
     this.audio?.cancel();
     await discardRecording(this.id);
   }

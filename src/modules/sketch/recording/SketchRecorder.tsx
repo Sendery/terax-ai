@@ -158,6 +158,12 @@ export default function SketchRecorder({
   const [announcement, setAnnouncement] = useState("");
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
+  // The ref moves with the state at once, so a stop or an unmount right
+  // after never acts on the phase before.
+  const move = useCallback((next: Phase) => {
+    phaseRef.current = next;
+    setPhase(next);
+  }, []);
   const titleRef = useRef(title);
   titleRef.current = title;
   const messageRef = useRef(onMessage);
@@ -173,7 +179,7 @@ export default function SketchRecorder({
     const container =
       anchor.current?.parentElement?.querySelector<HTMLElement>(".excalidraw");
     if (!container) return;
-    setPhase({ kind: "starting" });
+    move({ kind: "starting" });
     try {
       const next = await RecordingSession.begin({
         api,
@@ -185,31 +191,31 @@ export default function SketchRecorder({
         await next.discard();
         return;
       }
-      setPhase({ kind: "recording", session: next });
+      move({ kind: "recording", session: next });
       setAnnouncement(
         "Recording started. The microphone turns on if Terax may use it.",
       );
     } catch (error) {
-      setPhase({ kind: "idle" });
+      move({ kind: "idle" });
       say(`The recording could not start: ${errorText(error)}`);
     }
-  }, [api, sketchId, say]);
+  }, [api, sketchId, say, move]);
 
   const stop = useCallback(async () => {
     const current = phaseRef.current;
     if (current.kind !== "recording") return;
-    setPhase({ kind: "finishing" });
+    move({ kind: "finishing" });
     setAnnouncement("Recording stopped. The microphone is off.");
     try {
       const finished = await current.session.finish();
       if (mounted.current)
-        setPhase({ kind: "review", session: current.session, finished });
+        move({ kind: "review", session: current.session, finished });
     } catch (error) {
       await current.session.discard().catch(() => undefined);
-      if (mounted.current) setPhase({ kind: "idle" });
+      if (mounted.current) move({ kind: "idle" });
       say(`The recording could not be saved: ${errorText(error)}`);
     }
-  }, [say]);
+  }, [say, move]);
 
   // The ten-minute cap stops it the way the Stop button does.
   useEffect(() => {
@@ -349,7 +355,7 @@ export default function SketchRecorder({
           api={api}
           discard={() => phase.session.discard()}
           onClose={(message) => {
-            setPhase({ kind: "idle" });
+            move({ kind: "idle" });
             say(message);
           }}
         />
