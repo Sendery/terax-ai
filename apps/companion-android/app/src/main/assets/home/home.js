@@ -7,43 +7,15 @@
   "use strict";
 
   var bridge = window.TeraxHome || null;
-  var THEMES = window.TERAX_THEMES || {};
-  var THEME_NAMES = window.TERAX_THEME_NAMES || {};
-  var ACCENTS = ["#3b82f6", "#6366f1", "#a855f7", "#ec4899", "#f97316", "#22c55e", "#14b8a6"];
+  var ui = window.TeraxUi;
+  var ICONS = ui.ICONS;
+  var icon = ui.icon;
+  var esc = ui.esc;
   var ICON_LABELS = {
     monitor: "Desktop", laptop: "Laptop", server: "Server", linux: "Linux",
     windows: "Windows", android: "Android", chip: "Board"
   };
   var LONG_PRESS_MS = 480;
-
-  var ICONS = {
-    monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/>',
-    laptop: '<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/>',
-    server: '<rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M8 7h.01M8 17h.01"/>',
-    android: '<path d="M5 17a7 7 0 0 1 14 0v2H5z"/><path d="M8 10.5 6.5 8M16 10.5 17.5 8"/><path d="M9.5 15h.01M14.5 15h.01"/>',
-    linux: '<path d="M12 3c-2.2 0-3 2-3 4.5 0 1.6-.6 2.8-1.6 4.2C6.2 13.4 5 15.3 5 17.5 5 19.5 7 21 12 21s7-1.5 7-3.5c0-2.2-1.2-4.1-2.4-5.8-1-1.4-1.6-2.6-1.6-4.2C15 5 14.2 3 12 3z"/><path d="M10.5 8h.01M13.5 8h.01"/>',
-    windows: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
-    chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
-    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
-    qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>',
-    pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
-    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
-    back: '<path d="m15 18-6-6 6-6"/>',
-    up: '<path d="m6 15 6-6 6 6"/>',
-    down: '<path d="m6 9 6 6 6-6"/>',
-    text: '<path d="M5 6h14M12 6v13M8 19h8"/>'
-  };
-
-  function icon(name, size, strokeWidth) {
-    return '<svg width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' +
-      (strokeWidth || 2) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
-  }
-
-  function esc(value) {
-    return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-    });
-  }
 
   function $(id) { return document.getElementById(id); }
 
@@ -54,10 +26,7 @@
   var state = null;
   var editing = null;
 
-  function defaultAppearance() {
-    return { mode: "system", followDesktop: true, theme: "tokyo-night", accent: null,
-      uiFont: "Inter", monoFont: "JetBrains Mono", textScale: 1, systemDark: true };
-  }
+  var defaultAppearance = ui.defaultAppearance;
 
   function readState() {
     if (!bridge) return sampleState();
@@ -87,45 +56,10 @@
   window.teraxBack = function () {
     if (!$("look-scrim").hidden) { closeLook(); return true; }
     if (!$("pair-scrim").hidden) { $("pair-scrim").hidden = true; return true; }
-    if (!$("appearance").hidden) { $("appearance").hidden = true; return true; }
     return false;
   };
 
-  /* ------------------------------------------------------------------ theme */
-
-  function isLight(a) {
-    return a.mode === "light" || (a.mode === "system" && !a.systemDark);
-  }
-
-  /** The theme the home draws with: the fixed theme, switched to its light or dark variant. */
-  function resolveTheme(a) {
-    var chosen = THEMES[a.theme] ? a.theme : "tokyo-night";
-    var base = chosen.replace(/-light$/, "");
-    var wanted = isLight(a) ? base + "-light" : base;
-    return THEMES[wanted] ? wanted : chosen;
-  }
-
-  function themeName(id) {
-    var base = id.replace(/-light$/, "");
-    var name = THEME_NAMES[base] || base;
-    return id === base ? name : name + " Light";
-  }
-
-  function applyAppearance(a) {
-    var p = THEMES[resolveTheme(a)] || THEMES["tokyo-night"];
-    var accent = a.accent || p[5];
-    var vars = {
-      "--bg": p[0], "--panel": p[1], "--raised": p[2], "--text": p[3], "--muted": p[4],
-      "--accent": accent, "--ok": p[6], "--warn": p[7], "--err": p[8], "--violet": p[9], "--term": p[10],
-      "--line": p[4] + "40", "--accent-soft": accent + "26", "--scrim": p[0] + "b3",
-      "--ui": "'" + a.uiFont + "', system-ui, sans-serif",
-      "--mono": "'" + a.monoFont + "', ui-monospace, monospace"
-    };
-    var root = document.documentElement;
-    Object.keys(vars).forEach(function (k) { root.style.setProperty(k, vars[k]); });
-    root.style.fontSize = Math.round(16 * (a.textScale || 1) * 100) / 100 + "px";
-    root.style.colorScheme = isLight(a) ? "light" : "dark";
-  }
+  var applyAppearance = ui.applyAppearance;
 
   function stateColor(key) {
     return { working: "var(--ok)", waiting: "var(--warn)", error: "var(--err)", idle: "var(--muted)" }[key] || "var(--muted)";
@@ -160,15 +94,7 @@
     return '<span class="tile">' + icon(ICONS[look.icon] ? look.icon : "monitor", 15) + "</span>";
   }
 
-  function timeLabel(ms) {
-    if (!ms) return "";
-    var d = new Date(ms), now = new Date();
-    var hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    var yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-    if (d.toDateString() === now.toDateString()) return "today " + hm;
-    if (d.toDateString() === yesterday.toDateString()) return "yesterday " + hm;
-    return d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + hm;
-  }
+  var timeLabel = ui.timeLabel;
 
   function statusHtml(status) {
     var label = { online: "online", connecting: "connecting", offline: "offline", revoked: "removed" }[status] || status;
@@ -260,7 +186,6 @@
     if (editing) {
       if (!findDesktop(editing.id)) closeLook(true); else renderLook();
     }
-    if (!$("appearance").hidden) renderAppearance();
   }
 
   function findDesktop(id) {
@@ -479,97 +404,6 @@
     });
   }
 
-  /* --------------------------------------------------------------- appearance */
-
-  function appearance() {
-    return state.appearance || defaultAppearance();
-  }
-
-  function saveAppearance(patch) {
-    var next = Object.assign({}, appearance(), patch);
-    state.appearance = next;
-    var payload = Object.assign({}, next);
-    delete payload.systemDark;
-    call("saveAppearance", JSON.stringify(payload));
-    render();
-  }
-
-  function fillSelect(select, fonts, current) {
-    if (select.options.length !== fonts.length) {
-      select.innerHTML = fonts.map(function (f) { return '<option value="' + esc(f) + '">' + esc(f) + "</option>"; }).join("");
-    }
-    select.value = current;
-  }
-
-  function renderAppearance() {
-    var a = appearance();
-    document.querySelectorAll("#mode [data-mode]").forEach(function (b) {
-      b.setAttribute("aria-checked", String(b.getAttribute("data-mode") === a.mode));
-    });
-    document.querySelector('#appearance [data-toggle="followDesktop"]').setAttribute("aria-checked", String(!!a.followDesktop));
-
-    var ids = state.themes && state.themes.length ? state.themes : Object.keys(THEMES);
-    $("theme-label").textContent = (a.followDesktop ? "Theme here and for desktops that do not send theirs · " : "Fixed theme · ") + themeName(a.theme);
-    $("themes").innerHTML = ids.filter(function (id) { return THEMES[id]; }).map(function (id) {
-      var p = THEMES[id];
-      return '<button type="button" class="theme" aria-label="' + esc(themeName(id)) + '" aria-pressed="' + (id === a.theme) +
-        '" data-theme="' + esc(id) + '" style="background:' + p[0] + ";border-color:" + p[4] + '40">' +
-        '<span class="dots"><i style="background:' + p[5] + '"></i><i style="background:' + p[6] + '"></i><i style="background:' + p[7] + '"></i></span>' +
-        '<span class="name" style="color:' + p[3] + '">' + esc(themeName(id)) + "</span></button>";
-    }).join("");
-
-    var themeAccent = (THEMES[resolveTheme(a)] || THEMES["tokyo-night"])[5];
-    $("accent-label").textContent = "Accent colour · " + (a.accent ? a.accent : "from the theme");
-    $("accents").innerHTML = '<button type="button" class="swatch" role="radio" aria-checked="' + !a.accent +
-      '" aria-label="Theme accent" data-accent="" style="background:' + themeAccent + '"></button>' +
-      ACCENTS.map(function (c) {
-        return '<button type="button" class="swatch" role="radio" aria-checked="' + (a.accent === c) + '" aria-label="Accent ' + c +
-          '" data-accent="' + c + '" style="background:' + c + '"></button>';
-      }).join("");
-
-    fillSelect($("ui-font"), state.uiFonts || ["Inter"], a.uiFont);
-    fillSelect($("mono-font"), state.monoFonts || ["JetBrains Mono"], a.monoFont);
-    $("ui-font").style.fontFamily = "'" + a.uiFont + "', system-ui, sans-serif";
-    var percent = Math.round((a.textScale || 1) * 100);
-    $("scale").value = String(percent);
-    $("scale-value").textContent = percent + " %";
-  }
-
-  function bindAppearance() {
-    $("mode").addEventListener("click", function (e) {
-      var b = e.target.closest("[data-mode]");
-      if (b) saveAppearance({ mode: b.getAttribute("data-mode") });
-    });
-    var follow = document.querySelector('#appearance [data-toggle="followDesktop"]');
-    follow.addEventListener("click", function () { saveAppearance({ followDesktop: !appearance().followDesktop }); });
-    follow.addEventListener("keydown", function (e) {
-      if (e.key === " " || e.key === "Enter") { e.preventDefault(); saveAppearance({ followDesktop: !appearance().followDesktop }); }
-    });
-    $("themes").addEventListener("click", function (e) {
-      var b = e.target.closest("[data-theme]");
-      if (!b) return;
-      var id = b.getAttribute("data-theme");
-      // Picking a light theme in dark mode (or the reverse) also switches the mode.
-      var light = /-light$/.test(id);
-      var a = appearance();
-      var patch = { theme: id };
-      if (light !== isLight(a)) patch.mode = light ? "light" : "dark";
-      saveAppearance(patch);
-    });
-    $("accents").addEventListener("click", function (e) {
-      var b = e.target.closest("[data-accent]");
-      if (b) saveAppearance({ accent: b.getAttribute("data-accent") || null });
-    });
-    $("ui-font").addEventListener("change", function (e) { saveAppearance({ uiFont: e.target.value }); });
-    $("mono-font").addEventListener("change", function (e) { saveAppearance({ monoFont: e.target.value }); });
-    $("scale").addEventListener("input", function (e) {
-      var percent = Number(e.target.value);
-      $("scale-value").textContent = percent + " %";
-      document.documentElement.style.fontSize = Math.round(16 * percent) / 100 + "px";
-    });
-    $("scale").addEventListener("change", function (e) { saveAppearance({ textScale: Number(e.target.value) / 100 }); });
-  }
-
   /* -------------------------------------------------------------------- wiring */
 
   function bindActions() {
@@ -580,7 +414,6 @@
       if (action === "scan") { $("pair-scrim").hidden = true; call("scan"); }
       else if (action === "paste") { $("pair-scrim").hidden = true; call("paste"); }
       else if (action === "close-sheet") { if (!$("look-scrim").hidden) closeLook(); $("pair-scrim").hidden = true; }
-      else if (action === "close-appearance") { $("appearance").hidden = true; }
       else if (action === "move-up") moveEditing(-1);
       else if (action === "move-down") moveEditing(1);
       else if (action === "remove" && editing) {
@@ -591,20 +424,13 @@
     });
     $("open-pair").addEventListener("click", function () { $("pair-scrim").hidden = false; });
     $("pair-scrim").addEventListener("click", function (e) { if (e.target === $("pair-scrim")) $("pair-scrim").hidden = true; });
-    $("open-appearance").addEventListener("click", function () {
-      $("appearance").hidden = false;
-      renderAppearance();
-    });
+    $("open-settings").addEventListener("click", function () { call("openSettings"); });
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) { state = readState(); render(); }
     });
   }
 
-  function fillIcons() {
-    document.querySelectorAll("[data-icon]").forEach(function (el) {
-      el.innerHTML = icon(el.getAttribute("data-icon"), el.classList.contains("icon-btn") ? 20 : 16) + el.innerHTML;
-    });
-  }
+  var fillIcons = ui.fillIcons;
 
   /* ----------------------------------------------------- sample data (browser) */
 
@@ -627,17 +453,13 @@
         { id: "d", name: "Tablet Android", pairedName: "Tablet Android", color: "#ec4899", status: "connecting", lastSeenMs: now - 86400e3, look: { icon: "android" }, stats: null }
       ],
       appearance: defaultAppearance(),
-      palette: ["#ef4444", "#f97316", "#f59e0b", "#22c55e", "#14b8a6", "#3b82f6", "#6366f1", "#a855f7", "#ec4899"],
-      themes: Object.keys(THEMES),
-      uiFonts: ["Inter", "IBM Plex Sans", "Space Grotesk", "DM Sans", "Manrope", "Source Sans 3"],
-      monoFonts: ["JetBrains Mono", "IBM Plex Mono", "Fira Code", "Source Code Pro", "Roboto Mono", "Ubuntu Mono"]
+      palette: ["#ef4444", "#f97316", "#f59e0b", "#22c55e", "#14b8a6", "#3b82f6", "#6366f1", "#a855f7", "#ec4899"]
     };
   }
 
   fillIcons();
   bindCards();
   bindLook();
-  bindAppearance();
   bindActions();
   state = readState();
   render();

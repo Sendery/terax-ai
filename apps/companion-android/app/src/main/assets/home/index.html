@@ -17,7 +17,7 @@
       <div id="summary" class="summary"></div>
       <h1>Pi-Terax</h1>
     </div>
-    <button type="button" id="open-appearance" class="icon-btn" aria-label="App appearance" data-icon="gear"></button>
+    <button type="button" id="open-settings" class="icon-btn" aria-label="Settings" data-icon="gear"></button>
     <button type="button" id="open-pair" class="primary-btn" aria-label="Pair another desktop with a QR code"><span data-icon="qr"></span>Pair</button>
   </header>
   <div class="cards-scroll">
@@ -85,49 +85,9 @@
   </section>
 </div>
 
-<section id="appearance" class="screen overlay" hidden aria-label="Appearance">
-  <header class="top small">
-    <button type="button" class="icon-btn bare" data-action="close-appearance" aria-label="Back to connections" data-icon="back"></button>
-    <h1>Appearance</h1>
-  </header>
-  <div class="appearance-body">
-    <div id="mode" class="segmented" role="radiogroup" aria-label="Mode">
-      <button type="button" role="radio" data-mode="light">Light</button>
-      <button type="button" role="radio" data-mode="dark">Dark</button>
-      <button type="button" role="radio" data-mode="system">System</button>
-    </div>
-    <div class="card-row toggle-row" data-toggle="followDesktop" role="switch" tabindex="0">
-      <span><b>Use the desktop's theme</b><small>Each desktop looks like its Terax</small></span>
-      <span class="switch"></span>
-    </div>
-    <div>
-      <div id="theme-label" class="label"></div>
-      <div id="themes" class="theme-grid"></div>
-    </div>
-    <div>
-      <div id="accent-label" class="label"></div>
-      <div id="accents" class="swatches small" role="radiogroup" aria-label="Accent colour"></div>
-    </div>
-    <div class="card-row list">
-      <label class="list-row">Interface font
-        <select id="ui-font"></select>
-      </label>
-      <label class="list-row">Terminal font
-        <select id="mono-font"></select>
-      </label>
-      <div class="list-row column">
-        <div class="list-line"><span>Text size</span><span id="scale-value" class="muted"></span></div>
-        <input id="scale" type="range" min="80" max="140" step="5" aria-label="Text size">
-      </div>
-    </div>
-    <div class="preview" aria-label="Preview"><span class="t-accent">arb</span> <span class="t-muted">~/terax-ai</span> <span class="t-violet">[feat/companion-app]</span> $ cargo test
-<span class="t-ok">test result: ok.</span> 41 passed; 0 failed
-<span class="t-err">error:</span> could not compile</div>
-    <p class="footnote">Applies to the whole app. With "Use the desktop's theme", each desktop page uses its own theme; the colour of each connection is changed on its card.</p>
-  </div>
-</section>
 
 <script src="themes.js"></script>
+<script src="common.js"></script>
 <script src="home.js"></script>
 </body>
 </html>

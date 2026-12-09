@@ -67,7 +67,8 @@ sealed class VersionCheck {
             return "https://github.com/$REPOSITORY/releases/download/v$clean/Pi-Terax-Companion_$clean.apk"
         }
 
-        private const val REPOSITORY = "Sendery/terax-ai"
+        /** Where releases, and the companion APK on each of them, are published. */
+        const val REPOSITORY = "Sendery/terax-ai"
 
         private class Parsed(val base: List<Int>, val pre: Int?)
 

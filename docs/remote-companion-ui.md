@@ -8,7 +8,8 @@ its behaviour; this file records how the pieces talk to each other.
 
 | Screen | Drawn by |
 | --- | --- |
-| Conexiones, Personalizar conexión, Apariencia | Android app, local page `assets/home/` |
+| Conexiones, Personalizar conexión | Android app, local page `assets/home/index.html` |
+| Settings (version and updates, speech models, appearance) | Android app, local page `assets/home/settings.html` (`SettingsActivity`), opened from the gear on Conexiones and from the gear in a desktop's Flow and Tabs headers |
 | Everything inside one desktop (Pi-Terax, Flow, Pestañas, terminals, Reader) | `remote.html`, served by that desktop |
 | Reader with the screen off | Android foreground service (MediaSession) |
 
@@ -36,14 +37,54 @@ method is optional for the page, which must keep working in a plain browser.
 | --- | --- |
 | `appearance(): string` | JSON `{mode: "dark"\|"light"\|"system", followDesktop: boolean, theme: string, accent: string\|null, uiFont: string, monoFont: string, textScale: number}` |
 | `desktop(): string` | JSON `{id, name, color, icon}` of the connection as the user customised it |
-| `readerPlay(json)` | Hands a reading to the native player: `{docId, title, voiceKey, speed, start, segments: [{index, key, text}]}`. URLs are built by the shell from its forward port and token. |
+| `readerPlay(json)` | Hands a reading to the native player: `{docId, title, voiceKey, speed, start, segments: [{index, key, text}], engine?}`. URLs are built by the shell from its forward port and token. `engine: "edge"` asks for the phone's own voice (see below); absent or `"remote"`, the desktop's audio. |
 | `readerControl(op)` | `"pause"`, `"resume"`, `"next"`, `"previous"`, `"stop"`, `"speed:<percent>"`, or `"forget:<docId>"` (the reading was deleted: stop it if it is the one playing) |
 | `openHome()` | Back to the connections screen |
+| `openSettings()` | Opens the app's Settings over the desktop page; back returns to the page, which re-reads `appearance()` |
 | `appVersion(): string` | The companion's own version (`BuildConfig.VERSION_NAME`), for example `0.9.0-dev.33` |
+| `speech(): string` | JSON `{dictation: {mode, edgeReady}, listening: {mode, edgeReady}, language}`: who does each function (`"remote"` or `"edge"`, chosen in the app's Settings) and whether the phone's model for it is installed |
+| `transcribe(json)` | `{id, wav, language?}`: transcribes a base64 mono 16 kHz WAV (at most 18 MiB) with the phone's dictation model |
+| `speak(json)` | `{id, text}`: renders up to 4000 characters with the phone's reading voice |
+| `cancelSpeech(id)` | Drops the answer of a `transcribe` or `speak` still running |
 
 The shell calls back into the page with
 `window.teraxReaderEvent({segmentIndex, playing, positionMs, mark?})`; `mark`
 is set when the user marked the spot from the headset or the lock screen.
+
+`transcribe` and `speak` answer through
+`window.teraxSpeechEvent({id, type: "text", text, audioMs})`,
+`({id, type: "audio", url, durationMs})` or `({id, type: "error", message})`.
+The `url` of a clip is `/__companion/speech/<id>.wav` on the page's own origin:
+the shell serves it from its cache (it never reaches the desktop), so the page
+fetches it like the desktop's audio.
+
+### Remote or edge speech
+
+The app's Settings choose, per function, who does dictation and who reads
+aloud (the Reader and read-aloud of Pi-Terax replies): **Desktop** (`remote`,
+the default, as before) or **This phone** (`edge`, the models of
+Settings > Speech models). The page and the shell apply the same rule
+(`planSpeech` in `web/lib/speech.ts`, `SpeechRoute` in the app):
+
+| Choice | Phone model installed | First | Fallback |
+| --- | --- | --- | --- |
+| This phone | yes | phone | desktop, when the phone fails |
+| This phone | no | desktop | none |
+| Desktop | yes | desktop | phone, when the desktop cannot do it (unreachable, 502 to 504, or 403 for a device that may only read) |
+| Desktop | no | desktop | none |
+
+Dictation records the same WAV either way and inserts the text where it did
+before; only who transcribes it changes. On the phone the language is the one
+set in Settings (empty: Whisper detects it; Canary, which cannot, uses the
+phone's language when it can transcribe it, else Spanish); the desktop's
+writing style and dictionary do not apply to an edge take. Read-aloud fetches
+the clip from the shell instead of `/api/media/<id>`. The Reader hands the
+reading to the shell with `engine: "edge"` and stops asking the desktop to
+prepare segments; `ReaderService` renders each segment with the phone's voice
+into its cache and plays it with the same notification, lock screen and screen
+off controls. A reading on the desktop's audio whose segment cannot be fetched
+(the tunnel is down or the desktop errs) is rendered on the phone when its
+voice is installed.
 
 Microphone (`getUserMedia`) and the file chooser (`<input type=file
 accept="image/*" capture>`) work through the WebView: the shell grants
@@ -111,3 +152,10 @@ when the desktop opens, both linking to the APK of the desktop's version on its
 release, opened in the browser (no in-app installer, so no
 `REQUEST_INSTALL_PACKAGES`). A desktop older than the companion shows
 **Update Pi-Terax on <desktop>** on the card and as a short note.
+
+Settings shows the companion's version and each paired desktop's last reported
+version with the same offers, and **Check for updates** asks GitHub's releases
+API for the newest release (pre-releases included) that carries a
+`Pi-Terax-Companion_<version>.apk` on this repository's download path. When it
+is newer than the app, **Download and install** opens that asset in the
+browser, which hands it to Android's installer, as the card does.

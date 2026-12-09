@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Terax settings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;family=DM+Sans:wght@400;500;600;700&amp;family=Manrope:wght@400;500;600;700;800&amp;family=Source+Sans+3:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Fira+Code:wght@400;500&amp;family=Source+Code+Pro:wght@400;500&amp;family=Roboto+Mono:wght@400;500&amp;family=Ubuntu+Mono&amp;display=swap">
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+
+<main id="settings" class="screen" aria-label="Settings">
+  <header class="top small">
+    <button type="button" class="icon-btn bare" data-action="close" aria-label="Back" data-icon="back"></button>
+    <h1>Settings</h1>
+  </header>
+  <div class="appearance-body">
+
+    <section class="settings-section" aria-labelledby="about-title">
+      <h2 id="about-title" class="section-title">Pi-Terax Companion</h2>
+      <div class="card-row list">
+        <div class="list-row">
+          <span class="grow"><b>Version</b><small id="app-version" class="mono"></small></span>
+          <button type="button" id="check-update" class="chip-btn"><span data-icon="refresh"></span>Check for updates</button>
+        </div>
+        <div id="update-row" class="list-row column" hidden>
+          <div id="update-text" class="row-text"></div>
+          <button type="button" id="install-update" class="primary-btn wide" hidden><span data-icon="download"></span><span id="install-label"></span></button>
+        </div>
+      </div>
+      <div id="desktop-versions" class="card-row list" aria-label="Desktop versions"></div>
+      <p class="footnote">Updates download from the project's GitHub releases in the browser, which hands the APK to Android's installer. The connected desktops report their Pi-Terax version each time the app reaches them.</p>
+    </section>
+
+    <section class="settings-section" aria-labelledby="voice-title">
+      <h2 id="voice-title" class="section-title">Voice</h2>
+      <div class="card-row list">
+        <div class="list-row column">
+          <div class="list-line"><b>Dictation</b><span id="dictation-uses" class="muted"></span></div>
+          <div id="dictation-mode" class="segmented" role="radiogroup" aria-label="Who transcribes dictation">
+            <button type="button" role="radio" data-speech="dictation" data-value="remote">Desktop</button>
+            <button type="button" role="radio" data-speech="dictation" data-value="edge">This phone</button>
+          </div>
+          <label class="list-row bare">Language on this phone
+            <select id="dictation-language" aria-label="Dictation language on this phone"></select>
+          </label>
+          <label id="dictation-model-row" class="list-row bare" hidden>Model
+            <select id="dictation-model" aria-label="Dictation model"></select>
+          </label>
+        </div>
+        <div class="list-row column">
+          <div class="list-line"><b>Listening</b><span id="listening-uses" class="muted"></span></div>
+          <div id="listening-mode" class="segmented" role="radiogroup" aria-label="Who reads aloud">
+            <button type="button" role="radio" data-speech="listening" data-value="remote">Desktop</button>
+            <button type="button" role="radio" data-speech="listening" data-value="edge">This phone</button>
+          </div>
+          <label id="listening-model-row" class="list-row bare" hidden>Voice
+            <select id="listening-model" aria-label="Reading voice"></select>
+          </label>
+        </div>
+      </div>
+      <p class="footnote">Listening covers the Reader and reading replies aloud. "Desktop" is how it always worked. "This phone" needs its model installed below; without it the desktop does the work. With "Desktop", the phone's model takes over when the desktop cannot be reached, if it is installed.</p>
+    </section>
+
+    <section class="settings-section" aria-labelledby="models-title">
+      <h2 id="models-title" class="section-title">Speech models on this phone</h2>
+      <div id="models" class="card-row list" aria-label="Speech models"></div>
+      <p id="storage" class="footnote"></p>
+      <p class="footnote">Models are downloaded when you install them, checked against a pinned SHA-256, and run on this phone without the desktop. Uninstalling one frees its space.</p>
+    </section>
+
+    <section class="settings-section" aria-labelledby="appearance-title">
+      <h2 id="appearance-title" class="section-title">Appearance</h2>
+      <div id="mode" class="segmented" role="radiogroup" aria-label="Mode">
+        <button type="button" role="radio" data-mode="light">Light</button>
+        <button type="button" role="radio" data-mode="dark">Dark</button>
+        <button type="button" role="radio" data-mode="system">System</button>
+      </div>
+      <div class="card-row toggle-row" data-toggle="followDesktop" role="switch" tabindex="0">
+        <span><b>Use the desktop's theme</b><small>Each desktop looks like its Terax</small></span>
+        <span class="switch"></span>
+      </div>
+      <div>
+        <div id="theme-label" class="label"></div>
+        <div id="themes" class="theme-grid"></div>
+      </div>
+      <div>
+        <div id="accent-label" class="label"></div>
+        <div id="accents" class="swatches small" role="radiogroup" aria-label="Accent colour"></div>
+      </div>
+      <div class="card-row list">
+        <label class="list-row">Interface font
+          <select id="ui-font"></select>
+        </label>
+        <label class="list-row">Terminal font
+          <select id="mono-font"></select>
+        </label>
+        <div class="list-row column">
+          <div class="list-line"><span>Text size</span><span id="scale-value" class="muted"></span></div>
+          <input id="scale" type="range" min="80" max="140" step="5" aria-label="Text size">
+        </div>
+      </div>
+      <div class="preview" aria-label="Preview"><span class="t-accent">arb</span> <span class="t-muted">~/terax-ai</span> <span class="t-violet">[feat/companion-app]</span> $ cargo test
+<span class="t-ok">test result: ok.</span> 41 passed; 0 failed
+<span class="t-err">error:</span> could not compile</div>
+      <p class="footnote">Applies to the whole app. With "Use the desktop's theme", each desktop page uses its own theme; the colour of each connection is changed on its card.</p>
+    </section>
+
+  </div>
+</main>
+
+<script src="themes.js"></script>
+<script src="common.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>

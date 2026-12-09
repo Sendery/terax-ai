@@ -230,6 +230,9 @@ function DesktopShell({
         setViewer(tabId);
       },
       goHome: companion.canGoHome() ? () => companion.openHome() : null,
+      openSettings: companion.canOpenSettings()
+        ? () => companion.openSettings()
+        : null,
     };
   }, [
     api,

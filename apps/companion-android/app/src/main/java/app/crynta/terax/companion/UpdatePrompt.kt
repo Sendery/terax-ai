@@ -12,7 +12,12 @@ import android.widget.Toast
  * system installer. Installing in-app would need REQUEST_INSTALL_PACKAGES and a FileProvider.
  */
 fun openCompanionDownload(activity: Activity, version: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(VersionCheck.companionApkUrl(version)))
+    openApkDownload(activity, VersionCheck.companionApkUrl(version))
+}
+
+/** Opens an APK URL of this repository's releases in the browser. */
+fun openApkDownload(activity: Activity, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         .addCategory(Intent.CATEGORY_BROWSABLE)
     try {
         activity.startActivity(intent)

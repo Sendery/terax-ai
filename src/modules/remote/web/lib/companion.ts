@@ -1,3 +1,9 @@
+import {
+  parseSpeechSettings,
+  type SpeechSettings,
+  toBase64,
+} from "@/modules/remote/web/lib/speech";
+
 /**
  * The Android shell's bridge (`window.TeraxCompanion`, see
  * docs/remote-companion-ui.md). Every method is optional: the page also runs
@@ -28,7 +34,19 @@ export type ReaderPlayRequest = {
   speed: number;
   start: number;
   segments: { index: number; key: string; text: string }[];
+  /** "edge": the phone's own voice reads it; absent or "remote": the desktop's. */
+  engine?: "edge" | "remote";
 };
+
+/** What the phone's own recognizer heard. */
+export type EdgeTranscript = { text: string; audioMs: number };
+/** A clip the phone's own voice rendered, served by the shell on the page's origin. */
+export type EdgeClip = { url: string; durationMs: number };
+
+type SpeechEvent =
+  | { id: string; type: "text"; text: string; audioMs?: number }
+  | { id: string; type: "audio"; url: string; durationMs?: number }
+  | { id: string; type: "error"; message?: string };
 
 export type ReaderEvent = {
   docId?: string;
@@ -47,11 +65,17 @@ type Bridge = {
   readerPlay?: (json: string) => void;
   readerControl?: (op: string) => void;
   openHome?: () => void;
+  openSettings?: () => void;
+  speech?: () => string;
+  transcribe?: (json: string) => void;
+  speak?: (json: string) => void;
+  cancelSpeech?: (id: string) => void;
 };
 
 type CompanionWindow = Window & {
   TeraxCompanion?: Bridge;
   teraxReaderEvent?: (event: ReaderEvent) => void;
+  teraxSpeechEvent?: (event: SpeechEvent) => void;
 };
 
 function bridge(): Bridge | null {
@@ -124,6 +148,59 @@ function call<T>(run: (b: Bridge) => T | undefined): T | null {
   }
 }
 
+/** Long takes and long texts take a while on a phone's CPU. */
+const SPEECH_TIMEOUT_MS = 180_000;
+const pending = new Map<string, (event: SpeechEvent) => void>();
+let speechSeq = 0;
+
+function speechRequest<T>(
+  method: "transcribe" | "speak",
+  payload: Record<string, unknown>,
+  accept: (event: SpeechEvent) => T | null,
+): Promise<T> {
+  const b = bridge();
+  const run = b?.[method];
+  if (!b || typeof run !== "function")
+    return Promise.reject(
+      new Error("This app has no speech engine of its own"),
+    );
+  const target = window as CompanionWindow;
+  if (!target.teraxSpeechEvent)
+    target.teraxSpeechEvent = (event: SpeechEvent) => {
+      if (event && typeof event.id === "string") pending.get(event.id)?.(event);
+    };
+  speechSeq += 1;
+  const id = `s${Date.now().toString(36)}${speechSeq}`;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      call((x) => x.cancelSpeech?.(id));
+      reject(new Error("The phone took too long"));
+    }, SPEECH_TIMEOUT_MS);
+    pending.set(id, (event) => {
+      pending.delete(id);
+      clearTimeout(timer);
+      const value = event.type === "error" ? null : accept(event);
+      if (value !== null) resolve(value);
+      else
+        reject(
+          new Error(
+            event.type === "error" && event.message
+              ? event.message
+              : "The phone could not do it",
+          ),
+        );
+    });
+    try {
+      run.call(b, JSON.stringify({ id, ...payload }));
+    } catch {
+      pending.delete(id);
+      clearTimeout(timer);
+      reject(new Error("The phone could not do it"));
+    }
+  });
+}
+
 export const companion = {
   appearance: (): CompanionAppearance | null =>
     parseAppearance(call((b) => b.appearance?.())),
@@ -133,12 +210,42 @@ export const companion = {
   openHome: (): void => {
     call((b) => b.openHome?.());
   },
+  canOpenSettings: (): boolean => typeof bridge()?.openSettings === "function",
+  /** The shell's Settings: app version and updates, voice, appearance. */
+  openSettings: (): void => {
+    call((b) => b.openSettings?.());
+  },
   hasNativeReader: (): boolean => typeof bridge()?.readerPlay === "function",
   readerPlay: (request: ReaderPlayRequest): void => {
     call((b) => b.readerPlay?.(JSON.stringify(request)));
   },
   readerControl: (op: string): void => {
     call((b) => b.readerControl?.(op));
+  },
+  /** Dictation and listening: remote or edge, and whether the phone's models are ready. */
+  speech: (): SpeechSettings => parseSpeechSettings(call((b) => b.speech?.())),
+  /** Transcribes a mono 16 kHz WAV with the phone's own model. */
+  transcribe: (wav: Uint8Array, language?: string): Promise<EdgeTranscript> =>
+    speechRequest(
+      "transcribe",
+      { wav: toBase64(wav), ...(language ? { language } : {}) },
+      (event) =>
+        event.type === "text"
+          ? { text: event.text ?? "", audioMs: event.audioMs ?? 0 }
+          : null,
+    ),
+  /** Renders text with the phone's own voice; the clip is fetched from `url`. */
+  speak: (text: string): Promise<EdgeClip> =>
+    speechRequest("speak", { text }, (event) =>
+      event.type === "audio" && typeof event.url === "string"
+        ? { url: event.url, durationMs: event.durationMs ?? 0 }
+        : null,
+    ),
+  /** The audio of a clip the shell rendered (served on the page's own origin). */
+  clipBlob: async (clip: EdgeClip): Promise<Blob> => {
+    const response = await fetch(clip.url, { cache: "no-store" });
+    if (!response.ok) throw new Error("The phone's clip is gone");
+    return response.blob();
   },
   /** Listens for the shell's reader callbacks; returns the unsubscribe. */
   onReaderEvent: (listener: (event: ReaderEvent) => void): (() => void) => {

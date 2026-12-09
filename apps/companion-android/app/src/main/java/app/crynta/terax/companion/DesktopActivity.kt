@@ -17,6 +17,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -64,6 +65,8 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
     private val healthCheck = Runnable { checkHealth() }
 
     private val readerListener: (ReaderEvent) -> Unit = { event -> deliverReaderEvent(event) }
+    @Volatile
+    private var edge: EdgeRequests? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,6 +99,8 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
         resumed = true
         webView?.onResume()
         ReaderEvents.attach(desktop.id, readerListener)
+        // Settings may have changed the appearance while this page was hidden.
+        webView?.evaluateJavascript("window.teraxAppearanceChanged && window.teraxAppearanceChanged()", null)
         if (state == State.CONNECTED && !pool.isAlive(desktop.id)) {
             connect(restart = false)
         } else if (state == State.CONNECTED) {
@@ -112,6 +117,8 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
     }
 
     override fun onDestroy() {
+        edge?.shutdown()
+        edge = null
         health.removeCallbacks(healthCheck)
         bumpGeneration()
         if (::webContainer.isInitialized) destroyWebView()
@@ -208,6 +215,35 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         )
         finish()
+    }
+
+    override fun openSettings() = SettingsActivity.open(this)
+
+    override fun speechJson(): JSONObject {
+        val prefs = home.speech()
+        val speech = EdgeSpeech.get(this)
+        return speechState(
+            prefs,
+            speech.isReady(ModelKind.STT, prefs.dictationModel),
+            speech.isReady(ModelKind.TTS, prefs.listeningModel),
+        )
+    }
+
+    private fun edgeRequests(): EdgeRequests =
+        edge ?: EdgeRequests(this) { answer -> runOnUiThread { deliverSpeech(answer) } }.also { edge = it }
+
+    override fun transcribe(request: EdgeRequest.Transcribe) = edgeRequests().transcribe(request)
+
+    override fun speak(request: EdgeRequest.Speak) = edgeRequests().speak(request)
+
+    override fun cancelSpeech(id: String) {
+        edge?.cancel(id)
+    }
+
+    override fun deliverSpeech(answer: JSONObject) {
+        val view = webView ?: return
+        if (state != State.CONNECTED) return
+        view.evaluateJavascript("window.teraxSpeechEvent && window.teraxSpeechEvent($answer)", null)
     }
 
     // ----- Connection -----
@@ -477,6 +513,17 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
             return true
         }
 
+        // Clips the phone's own voice rendered, served on the page's origin so it fetches them
+        // like the desktop's audio. Only ids this activity rendered exist.
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+            val url = request?.url ?: return null
+            if (!isTunnelUrl(url, port) || request.method != "GET") return null
+            val id = EdgeRequest.clipId(url.path) ?: return null
+            val file = edge?.clip(id)
+                ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", NO_STORE, java.io.ByteArrayInputStream(ByteArray(0)))
+            return WebResourceResponse("audio/wav", null, 200, "OK", NO_STORE, java.io.FileInputStream(file))
+        }
+
         override fun onPageFinished(view: WebView?, url: String?) {
             // A page that loads while a reading plays jumps to the segment that sounds.
             if (isCurrent(gen) && resumed) ReaderEvents.attach(desktop.id, readerListener)
@@ -509,6 +556,7 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
         private const val REUSE_WINDOW_MS = 10_000L
         private const val HEALTH_FIRST_MS = 1_000L
         private const val HEALTH_FAILURES_BEFORE_RECONNECT = 2
+        private val NO_STORE = mapOf("Cache-Control" to "no-store")
 
         private fun isTunnelUrl(url: Uri?, port: Int): Boolean =
             url != null && "http".equals(url.scheme, ignoreCase = true) && url.host == TUNNEL_HOST && url.port == port

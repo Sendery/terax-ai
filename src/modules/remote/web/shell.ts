@@ -27,6 +27,8 @@ export type Shell = {
   /** Shows a drawing or diagram tab read-only, over the current view. */
   openView: (tabId: number) => void;
   goHome: (() => void) | null;
+  /** The companion app's Settings, when the page runs inside it. */
+  openSettings: (() => void) | null;
 };
 
 export const ShellContext = createContext<Shell | null>(null);

@@ -7,7 +7,7 @@ import org.json.JSONObject
 /**
  * Everything the home screen keeps per desktop besides the pairing itself: the card
  * customisation, the last stats seen, when it was last online and the local port its
- * forward used, plus the app's appearance.
+ * forward used, plus the app's appearance and voice settings.
  */
 class HomeStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -41,6 +41,12 @@ class HomeStore(context: Context) {
         prefs.edit().putString(KEY_APPEARANCE, appearance.toJson().toString()).apply()
     }
 
+    fun speech(): SpeechPrefs = SpeechPrefs.fromJson(readJson(KEY_SPEECH))
+
+    fun saveSpeech(speech: SpeechPrefs) {
+        prefs.edit().putString(KEY_SPEECH, speech.toJson().toString()).apply()
+    }
+
     fun forget(id: String) {
         prefs.edit()
             .remove(KEY_LOOK + id)
@@ -66,5 +72,6 @@ class HomeStore(context: Context) {
         const val KEY_SEEN = "seen:"
         const val KEY_PORT = "port:"
         const val KEY_APPEARANCE = "appearance"
+        const val KEY_SPEECH = "speech"
     }
 }

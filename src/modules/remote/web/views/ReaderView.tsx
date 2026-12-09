@@ -25,6 +25,7 @@ import {
   speedMultiplier,
   wordAt,
 } from "@/modules/remote/web/lib/reader";
+import { planSpeech } from "@/modules/remote/web/lib/speech";
 import { clock, useAudio } from "@/modules/remote/web/lib/useAudio";
 import { relativeAge } from "@/modules/remote/web/lib/view";
 import { useShell } from "@/modules/remote/web/shell";
@@ -40,6 +41,10 @@ function messageOf(error: unknown, fallback: string): string {
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Settings chose the phone's own voice for listening and it is installed. */
+const readsOnPhone = () =>
+  planSpeech(companion.speech().listening).first === "edge";
 
 type Props = { docId: string | null; onClose: () => void };
 
@@ -275,6 +280,8 @@ function ReaderDocument({
   const prepare = useCallback(
     async (from: number) => {
       if (!doc || preparing.current || !canWrite) return;
+      // The phone's own voice reads it: the desktop has nothing to render.
+      if (useNative && readsOnPhone()) return;
       const range = prepareWindow(
         doc.segments,
         from,
@@ -296,7 +303,7 @@ function ReaderDocument({
         preparing.current = false;
       }
     },
-    [api, doc, docId, canWrite],
+    [api, doc, docId, canWrite, useNative],
   );
 
   const remember = useCallback(
@@ -410,6 +417,7 @@ function ReaderDocument({
             key,
             text,
           })),
+          engine: readsOnPhone() ? "edge" : "remote",
         });
         setNative((n) => ({ ...n, playing: true }));
         return;

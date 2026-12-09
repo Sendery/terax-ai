@@ -44,6 +44,8 @@ import {
   speechText,
 } from "@/modules/remote/web/lib/chat";
 import { copyText } from "@/modules/remote/web/lib/clipboard";
+import { companion } from "@/modules/remote/web/lib/companion";
+import { planSpeech, runSpeech } from "@/modules/remote/web/lib/speech";
 import { readJson, writeJson } from "@/modules/remote/web/lib/storage";
 import { useAudio } from "@/modules/remote/web/lib/useAudio";
 import { usePolling } from "@/modules/remote/web/lib/usePolling";
@@ -103,14 +105,19 @@ export default function PiView({ active }: { active: boolean }) {
     (message: RemoteChatMessage) => {
       const text = speechText(messageText(message));
       if (!text) return;
-      void audio.play(message.id, async () => {
-        const payload: RemoteSpeakPayload = { text };
-        const result = await api.call<RemoteSpeakResult>(
-          "remote.voice.speak",
-          payload,
-        );
-        return api.blob(`/api/media/${encodeURIComponent(result.mediaId)}`);
-      });
+      void audio.play(message.id, () =>
+        // The desktop's voice, or the phone's own when Settings chose it.
+        runSpeech(planSpeech(companion.speech().listening), async (mode) => {
+          if (mode === "edge")
+            return companion.clipBlob(await companion.speak(text));
+          const payload: RemoteSpeakPayload = { text };
+          const result = await api.call<RemoteSpeakResult>(
+            "remote.voice.speak",
+            payload,
+          );
+          return api.blob(`/api/media/${encodeURIComponent(result.mediaId)}`);
+        }),
+      );
     },
     [api, audio.play],
   );

@@ -111,6 +111,12 @@ const PATHS = {
   chevr: <path d="m9 6 6 6-6 6" />,
   check: <path d="m5 12 5 5 9-10" />,
   refresh: <path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" />,
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1" />
+    </>
+  ),
   pencil: <path d="M4 20h4L19 9l-4-4L4 16z" />,
   cards: (
     <>

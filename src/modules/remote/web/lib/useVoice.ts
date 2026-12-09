@@ -3,10 +3,12 @@ import type {
   RemoteTranscribeResult,
 } from "@/modules/remote/lib/protocol";
 import type { RemoteApi } from "@/modules/remote/web/api";
+import { companion } from "@/modules/remote/web/lib/companion";
 import {
   type Recorder,
   startRecorder,
 } from "@/modules/remote/web/lib/recorder";
+import { planSpeech, runSpeech } from "@/modules/remote/web/lib/speech";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type VoicePhase =
@@ -20,9 +22,11 @@ const WAVE_BARS = 28;
 const WAVE_TICK_MS = 90;
 
 /**
- * Dictation for a text field: record (held or locked), then send the take to
- * the desktop to transcribe and hand the text back. It never sends anything
- * on its own; the caller puts the text in the field for review.
+ * Dictation for a text field: record (held or locked), then have the take
+ * transcribed and hand the text back. The desktop transcribes it, or the
+ * companion app's own model when the phone's Settings chose it (each falls
+ * back to the other, see `planSpeech`). It never sends anything on its own;
+ * the caller puts the text in the field for review.
  */
 export function useVoice(api: RemoteApi, onText: (text: string) => void) {
   const [phase, setPhase] = useState<VoicePhase>("idle");
@@ -85,13 +89,19 @@ export function useVoice(api: RemoteApi, onText: (text: string) => void) {
     setPhase("transcribing");
     try {
       const wav = await take.stop();
-      const blob = new Blob([wav.buffer as ArrayBuffer], { type: "audio/wav" });
-      const upload = await api.upload(blob, "audio/wav");
-      const payload: RemoteTranscribePayload = { uploadId: upload.uploadId };
-      const result = await api.call<RemoteTranscribeResult>(
-        "remote.voice.transcribe",
-        payload,
-      );
+      const plan = planSpeech(companion.speech().dictation);
+      const result = await runSpeech(plan, async (mode) => {
+        if (mode === "edge") return companion.transcribe(wav);
+        const blob = new Blob([wav.buffer as ArrayBuffer], {
+          type: "audio/wav",
+        });
+        const upload = await api.upload(blob, "audio/wav");
+        const payload: RemoteTranscribePayload = { uploadId: upload.uploadId };
+        return api.call<RemoteTranscribeResult>(
+          "remote.voice.transcribe",
+          payload,
+        );
+      });
       const text = result.text.trim();
       if (text) latestText.current(text);
       else setError("Nothing was heard");
