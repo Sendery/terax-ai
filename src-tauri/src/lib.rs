@@ -1,7 +1,7 @@
 pub mod modules;
 
 use modules::{
-    agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, clipboard_image, exit_signals, fs, git, history, lsp, mcp, net, notify,
+    agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, clipboard_image, exit_signals, fs, git, history, lsp, mcp, media, net, notify,
     oauth, pi,
     pisessions, privacy, profile,
     pty, reader, remote, scheduler, secrets, session_vault, shell, sketch_export, sketch_recording, slotmonit, tts, waker, workspace,
@@ -452,6 +452,7 @@ pub fn run() {
             session_vault::session_vault_quit,
             capture::capture_persist,
             sketch_export::sketch_export_persist,
+            media::media_inspect,
             sketch_export::sketch_export_copy,
             sketch_recording::sketch_recording_begin,
             sketch_recording::sketch_recording_write,

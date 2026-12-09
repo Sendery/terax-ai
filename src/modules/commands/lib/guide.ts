@@ -47,7 +47,7 @@ export const TAB_KINDS: Readonly<Record<Tab["kind"], Area>> = {
   editor: {
     name: "Editor",
     summary:
-      "CodeMirror editor for a file, with Raw, Rendered and Side by side views for Markdown, HTML, Mermaid and GraphX files.",
+      "CodeMirror editor for a file, with Raw, Rendered and Side by side views for Markdown, HTML, Mermaid and GraphX files. Video, audio, images and PDF open in a viewer the user can play.",
     commands: ["tab.openFile", "tab.setPinned"],
   },
   markdown: {
@@ -267,6 +267,12 @@ export const AREAS: readonly Area[] = [
     ],
   },
   {
+    name: "Media files",
+    summary:
+      "Video, audio, images and PDF play in an editor tab. An agent sees a video through media.inspect: metadata, evenly spaced frames and a contact sheet (needs ffmpeg).",
+    commands: ["tab.openFile", "media.inspect"],
+  },
+  {
     name: "Themes",
     summary: "Built-in and custom themes, light, dark or following the system.",
     commands: ["theme.list", "theme.set"],
@@ -397,6 +403,12 @@ export const RECIPES: readonly Recipe[] = [
     steps:
       "app.capture with a target writes a PNG of a Terax surface and returns its path.",
     commands: ["app.capture"],
+  },
+  {
+    task: "Show the user a video, or look at one yourself",
+    steps:
+      "tab.openFile plays a video, audio file, image or PDF in a viewer tab. media.inspect returns a video's duration, codecs and frames, with a contact sheet image; read the frame paths to see more. A coding agent's own file preview (the Codex sidebar) and text reads cannot show video.",
+    commands: ["tab.openFile", "media.inspect"],
   },
   {
     task: "Work on a paired remote desktop",

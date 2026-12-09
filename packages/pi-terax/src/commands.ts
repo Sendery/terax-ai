@@ -145,6 +145,7 @@ export const TERAX_COMMAND_IDS = [
   "chat.switch",
   "chat.stop",
   "chat.configure",
+  "media.inspect",
   "session.status",
   "session.save",
   "app.quit",

@@ -30,6 +30,7 @@ import {
 } from "react";
 import { languageIdOf, useLspExtension } from "@/modules/lsp";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { mediaPreviewKind } from "@/modules/media/lib/mediaKind";
 import { inlineCompletion } from "./lib/autocomplete/inlineExtension";
 import {
   buildSharedExtensions,
@@ -402,11 +403,11 @@ export const EditorPane = forwardRef<EditorPaneHandle, Props>(
       );
     }
     if (doc.status === "binary" || doc.status === "toolarge") {
-      const ext = path.split(".").pop()?.toLowerCase() ?? "";
-      const isImage = ["png", "jpg", "jpeg", "gif", "webp", "svg", "ico"].includes(ext);
-      const isVideo = ["mp4", "webm", "ogg", "mov"].includes(ext);
-      const isAudio = ["mp3", "wav", "flac", "aac", "m4a"].includes(ext);
-      const isPdf = ext === "pdf";
+      const media = mediaPreviewKind(path);
+      const isImage = media === "image";
+      const isVideo = media === "video";
+      const isAudio = media === "audio";
+      const isPdf = media === "pdf";
 
       if (isImage || isVideo || isAudio || isPdf) {
         const assetUrl = convertFileSrc(path);

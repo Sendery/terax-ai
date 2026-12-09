@@ -35,9 +35,11 @@ impl Bridge for FakeBridge {
         json!({ "running": true })
     }
 
-    fn inline_image(&self, path: &str) -> Result<String, String> {
+    fn inline_image(&self, path: &str) -> Result<InlineImage, String> {
         if path == "/exports/sketch-1-2-3.png" {
-            Ok("iVBORw0K".into())
+            Ok(InlineImage { data: "iVBORw0K".into(), mime_type: "image/png" })
+        } else if path == "/media-frames/media-1-2-3-sheet.jpg" {
+            Ok(InlineImage { data: "/9j/4AAQ".into(), mime_type: "image/jpeg" })
         } else {
             Err("The image is not one Terax exported".into())
         }
@@ -409,6 +411,21 @@ fn an_exported_png_named_by_the_result_is_shown_inline() {
     assert_eq!(result["content"].as_array().unwrap().len(), 1);
     assert_eq!(result["structuredContent"]["inline"], false);
     assert!(result["structuredContent"]["inlineNote"].as_str().unwrap().contains("not one"));
+}
+
+#[test]
+fn a_video_contact_sheet_named_by_the_result_is_shown_inline_as_jpeg() {
+    let sheet = "/media-frames/media-1-2-3-sheet.jpg";
+    let bridge = FakeBridge::ok(json!({ "kind": "video", "mcpImage": sheet }));
+    let result = call(&bridge, "terax_inspect", json!({ "action": "inspect_media", "path": "/v/clip.mp4" }));
+    assert_eq!(result["isError"], false);
+    assert_eq!(result["content"][1]["type"], "image");
+    assert_eq!(result["content"][1]["mimeType"], "image/jpeg");
+    assert_eq!(result["content"][1]["data"], "/9j/4AAQ");
+    assert_eq!(result["structuredContent"]["inline"], true);
+    let calls = bridge.calls.borrow();
+    assert_eq!(calls[0].0, "media.inspect");
+    assert_eq!(calls[0].1, json!({ "path": "/v/clip.mp4" }));
 }
 
 #[test]

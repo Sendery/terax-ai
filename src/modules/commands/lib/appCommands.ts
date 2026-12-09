@@ -1,8 +1,8 @@
 /**
  * Commands that reach the rest of the app: the manual of the whole app, the
  * command palette and keyboard shortcuts, Excalidraw drawings, GraphX
- * conversion from Mermaid and PlantUML, themes, remote access and the Terax
- * AI chat. Declared as data like the workspace commands: one param table
+ * conversion from Mermaid and PlantUML, themes, remote access, the Terax
+ * AI chat and a look inside video and audio files. Declared as data like the workspace commands: one param table
  * drives the catalog, the MCP schema and the validator.
  */
 
@@ -65,6 +65,7 @@ export const APP_COMMAND_IDS = [
   "chat.switch",
   "chat.stop",
   "chat.configure",
+  "media.inspect",
 ] as const;
 
 export type AppCommandId = (typeof APP_COMMAND_IDS)[number];
@@ -139,6 +140,7 @@ export type AppCommandPayloads = {
   "chat.switch": { sessionId: string };
   "chat.stop": undefined;
   "chat.configure": { agentId?: string; modelId?: string };
+  "media.inspect": { path: string; frames?: number; inline?: boolean };
 };
 
 export type AppCommandHandlers = {
@@ -695,5 +697,36 @@ export const APP_COMMAND_SPECS = {
       },
     ],
     anyOf: ["agentId", "modelId"],
+  },
+  "media.inspect": {
+    description:
+      "Look at a video or audio file on this machine that cannot be read as text: container, duration, codecs, size, frame rate and rotation (ffprobe), plus evenly spaced JPEG frames and one contact sheet of them, in time order left to right and top to bottom (ffmpeg). Frames are written to Terax's private cache and their paths returned; MCP clients also get the contact sheet as an image. Without ffmpeg installed the answer says how to install it. To show the file to the user instead, open it with tab.openFile: video, audio, images and PDF play in a viewer tab.",
+    params: [
+      {
+        name: "path",
+        type: "string",
+        required: true,
+        description:
+          "Absolute path of a video (mp4, m4v, mov, webm, mkv, avi, ogv, mpg, wmv, flv, 3gp, mts, m2ts) or audio file (mp3, wav, m4a, aac, flac, ogg, opus, aiff, caf, wma).",
+        maxLength: 4096,
+        nonEmpty: true,
+        typed: true,
+      },
+      {
+        name: "frames",
+        type: "integer",
+        required: false,
+        description: "Video frames to cut, evenly spaced, 1 to 16 (default 6).",
+        min: 1,
+        max: 16,
+      },
+      {
+        name: "inline",
+        type: "boolean",
+        required: false,
+        description:
+          "Return the contact sheet itself to an MCP client when it is 1 MiB or less (default true).",
+      },
+    ],
   },
 } as const;

@@ -20,6 +20,7 @@ An agent can read the same information live: `app.guide` (MCP `terax_inspect gui
 | Spaces | Spaces menu, Cmd/Ctrl+Shift+S | `space.*`, `tab.moveToSpace` | `terax_manage_tabs`, `terax_inspect.list_spaces` | `terax_call` | covered |
 | Terminals | tab bar, panes | `terminal.*` | `terax_terminals`, `terax_inspect` | `terax_call`, `terax_run` | covered |
 | Editor, Markdown, file open | explorer, Cmd/Ctrl+E | `tab.openFile`, `tab.setPinned`, `palette.run editor.undo/redo` | `terax_open_view.open_file` | `terax_call` | covered |
+| Media files: play video, audio, images and PDF in a viewer tab; an agent sees a video's metadata, frames and contact sheet | explorer, terminal file links | `tab.openFile`, `media.inspect` | `terax_open_view.open_file`, `terax_inspect.inspect_media` | `terax_call` | added (`media.inspect`) |
 | Web preview | Cmd/Ctrl+Shift+O | `preview.open` | `terax_open_view.open_preview` | `terax_call` | covered |
 | Mermaid tabs | selection menu, palette | `mermaid.open`, `mermaid.update` | `terax_open_view` | `terax_call` | covered |
 | GraphX documents (JSON) | palette New GraphX diagram | `graphx.open/read/update/place` | `terax_open_view`, `terax_inspect.read_graphx` | `terax_call` | covered |
@@ -143,6 +144,7 @@ Every shortcut of `src/modules/shortcuts/shortcuts.ts` (default bindings, Cmd on
 | `app.quit` | approve (stops every agent and terminal in Terax) | `terax_manage_tabs.quit_app` |
 | `chat.send` | approve, shell-capable (`terax_run` in Pi) | `terax_chat.send_chat_message` |
 | `chat.new`, `chat.switch`, `chat.stop`, `chat.configure` | act | `terax_chat.new_chat`, `switch_chat`, `stop_chat`, `configure_chat` |
+| `media.inspect` | read (video and audio extensions only, secret paths refused; frames written only to the private app cache) | `terax_inspect.inspect_media` |
 
 `palette.run` is `act`, so it never runs an entry that does what an approval-gated command does: such entries name that command (`tab.close`, `space.create`) and the call is refused with the pointer. `paletteAccess.test.ts` checks that no runnable entry shares an id with an `approve` command. `chat.send` is listed with the shell-capable commands because the Terax AI agent it wakes has a shell of its own: a Pi posture without a shell cannot reach it.
 

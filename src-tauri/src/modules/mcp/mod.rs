@@ -32,7 +32,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const BRIDGE_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_WAIT_MS: u64 = 30_000;
 const DISCOVERY_FILE: &str = "pi-bridge.json";
-/// A command result may name a PNG it wrote for the client to see inline.
+/// A command result may name an image it wrote for the client to see inline.
 pub const INLINE_IMAGE_KEY: &str = "mcpImage";
 pub const MAX_INLINE_IMAGE_BYTES: u64 = 1024 * 1024;
 
@@ -102,11 +102,18 @@ impl BridgeError {
 pub trait Bridge {
     fn call(&self, command: &str, payload: Value) -> Result<Value, BridgeError>;
     fn status(&self) -> Value;
-    /// Base64 of a small PNG the running instance exported, for an MCP image
-    /// block. Only files in its own export directory qualify.
-    fn inline_image(&self, _path: &str) -> Result<String, String> {
+    /// A small image the running instance made, for an MCP image block. Only
+    /// PNG drawing exports and video contact sheets in its own cache qualify.
+    fn inline_image(&self, _path: &str) -> Result<InlineImage, String> {
         Err("Inline images are not available here".into())
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InlineImage {
+    /// Base64 of the file.
+    pub data: String,
+    pub mime_type: &'static str,
 }
 
 /// Reads an exported PNG for an inline image: it must sit in `dir` itself,
@@ -189,15 +196,27 @@ impl Bridge for TcpBridge {
         parse_bridge_response(&line)
     }
 
-    fn inline_image(&self, path: &str) -> Result<String, String> {
+    fn inline_image(&self, path: &str) -> Result<InlineImage, String> {
         use base64::Engine;
         let root = self
             .discovery
             .parent()
             .ok_or_else(|| "No export directory".to_string())?;
-        let dir = crate::modules::sketch_export::export_dir_in(root);
-        let bytes = read_inline_png(&dir, path)?;
-        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+        let sheets = crate::modules::media::media_dir_in(root);
+        let in_sheets = Path::new(path).parent().is_some_and(|parent| {
+            std::fs::canonicalize(parent).ok() == std::fs::canonicalize(&sheets).ok()
+        });
+        let (bytes, mime_type) = if in_sheets {
+            let bytes = crate::modules::media::read_inline_sheet(&sheets, path, MAX_INLINE_IMAGE_BYTES)?;
+            (bytes, "image/jpeg")
+        } else {
+            let dir = crate::modules::sketch_export::export_dir_in(root);
+            (read_inline_png(&dir, path)?, "image/png")
+        };
+        Ok(InlineImage {
+            data: base64::engine::general_purpose::STANDARD.encode(bytes),
+            mime_type,
+        })
     }
 
     fn status(&self) -> Value {
@@ -254,7 +273,7 @@ fn tool_success(value: Value) -> Value {
     })
 }
 
-/// A successful result, with the PNG it names shown inline when it qualifies.
+/// A successful result, with the image it names shown inline when it qualifies.
 fn tool_success_with_image(mut value: Value, bridge: &dyn Bridge) -> Value {
     let requested = value
         .as_object_mut()
@@ -263,11 +282,11 @@ fn tool_success_with_image(mut value: Value, bridge: &dyn Bridge) -> Value {
         return tool_success(value);
     };
     match bridge.inline_image(path) {
-        Ok(data) => {
+        Ok(image) => {
             value["inline"] = Value::Bool(true);
             let mut result = tool_success(value);
             if let Some(content) = result["content"].as_array_mut() {
-                content.push(json!({ "type": "image", "data": data, "mimeType": "image/png" }));
+                content.push(json!({ "type": "image", "data": image.data, "mimeType": image.mime_type }));
             }
             result
         }
