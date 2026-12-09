@@ -596,6 +596,7 @@ pub fn run() {
             agent_cli::agent_cli_kill,
             agent_cli::agent_cli_pi_defaults,
             agent_cli::agent_cli_agy_permissions,
+            agent_cli::agent_cli_fingerprint,
             mcp::config::mcp_server_command,
             mcp::config::mcp_status,
             mcp::config::mcp_configure,
