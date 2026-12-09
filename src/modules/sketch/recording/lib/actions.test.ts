@@ -220,8 +220,34 @@ describe("appendActions", () => {
         changes: ["text"],
       },
     ]);
+    // Logged when the drawing started; the burst ran until the label was typed.
     expect(log.actions).toEqual([
-      { t: 1500, kind: "added", id: "a", type: "rectangle", label: "Queue" },
+      {
+        t: 100,
+        until: 1500,
+        kind: "added",
+        id: "a",
+        type: "rectangle",
+        label: "Queue",
+      },
+    ]);
+  });
+
+  it("keeps a restyle right after adding as its own step", () => {
+    const log: ActionLog = { actions: [], dropped: 0 };
+    appendActions(log, [{ t: 100, kind: "added", id: "a", type: "rectangle" }]);
+    appendActions(log, [
+      {
+        t: 900,
+        kind: "changed",
+        id: "a",
+        type: "rectangle",
+        changes: ["fill color"],
+      },
+    ]);
+    expect(log.actions.map(describeAction)).toEqual([
+      "Added rectangle",
+      "Changed rectangle: fill color",
     ]);
   });
 

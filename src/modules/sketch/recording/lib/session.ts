@@ -125,6 +125,30 @@ function signatureOf(
   ].join(":");
 }
 
+/** Excalidraw's own font families (Latin faces), as it registers them. */
+const DRAWING_FONTS = [
+  "Excalifont",
+  "Nunito",
+  "Lilita One",
+  "Comic Shanns",
+  "Liberation Sans",
+  "Virgil",
+  "Cascadia",
+];
+
+/**
+ * Loads the drawing fonts up front. Excalidraw loads a font when text first
+ * uses it and shows a fallback meanwhile, so text added while recording
+ * could otherwise sit in the fallback font across several frames.
+ */
+function preloadDrawingFonts(): void {
+  if (typeof document === "undefined" || !document.fonts) return;
+  for (const family of DRAWING_FONTS)
+    void document.fonts
+      .load(`20px "${family}"`, "AaBb09")
+      .catch(() => undefined);
+}
+
 function microphoneNote(error: unknown): string {
   if (
     error instanceof DOMException &&
@@ -202,6 +226,7 @@ export class RecordingSession {
       await discardRecording(folder.id).catch(() => undefined);
       throw error;
     }
+    preloadDrawingFonts();
     session.listen();
     session.poke();
     session.openMicrophone();

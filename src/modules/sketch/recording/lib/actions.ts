@@ -24,6 +24,8 @@ export type SceneAction = {
   labels?: string[];
   /** For `view`: the zoom after the change, in percent. */
   zoom?: number;
+  /** A burst folded into this entry went on until then. */
+  until?: number;
 };
 
 export type ActionLog = {
@@ -91,6 +93,8 @@ const WATCHED: readonly (readonly [keyof SceneElement, string])[] = [
 ];
 
 const GEOMETRY = new Set(["moved", "resized", "shape", "rotated"]);
+/** What making an element changes on it: these fold into its "added" entry. */
+const CREATION = new Set(["moved", "resized", "shape", "text"]);
 
 function typeWord(type: string): string {
   return TYPE_WORDS[type] ?? type;
@@ -321,18 +325,18 @@ function mergeInto(
   windowMs: number,
 ): boolean {
   const last = actions[actions.length - 1];
-  if (!last || action.t - last.t > windowMs) return false;
+  if (!last || action.t - (last.until ?? last.t) > windowMs) return false;
   if (action.kind === "view" && last.kind === "view") {
-    last.t = action.t;
+    last.until = action.t;
     last.zoom = action.zoom;
     return true;
   }
   if (!action.id || last.id !== action.id || action.count || last.count)
     return false;
-  if (
-    action.kind === "changed" &&
-    (last.kind === "added" || last.kind === "changed")
-  ) {
+  const drawing =
+    last.kind === "added" &&
+    action.changes?.every((word) => CREATION.has(word));
+  if (action.kind === "changed" && (drawing || last.kind === "changed")) {
     // Drawing a shape, or typing its text, reads as one step.
     if (last.kind === "changed")
       last.changes = unique([
@@ -341,7 +345,7 @@ function mergeInto(
       ]);
     if (action.label) last.label = action.label;
     else if (action.changes?.includes("text")) delete last.label;
-    last.t = action.t;
+    last.until = action.t;
     return true;
   }
   if (action.kind === "deleted" && last.kind === "added") {
