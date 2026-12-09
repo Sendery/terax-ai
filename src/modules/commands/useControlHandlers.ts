@@ -25,7 +25,10 @@ import {
 import type { AppCommandHandlers } from "./lib/appCommands";
 import type { WorkspaceCommandHandlers } from "./lib/workspaceCommands";
 import type { ControlHandlers } from "./lib/controlCommands";
+import { createSessionCommands } from "./lib/sessionControl";
 import { createTerminalControl } from "./lib/terminalControl";
+
+const sessionHandlers = createSessionCommands();
 
 type Params = {
   workspaceHandlers: WorkspaceCommandHandlers;
@@ -157,6 +160,7 @@ export function useControlHandlers(params: Params): ControlHandlers {
       ...terminals,
       ...workspaceHandlers,
       ...appHandlers,
+      ...sessionHandlers,
       openGitComparison,
       listSpaces: () => {
         const { spaces, activeId } = useSpaces.getState();

@@ -6,6 +6,7 @@ import {
 } from "@/modules/tts/lib/engines";
 import { describe, expect, it, vi } from "vitest";
 import { APP_COMMAND_IDS, type AppCommandHandlers } from "./appCommands";
+import { SESSION_COMMAND_IDS, type SessionCommandHandlers } from "./sessionCommands";
 import {
   COMMAND_IDS,
   type CommandHandlers,
@@ -18,8 +19,8 @@ import {
 
 function appHandlers() {
   return Object.fromEntries(
-    APP_COMMAND_IDS.map((id) => [id, vi.fn(() => ({}))]),
-  ) as unknown as AppCommandHandlers;
+    [...APP_COMMAND_IDS, ...SESSION_COMMAND_IDS].map((id) => [id, vi.fn(() => ({}))]),
+  ) as unknown as AppCommandHandlers & SessionCommandHandlers;
 }
 
 function handlers(): CommandHandlers {
@@ -884,6 +885,9 @@ describe("command registry", () => {
       "chat.switch",
       "chat.stop",
       "chat.configure",
+      "session.status",
+      "session.save",
+      "app.quit",
     ]);
     expect(PI_ALLOWED_COMMAND_IDS).not.toContain("ai.diff.approve");
   });

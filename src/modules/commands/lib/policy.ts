@@ -162,6 +162,9 @@ export const COMMAND_POLICY: Record<CommandId, CommandPolicy> = {
   "chat.switch": "act",
   "chat.stop": "act",
   "chat.configure": "act",
+  "session.status": "read",
+  "session.save": "act",
+  "app.quit": "approve",
 };
 
 /**

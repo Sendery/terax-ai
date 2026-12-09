@@ -141,6 +141,9 @@ export const TERAX_COMMAND_IDS = [
   "chat.switch",
   "chat.stop",
   "chat.configure",
+  "session.status",
+  "session.save",
+  "app.quit",
 ] as const;
 
 export type TeraxCommandId = (typeof TERAX_COMMAND_IDS)[number];

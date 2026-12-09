@@ -279,6 +279,12 @@ export const AREAS: readonly Area[] = [
       "Ripgrep content search under a root; secret paths are never returned.",
     commands: ["search.content"],
   },
+  {
+    name: "Session",
+    summary:
+      "Spaces, tabs, panes and agent sessions are saved on every change, verified, and kept in backups; a relaunch, a crash or an update restores them. Agents read how and what, save now, or quit and relaunch after saving.",
+    commands: ["session.status", "session.save", "app.quit"],
+  },
 ];
 
 type Recipe = { task: string; steps: string; commands: readonly CommandId[] };
