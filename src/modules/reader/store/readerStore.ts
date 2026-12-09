@@ -109,6 +109,12 @@ type ReaderStore = {
    * library pick resumes paused, ready for Space or Return.
    */
   focusPlay: string | null;
+  /**
+   * A reading shown in place inside another view (a chat reply) with its
+   * own controls on screen, so the floating controls stay away as they do
+   * for a Reader tab on screen.
+   */
+  inlineDocId: string | null;
   exports: Record<string, ExportOutcome>;
   setExport: (docId: string, outcome: ExportOutcome) => void;
   putDoc: (entry: DocEntry) => void;
@@ -118,6 +124,7 @@ type ReaderStore = {
   setFloating: (floating: boolean) => void;
   setFollowOrigin: (followOrigin: boolean) => void;
   requestFocusPlay: (docId: string | null) => void;
+  setInlineDocId: (docId: string | null) => void;
 };
 
 export const useReaderStore = create<ReaderStore>((set) => ({
@@ -126,6 +133,7 @@ export const useReaderStore = create<ReaderStore>((set) => ({
   floating: readFlag(FLOATING_KEY, false),
   followOrigin: readFlag(FOLLOW_ORIGIN_KEY, true),
   focusPlay: null,
+  inlineDocId: null,
   exports: {},
   setExport: (docId, outcome) =>
     set((s) => ({ exports: { ...s.exports, [docId]: outcome } })),
@@ -153,4 +161,5 @@ export const useReaderStore = create<ReaderStore>((set) => ({
     set({ followOrigin });
   },
   requestFocusPlay: (focusPlay) => set({ focusPlay }),
+  setInlineDocId: (inlineDocId) => set({ inlineDocId }),
 }));

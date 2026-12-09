@@ -106,6 +106,22 @@ When you switch to another tab, the reading goes on and the floating controls fo
 
 A Reader tab's header has the same book button, and **Dock here**, which moves the reading back into the panel of the tab it was made in (or the last tab you worked in) and closes the Reader tab. Playback goes on.
 
+## Reading a Terax AI reply in place
+
+**Read here** at the end of a finished reply in the Terax AI chat reads that reply where it is. The reply keeps its Markdown (headings, lists, links, tables, code) and the reading is painted over it with the Reader's tones: what was read steps back, what is ahead is dimmed, the sentence being read is lit and the word being spoken is marked, underlined while paused. Code blocks and diagrams, which the Reader skips, are dimmed while the reply is read. The text stays selectable and copyable.
+
+The button gives way to the Reader panel's controls: sentence and 10 second steps, play or pause, the time, the position bar, speed, voice, cut points and export, plus a button to stop. While they are on screen the floating controls stay away, as they do for a Reader panel on screen.
+
+As in the Reader, clicking a word plays from it and Alt+click moves the reading point there without playing; a drag that selects text is a selection, not a click, and a click on a link still opens it. While it sounds the chat follows the reading point; scrolling the chat yourself stops that until you press the target button in the controls or click a word.
+
+Right-click a selection in a reply and choose **Read here** (or **Read here with**) to read only that part the same way. A reply also shows its reading when the reading was started elsewhere, by an agent with `chat.readResponse` for example, because a reply is matched to the reading made from its text.
+
+Stopping the reading returns the reply to normal. When it ends, the reply keeps the finished reading on screen, as the Reader does, until you stop it or another reading starts.
+
+The paint uses the webview's CSS Custom Highlight API, which leaves the reply's elements untouched. A webview without it, or a reply whose rendered text does not match the reading well enough, shows the Reader's own text in place of the reply while it is read (a selection keeps the reply and shows only the controls).
+
+The phone page is unchanged: its **Read here** plays the reply on the phone without highlighting, and **Open in the Reader** gives the highlighted reading there.
+
 ## Readings
 
 The book button lists every reading made so far, newest first, with the tab it was made in, its size, its progress and when it was last read. Click one to go back to it, at the point where it stopped.

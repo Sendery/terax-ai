@@ -31,10 +31,11 @@ export function ReaderMiniPlayer({ visibleDocId, onOpenDoc }: Props) {
   const playback = useReaderStore((s) => s.playback);
   const floating = useReaderStore((s) => s.floating);
   const setFloating = useReaderStore((s) => s.setFloating);
+  const inlineDocId = useReaderStore((s) => s.inlineDocId);
   const docId = playback.docId ?? (floating ? visibleDocId : null);
   const entry = useReaderStore((s) => (docId ? s.docs[docId] : undefined));
   if (!docId || !entry) return null;
-  const onScreen = docId === visibleDocId;
+  const onScreen = docId === visibleDocId || docId === inlineDocId;
   const live = playback.docId === docId;
   const sounding =
     live &&

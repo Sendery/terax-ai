@@ -759,9 +759,11 @@ const RenderedPart = memo(function RenderedPart({
 }) {
   if (part.type === "text") {
     return (
-      <AiMessageResponse streaming={streaming}>
-        {(part as unknown as { text: string }).text}
-      </AiMessageResponse>
+      <div data-response-text="">
+        <AiMessageResponse streaming={streaming}>
+          {(part as unknown as { text: string }).text}
+        </AiMessageResponse>
+      </div>
     );
   }
 
