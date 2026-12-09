@@ -198,7 +198,16 @@ corresponding action with flat arguments.
 | `git.push` | `terax_source_control` | `push_git_commits` | `repoRoot` |
 
 `app.snapshot` reports linked tab pairs with left and right IDs and the left
-pane width (20 to 80 percent). Agent Flow opens in a `tab` by default; pass
+pane width (20 to 80 percent). `tab.openFile`, `preview.open`, `mermaid.open`,
+`graphx.open`, `graphx.convert` and `sketch.open` take `open` (`beside`, `tab`
+or `ask`) and `callerPtyId`. Without `open`, videos, audio, diagrams and
+drawings follow the user's setting (beside by default) and anything else opens
+a tab. `beside` links the view to the tab of the terminal the call comes from,
+else the tab on screen, taking the place of a side view it already has but
+never of a terminal; GraphX docks beside the terminal instead. The extension
+and the MCP server fill `callerPtyId` from `TERAX_PTY_ID`, so a view Pi opens
+goes beside Pi's own tab. The result's `display` says where the view went and,
+in `note`, why it could not go beside. Agent Flow opens in a `tab` by default; pass
 `window` to detach it. Scope is `active` or `all`, and omitting the IDs clears
 the source filter. Replay supports `play`, `pause`, `live` and `seek`; timestamps
 are Unix milliseconds. Private terminals stay outside linked tabs, Agent Flow

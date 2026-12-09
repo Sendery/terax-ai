@@ -1,3 +1,6 @@
+import { CALLER_PTY_PARAM, OPEN_LAYOUT_PARAM } from "./openLayoutParams";
+import type { OpenPlacementArgs } from "./registry";
+
 /**
  * Commands that reach the rest of the app: the manual of the whole app, the
  * command palette and keyboard shortcuts, Excalidraw drawings, GraphX
@@ -92,7 +95,7 @@ export type AppCommandPayloads = {
   "palette.run": { id: string };
   "sketch.list": undefined;
   "sketch.read": { sketchId: string; format?: SketchFormat };
-  "sketch.open": { title?: string; source?: string };
+  "sketch.open": { title?: string; source?: string } & OpenPlacementArgs;
   "sketch.import": { sketchId: string; source: string };
   "sketch.convert": { sketchId: string; to: SketchFormat };
   "sketch.detach": { sketchId: string; dock?: boolean };
@@ -118,7 +121,7 @@ export type AppCommandPayloads = {
     text: string;
     title?: string;
     graphId?: string;
-  };
+  } & OpenPlacementArgs;
   "graphx.applyText": {
     graphId: string;
     documentId: string;
@@ -341,6 +344,8 @@ export const APP_COMMAND_SPECS = {
         typed: true,
       },
       { ...DIAGRAM_SOURCE, required: false },
+      OPEN_LAYOUT_PARAM,
+      CALLER_PTY_PARAM,
     ],
   },
   "sketch.import": {
@@ -544,6 +549,8 @@ export const APP_COMMAND_SPECS = {
         nonEmpty: true,
         typed: true,
       },
+      OPEN_LAYOUT_PARAM,
+      CALLER_PTY_PARAM,
     ],
   },
   "graphx.applyText": {

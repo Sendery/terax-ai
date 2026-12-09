@@ -1,4 +1,5 @@
 import { clampScrollback, TERMINAL_SCROLLBACK_DEFAULT } from "@/modules/settings/terminalScrollback";
+import { isOpenLayout, type OpenLayout } from "@/modules/tabs/lib/openBeside";
 export {
   TERMINAL_SCROLLBACK_DEFAULT, TERMINAL_SCROLLBACK_MIN,
   TERMINAL_SCROLLBACK_MAX, TERMINAL_SCROLLBACK_PRESETS,
@@ -240,6 +241,8 @@ export type Preferences = {
   agentNotifications: boolean;
   /** What to do with the agent sessions that were live at the last shutdown. */
   restoreAgentSessions: AgentSessionRestorePolicy;
+  /** Where videos, audio and diagrams an agent opens appear when it does not say. */
+  openViewLayout: OpenLayout;
   shortcuts: Record<ShortcutId, KeyBinding[]>;
   editorAutoSave: boolean;
   editorAutoSaveDelay: number;
@@ -416,6 +419,7 @@ function coerceRestorePolicy(value: unknown): AgentSessionRestorePolicy {
     : DEFAULT_PREFERENCES.restoreAgentSessions;
 }
 const KEY_SHORTCUTS = "shortcuts";
+const KEY_OPEN_VIEW_LAYOUT = "openViewLayout";
 const KEY_EDITOR_AUTO_SAVE = "editorAutoSave";
 const KEY_EDITOR_AUTO_SAVE_DELAY = "editorAutoSaveDelay";
 
@@ -496,6 +500,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   zoomLevel: 1.0,
   agentNotifications: true,
   restoreAgentSessions: "ask",
+  openViewLayout: "beside",
   shortcuts: {} as Record<ShortcutId, KeyBinding[]>,
   editorAutoSave: false,
   editorAutoSaveDelay: 1000,
@@ -698,6 +703,7 @@ export async function loadPreferences(): Promise<Preferences> {
     restoreAgentSessions: coerceRestorePolicy(
       get<unknown>(KEY_RESTORE_AGENT_SESSIONS),
     ),
+    openViewLayout: coerceOpenViewLayout(get<unknown>(KEY_OPEN_VIEW_LAYOUT)),
     shortcuts:
       (migrateShortcutOverrides(
         get<Record<string, KeyBinding[]>>(KEY_SHORTCUTS),
@@ -795,6 +801,14 @@ export async function setRestoreAgentSessions(
   value: AgentSessionRestorePolicy,
 ): Promise<void> {
   await writePref(KEY_RESTORE_AGENT_SESSIONS, value);
+}
+
+export function coerceOpenViewLayout(value: unknown): OpenLayout {
+  return isOpenLayout(value) ? value : DEFAULT_PREFERENCES.openViewLayout;
+}
+
+export async function setOpenViewLayout(value: OpenLayout): Promise<void> {
+  await writePref(KEY_OPEN_VIEW_LAYOUT, value);
 }
 
 export async function setUpdateChannel(value: UpdateChannel): Promise<void> {
@@ -1187,6 +1201,7 @@ export async function onPreferencesChange(
     [KEY_ZOOM_LEVEL]: "zoomLevel",
     [KEY_AGENT_NOTIFICATIONS]: "agentNotifications",
     [KEY_RESTORE_AGENT_SESSIONS]: "restoreAgentSessions",
+    [KEY_OPEN_VIEW_LAYOUT]: "openViewLayout",
     [KEY_SHORTCUTS]: "shortcuts",
     [KEY_EDITOR_AUTO_SAVE]: "editorAutoSave",
     [KEY_EDITOR_AUTO_SAVE_DELAY]: "editorAutoSaveDelay",

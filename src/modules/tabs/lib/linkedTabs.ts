@@ -22,7 +22,8 @@ export function parseTabLink(value: unknown): TabLink | undefined {
 
 export function canLinkTab(tab: Tab): boolean {
   return tab.kind === "terminal" ? !tab.private
-    : tab.kind === "editor" || tab.kind === "markdown" || tab.kind === "preview";
+    : tab.kind === "editor" || tab.kind === "markdown" || tab.kind === "preview" ||
+      tab.kind === "mermaid" || tab.kind === "sketch";
 }
 
 export function indexLinkedTabs(tabs: readonly Tab[]): Map<number, LinkedTabs> {

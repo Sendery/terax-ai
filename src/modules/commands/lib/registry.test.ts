@@ -242,7 +242,63 @@ describe("mermaid.open", () => {
         type: "string",
         required: false,
       }),
+      expect.objectContaining({
+        name: "open",
+        type: "enum",
+        required: false,
+        values: ["beside", "tab", "ask"],
+      }),
+      expect.objectContaining({
+        name: "callerPtyId",
+        type: "integer",
+        required: false,
+      }),
     ]);
+  });
+});
+
+describe("where opened views go", () => {
+  const opens = [
+    ["tab.openFile", { path: "/work/clip.mp4" }],
+    ["preview.open", { url: "http://localhost:5173/" }],
+    ["mermaid.open", { source: "flowchart LR\nA-->B" }],
+    ["graphx.open", { source: '{"title":"Map","nodes":[{"id":"a","label":"A"}],"edges":[]}' }],
+  ] as const;
+
+  it("passes open and callerPtyId through every command that opens a view", () => {
+    for (const [id, base] of opens) {
+      const result = validateCommandRequest({
+        id,
+        payload: { ...base, open: "beside", callerPtyId: 12 },
+      });
+      expect(result.ok, id).toBe(true);
+      if (result.ok)
+        expect(result.value.payload, id).toMatchObject({ open: "beside", callerPtyId: 12 });
+    }
+  });
+
+  it("leaves them out when the caller gives none, so the app's defaults apply", () => {
+    for (const [id, base] of opens) {
+      const result = validateCommandRequest({ id, payload: base });
+      expect(result.ok, id).toBe(true);
+      if (result.ok) {
+        expect(result.value.payload, id).not.toHaveProperty("open");
+        expect(result.value.payload, id).not.toHaveProperty("callerPtyId");
+      }
+    }
+  });
+
+  it("refuses an unknown place or a terminal id that is not a whole number", () => {
+    for (const [id, base] of opens) {
+      for (const bad of [
+        { open: "left" },
+        { open: true },
+        { callerPtyId: -1 },
+        { callerPtyId: 1.5 },
+        { callerPtyId: "3" },
+      ])
+        expect(validateCommandRequest({ id, payload: { ...base, ...bad } }).ok, `${id} ${JSON.stringify(bad)}`).toBe(false);
+    }
   });
 });
 

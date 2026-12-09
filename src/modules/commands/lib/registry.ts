@@ -16,6 +16,7 @@ import { isLoopbackPreviewUrl } from "@/modules/preview";
 import type { SettingsTab } from "@/modules/settings/openSettingsWindow";
 import type { SidebarViewId } from "@/modules/sidebar";
 import { isTabColor, TAB_COLORS, type TabColor } from "@/modules/tabs";
+import { isOpenLayout, type OpenLayout } from "@/modules/tabs/lib/openBeside";
 import { TASK_AGENTS, type TaskAgent } from "@/modules/tasks/lib/agents";
 import { parseScheduleSpec } from "@/modules/tasks/lib/spec";
 import {
@@ -62,6 +63,7 @@ import {
   isControlCommandId,
   validateControlPayload,
 } from "./controlCommands";
+import { CALLER_PTY_PARAM, OPEN_LAYOUT_PARAM } from "./openLayoutParams";
 import type { AppSnapshot } from "./snapshot";
 
 export const COMMAND_IDS = [
@@ -157,6 +159,9 @@ export type CommandResult<T = unknown> =
   | { ok: true; value: T }
   | { ok: false; error: CommandError };
 
+/** Where an opened view goes, and the terminal the call came from. */
+export type OpenPlacementArgs = { open?: OpenLayout; callerPtyId?: number };
+
 type BaseCommandPayloads = {
   "app.snapshot": undefined;
   "app.commands": undefined;
@@ -164,11 +169,11 @@ type BaseCommandPayloads = {
   "app.capture": CaptureRequest;
   "sidebar.show": { view?: SidebarViewId };
   "sidebar.hide": undefined;
-  "tab.openFile": { path: string; pin?: boolean };
-  "preview.open": { url: string; title?: string };
-  "mermaid.open": { source: string; title?: string };
+  "tab.openFile": { path: string; pin?: boolean } & OpenPlacementArgs;
+  "preview.open": { url: string; title?: string } & OpenPlacementArgs;
+  "mermaid.open": { source: string; title?: string } & OpenPlacementArgs;
   "mermaid.update": { tabId: number; source: string; title?: string };
-  "graphx.open": { source: string; graphId?: string };
+  "graphx.open": { source: string; graphId?: string } & OpenPlacementArgs;
   "graphx.read": { graphId: string };
   "graphx.update": {
     graphId: string;
@@ -538,6 +543,8 @@ const COMMAND_SCHEMAS: Record<CommandId, CommandSchema> = {
         required: false,
         description: "Pin the tab instead of opening it as a preview.",
       },
+      OPEN_LAYOUT_PARAM,
+      CALLER_PTY_PARAM,
     ],
   },
   "preview.open": {
@@ -559,6 +566,8 @@ const COMMAND_SCHEMAS: Record<CommandId, CommandSchema> = {
         required: false,
         type: "string",
       },
+      OPEN_LAYOUT_PARAM,
+      CALLER_PTY_PARAM,
     ],
   },
   "graphx.open": {
@@ -580,6 +589,8 @@ const COMMAND_SCHEMAS: Record<CommandId, CommandSchema> = {
         description:
           "Stable document key: starts with a letter, up to 64 letters/digits/_/-. Omit to allocate one.",
       },
+      OPEN_LAYOUT_PARAM,
+      CALLER_PTY_PARAM,
     ],
   },
   "graphx.read": {
@@ -667,6 +678,8 @@ const COMMAND_SCHEMAS: Record<CommandId, CommandSchema> = {
         required: false,
         description: "Optional tab title, limited to 80 characters.",
       },
+      OPEN_LAYOUT_PARAM,
+      CALLER_PTY_PARAM,
     ],
   },
   "mermaid.update": {
@@ -1660,6 +1673,27 @@ function validateOptionalBoolean(
   return invalidPayload(`${id} requires payload.${key} to be boolean`);
 }
 
+function validateOpenPlacement(
+  obj: Record<string, unknown>,
+  id: CommandId,
+): CommandResult<OpenPlacementArgs> {
+  const { open, callerPtyId } = obj;
+  if (open !== undefined && !isOpenLayout(open))
+    return invalidPayload(`${id} requires payload.open to be beside, tab or ask`);
+  if (
+    callerPtyId !== undefined &&
+    (!Number.isSafeInteger(callerPtyId) || (callerPtyId as number) < 0)
+  )
+    return invalidPayload(`${id} requires payload.callerPtyId to be a terminal id`);
+  return {
+    ok: true,
+    value: {
+      ...(open !== undefined && { open }),
+      ...(callerPtyId !== undefined && { callerPtyId: callerPtyId as number }),
+    },
+  };
+}
+
 function validateSidebarView(value: unknown): value is SidebarViewId {
   return (
     value === undefined || value === "explorer" || value === "source-control"
@@ -1777,9 +1811,14 @@ export function validateCommandRequest(
     if (!path.ok) return path;
     const pin = validateOptionalBoolean(obj.pin, id, "pin");
     if (!pin.ok) return pin;
+    const placement = validateOpenPlacement(obj, id);
+    if (!placement.ok) return placement;
     return {
       ok: true,
-      value: { id, payload: { path: path.value, pin: pin.value } },
+      value: {
+        id,
+        payload: { path: path.value, pin: pin.value, ...placement.value },
+      },
     };
   }
 
@@ -1793,9 +1832,14 @@ export function validateCommandRequest(
     }
     const title = validateOptionalString(obj.title, id, "title");
     if (!title.ok) return title;
+    const placement = validateOpenPlacement(obj, id);
+    if (!placement.ok) return placement;
     return {
       ok: true,
-      value: { id, payload: { url: obj.url, title: title.value } },
+      value: {
+        id,
+        payload: { url: obj.url, title: title.value, ...placement.value },
+      },
     };
   }
 
@@ -1839,7 +1883,9 @@ export function validateCommandRequest(
         error instanceof Error ? error.message : "Invalid GraphX JSON",
       );
     }
-    if (id === "graphx.open")
+    if (id === "graphx.open") {
+      const placement = validateOpenPlacement(obj, id);
+      if (!placement.ok) return placement;
       return {
         ok: true,
         value: {
@@ -1847,9 +1893,11 @@ export function validateCommandRequest(
           payload: {
             source: source.value,
             graphId: graphId as string | undefined,
+            ...placement.value,
           },
         },
       };
+    }
     if (!graphDocumentIdSchema.safeParse(obj.documentId).success)
       return invalidPayload(
         "GraphX update requires documentId from the current graphx.read",
@@ -1888,9 +1936,14 @@ export function validateCommandRequest(
         "mermaid.open requires payload.title to be at most 80 characters",
       );
     }
+    const placement = validateOpenPlacement(obj, id);
+    if (!placement.ok) return placement;
     return {
       ok: true,
-      value: { id, payload: { source: source.source, title } },
+      value: {
+        id,
+        payload: { source: source.source, title, ...placement.value },
+      },
     };
   }
 

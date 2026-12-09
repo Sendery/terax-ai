@@ -35,6 +35,7 @@ import {
 import { replaceMermaidTab } from "./mermaidTabMutation";
 import type { TabColor } from "./tabColors";
 import { cleanLinkedTabs, linkTabs, resizeLinkedTabs, type TabLink, unlinkTabs, warmActiveTabs } from "./linkedTabs";
+import { type BesidePlan, placeBeside } from "./openBeside";
 
 // Matches the renderer slot pool size — over this we'd evict an active leaf.
 export const MAX_PANES_PER_TAB = 4;
@@ -514,6 +515,13 @@ export function useTabs(initial?: Partial<TerminalTab>) {
   }, [setTabs]);
   const resizeTabPair = useCallback((key: string, percent: number) => {
     setTabs((current) => resizeLinkedTabs(current, key, percent));
+  }, [setTabs]);
+  /** Shows a view beside an anchor tab; `dryRun` only says whether it could. */
+  const placeTabBeside = useCallback((anchorId: number, viewId: number, dryRun = false): BesidePlan => {
+    const current = tabsRef.current;
+    const plan = placeBeside(current, anchorId, viewId, crypto.randomUUID());
+    if (!dryRun && plan.tabs !== current) setTabs(plan.tabs);
+    return plan;
   }, [setTabs]);
 
   const allocId = useCallback(() => nextIdRef.current++, []);
@@ -1642,6 +1650,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     linkTabPair,
     unlinkTabPair,
     resizeTabPair,
+    placeTabBeside,
     removeTabsForSpace,
     markBooted,
     setActiveSpaceForNewTabs,

@@ -107,6 +107,23 @@ pub trait Bridge {
     fn inline_image(&self, _path: &str) -> Result<InlineImage, String> {
         Err("Inline images are not available here".into())
     }
+    /// The Terax terminal this server runs under (`TERAX_PTY_ID`), so a view
+    /// an agent opens can go beside the agent's own tab.
+    fn caller_pty(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// The argument that names the terminal a call comes from.
+const CALLER_PTY_ARG: &str = "callerPtyId";
+
+/// `TERAX_PTY_ID` as Terax exports it: a plain decimal id.
+pub fn parse_caller_pty(value: Option<&str>) -> Option<u64> {
+    let value = value?.trim();
+    if value.is_empty() || value.len() > 19 || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -149,6 +166,7 @@ pub fn read_inline_png(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
 
 pub struct TcpBridge {
     discovery: PathBuf,
+    caller_pty: Option<u64>,
 }
 
 impl TcpBridge {
@@ -158,7 +176,11 @@ impl TcpBridge {
         let discovery = advertised
             .filter(|p| is_discovery_path(p))
             .or_else(|| crate::modules::pi::cache_file_path().ok())?;
-        Some(Self { discovery })
+        let pty = std::env::var(crate::modules::pty::shell_init::PTY_ID_ENV).ok();
+        Some(Self {
+            discovery,
+            caller_pty: parse_caller_pty(pty.as_deref()),
+        })
     }
 }
 
@@ -217,6 +239,10 @@ impl Bridge for TcpBridge {
             data: base64::engine::general_purpose::STANDARD.encode(bytes),
             mime_type,
         })
+    }
+
+    fn caller_pty(&self) -> Option<u64> {
+        self.caller_pty
     }
 
     fn status(&self) -> Value {
@@ -347,11 +373,16 @@ pub fn call_tool(tool: &SurfaceTool, arguments: &Map<String, Value>, bridge: &dy
 
     match (action.command.as_deref(), action.local.as_deref()) {
         (Some(command), _) => {
-            let payload: Map<String, Value> = arguments
+            let mut payload: Map<String, Value> = arguments
                 .iter()
                 .filter(|(k, _)| *k != "action")
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
+            if action.params.iter().any(|p| p == CALLER_PTY_ARG) && !payload.contains_key(CALLER_PTY_ARG) {
+                if let Some(pty) = bridge.caller_pty() {
+                    payload.insert(CALLER_PTY_ARG.into(), json!(pty));
+                }
+            }
             let payload = if payload.is_empty() {
                 Value::Null
             } else {

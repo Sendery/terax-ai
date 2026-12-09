@@ -170,7 +170,7 @@ export const AREAS: readonly Area[] = [
   {
     name: "Tabs and spaces",
     summary:
-      "Tabs live in spaces (named groups). Tabs can be renamed, coloured, pinned, reordered, moved, linked side by side.",
+      "Tabs live in spaces (named groups). Tabs can be renamed, coloured, pinned, reordered, moved, linked side by side (terminals, editors, Markdown, web previews, Mermaid diagrams and drawings).",
     commands: [
       "tab.focus",
       "tab.rename",
@@ -269,7 +269,7 @@ export const AREAS: readonly Area[] = [
   {
     name: "Media files",
     summary:
-      "Video, audio, images and PDF play in an editor tab. An agent sees a video through media.inspect: metadata, evenly spaced frames and a contact sheet (needs ffmpeg).",
+      "Video, audio, images and PDF play in an editor tab; video and audio open beside the agent's terminal by default. An agent sees a video through media.inspect: metadata, evenly spaced frames and a contact sheet (needs ffmpeg).",
     commands: ["tab.openFile", "media.inspect"],
   },
   {
@@ -407,8 +407,21 @@ export const RECIPES: readonly Recipe[] = [
   {
     task: "Show the user a video, or look at one yourself",
     steps:
-      "tab.openFile plays a video, audio file, image or PDF in a viewer tab. media.inspect returns a video's duration, codecs and frames, with a contact sheet image; read the frame paths to see more. A coding agent's own file preview (the Codex sidebar) and text reads cannot show video.",
+      "tab.openFile plays a video, audio file, image or PDF in a viewer, beside your terminal by default for video and audio. media.inspect returns a video's duration, codecs and frames, with a contact sheet image; read the frame paths to see more. A coding agent's own file preview (the Codex sidebar) and text reads cannot show video.",
     commands: ["tab.openFile", "media.inspect"],
+  },
+  {
+    task: "Show a video, audio file or diagram next to the conversation, or in a tab of its own",
+    steps:
+      "tab.openFile, preview.open, mermaid.open, graphx.open, graphx.convert and sketch.open take open: beside, tab or ask. Without it, videos, audio, diagrams and drawings follow the user's setting (beside by default) and anything else opens a tab. beside links the view to your own terminal's tab (callerPtyId, which the MCP server and the Pi extension fill in) or else to the tab on screen, taking the place of a side view it already has but never of a terminal; GraphX docks beside the terminal instead. Pass tab when the user wants it on its own or full size. When it is genuinely unclear, ask the user, or pass ask: it opens a tab and offers the user to move it beside with one click. Opening the same file, diagram or graph again focuses it where it is. The result's display says where it went (mode beside or tab) and, in note, why it could not go beside.",
+    commands: [
+      "tab.openFile",
+      "mermaid.open",
+      "graphx.open",
+      "sketch.open",
+      "tab.link",
+      "tab.unlink",
+    ],
   },
   {
     task: "Work on a paired remote desktop",

@@ -130,6 +130,13 @@ desktop says so. Nothing is edited from the phone: the drawing is edited on
 the desktop and its window, detached or not. A drawing opened from New tab
 shows here at once, empty until something is drawn on the desktop.
 
+Views agents open beside a tab on the desktop (a video, a diagram or a
+drawing linked side by side with the agent's terminal, or GraphX docked
+beside it) are still separate tabs, and the phone lists and shows them one at
+a time like any other. Side by side is a desktop layout the phone does not
+reproduce: its screen holds one view. A drawing the phone creates with New tab
+asks for `open: "tab"`, so it never lands beside the desktop's current tab.
+
 A tapped link to anything but the tunnel (http, https or mailto) opens in the
 phone's browser; the page stays where it was.
 

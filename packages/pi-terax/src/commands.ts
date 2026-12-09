@@ -178,6 +178,37 @@ export const TERAX_SHELL_COMMAND_IDS = [
 
 export type TeraxShellCommandId = (typeof TERAX_SHELL_COMMAND_IDS)[number];
 
+/**
+ * Commands that take `callerPtyId`, the Terax terminal a call comes from: the
+ * views they open go beside the tab Pi runs in. The extension fills it in
+ * from `TERAX_PTY_ID` unless the payload names one.
+ */
+export const TERAX_CALLER_PTY_COMMAND_IDS = [
+  "tab.openFile",
+  "preview.open",
+  "mermaid.open",
+  "graphx.open",
+  "graphx.convert",
+  "sketch.open",
+  "reader.open",
+] as const satisfies readonly TeraxCommandId[];
+
+export function withCallerPty(
+  command: string,
+  payload: unknown,
+  env: Readonly<Record<string, string | undefined>>,
+): unknown {
+  if (!(TERAX_CALLER_PTY_COMMAND_IDS as readonly string[]).includes(command))
+    return payload;
+  const raw = env.TERAX_PTY_ID?.trim();
+  if (!raw || !/^\d{1,15}$/.test(raw)) return payload;
+  const callerPtyId = Number(raw);
+  if (payload === undefined || payload === null) return { callerPtyId };
+  if (typeof payload !== "object" || Array.isArray(payload)) return payload;
+  if ("callerPtyId" in payload) return payload;
+  return { ...payload, callerPtyId };
+}
+
 const SHELL_ONLY_WITH_COMMAND: readonly string[] = [
   "terminal.open",
   "terminal.split",

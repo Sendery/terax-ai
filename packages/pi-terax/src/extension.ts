@@ -15,6 +15,7 @@ import {
   TERAX_SHELL_COMMAND_IDS,
   isTeraxShellCommandId,
   teraxCommandRunsShell,
+  withCallerPty,
 } from "./commands.js";
 import { TeraxClient } from "./client.js";
 import {
@@ -105,7 +106,11 @@ const callTool = defineTool({
         `Command ${params.command} executes shell input; call it through terax_run`,
       );
     }
-    const result = await callTerax(params.command, params.payload, signal);
+    const result = await callTerax(
+      params.command,
+      withCallerPty(params.command, params.payload, process.env),
+      signal,
+    );
     return textResult(JSON.stringify(result, null, 2), {
       command: params.command,
       result,
@@ -292,7 +297,11 @@ function createSpeakTool(dependencies: ExtensionDependencies) {
       const client = dependencies.createClient(discovery, signal);
       const result = await client.call(
         command,
-        Object.keys(payload).length > 0 ? payload : undefined,
+        withCallerPty(
+          command,
+          Object.keys(payload).length > 0 ? payload : undefined,
+          dependencies.hostEnv,
+        ),
       );
       return textResult(JSON.stringify(result, null, 2), { result });
     },

@@ -157,6 +157,7 @@ sending committed changes to the upstream remote.
 - GraphX from text: `graphx.convert` (Mermaid or PlantUML into a new GraphX tab that keeps the text) and `graphx.applyText` (revision-checked replace).
 - Themes: `theme.list`, `theme.set`. Remote access: `remote.status`, `remote.peers`, `remote.focusPeer`.
 - Media files: `tab.openFile` plays video, audio, images and PDF in a viewer tab; `media.inspect` returns a video's metadata, evenly spaced frames and a contact sheet (needs ffmpeg).
+- Where views open: `tab.openFile`, `preview.open`, `mermaid.open`, `graphx.open`, `graphx.convert` and `sketch.open` take `open` (`beside`, `tab` or `ask`). Videos, audio, diagrams and drawings open beside the terminal Pi runs in by default (a user setting); the extension adds `callerPtyId` from `TERAX_PTY_ID` so Terax knows which terminal that is.
 - Session: `session.status` (how tabs and agent sessions are saved and what this launch restored), `session.save` (save and verify now), `app.quit` (quit as Cmd-Q does after saving, or relaunch with `relaunch: true`; asks first).
 - Terax AI chat: `chat.state`, `chat.new`, `chat.switch`, `chat.stop`, `chat.configure` through `terax_call`; `chat.send` through `terax_run`.
 

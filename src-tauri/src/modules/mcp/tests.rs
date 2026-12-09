@@ -7,6 +7,7 @@ use std::cell::RefCell;
 struct FakeBridge {
     calls: RefCell<Vec<(String, Value)>>,
     reply: Result<Value, BridgeError>,
+    pty: Option<u64>,
 }
 
 impl FakeBridge {
@@ -14,6 +15,7 @@ impl FakeBridge {
         Self {
             calls: RefCell::new(Vec::new()),
             reply: Ok(value),
+            pty: None,
         }
     }
 
@@ -21,6 +23,14 @@ impl FakeBridge {
         Self {
             calls: RefCell::new(Vec::new()),
             reply: Err(BridgeError::new(code, message)),
+            pty: None,
+        }
+    }
+
+    fn in_terminal(pty: u64) -> Self {
+        Self {
+            pty: Some(pty),
+            ..Self::ok(json!({ "opened": true }))
         }
     }
 }
@@ -33,6 +43,10 @@ impl Bridge for FakeBridge {
 
     fn status(&self) -> Value {
         json!({ "running": true })
+    }
+
+    fn caller_pty(&self) -> Option<u64> {
+        self.pty
     }
 
     fn inline_image(&self, path: &str) -> Result<InlineImage, String> {
@@ -166,6 +180,42 @@ fn a_grouped_action_reaches_its_registry_command_with_only_its_arguments() {
             json!({ "tabId": 4, "title": "API" })
         )
     );
+}
+
+#[test]
+fn views_opened_from_a_terax_terminal_name_that_terminal() {
+    let bridge = FakeBridge::in_terminal(42);
+    call(
+        &bridge,
+        "terax_open_view",
+        json!({ "action": "open_file", "path": "/tmp/clip.mp4", "open": "beside" }),
+    );
+    call(
+        &bridge,
+        "terax_open_view",
+        json!({ "action": "open_mermaid", "source": "flowchart LR\nA-->B", "callerPtyId": 7 }),
+    );
+    call(&bridge, "terax_manage_tabs", json!({ "action": "rename_tab", "tabId": 4, "title": "API" }));
+    let calls = bridge.calls.borrow();
+    assert_eq!(
+        calls[0],
+        (
+            "tab.openFile".to_string(),
+            json!({ "path": "/tmp/clip.mp4", "open": "beside", "callerPtyId": 42 })
+        )
+    );
+    assert_eq!(calls[1].1["callerPtyId"], json!(7), "an explicit terminal wins");
+    assert!(calls[2].1.get("callerPtyId").is_none(), "only actions that take it get it");
+}
+
+#[test]
+fn caller_pty_ids_are_plain_decimal_numbers() {
+    assert_eq!(parse_caller_pty(Some("17")), Some(17));
+    assert_eq!(parse_caller_pty(Some(" 17\n")), Some(17));
+    for bad in ["", "-1", "1e3", "0x10", "12a", "99999999999999999999"] {
+        assert_eq!(parse_caller_pty(Some(bad)), None, "{bad}");
+    }
+    assert_eq!(parse_caller_pty(None), None);
 }
 
 #[test]

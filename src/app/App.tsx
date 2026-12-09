@@ -31,6 +31,8 @@ import {
   useAgentStore,
 } from "@/modules/agents";
 import { indexLinkedTabs } from "@/modules/tabs/lib/linkedTabs";
+import { useViewPlacement } from "@/app/hooks/useViewPlacement";
+import { mediaPreviewKind } from "@/modules/media";
 import { captureSurface } from "@/modules/capture";
 import {
   AgentRunBridge,
@@ -313,6 +315,7 @@ export default function App() {
     linkTabPair,
     unlinkTabPair,
     resizeTabPair,
+    placeTabBeside,
     removeTabsForSpace,
     markBooted,
     setActiveSpaceForNewTabs,
@@ -366,6 +369,16 @@ export default function App() {
   // (e.g. cdInNewTab) read the latest pane state instead of a stale closure.
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  // The tab of the terminal a command came from (TERAX_PTY_ID), while open.
+  const tabOfPty = useCallback((ptyId: number) => {
+    const leaf = leafIdForPty(ptyId);
+    if (leaf === null) return null;
+    return (
+      tabsRef.current.find(
+        (t) => t.kind === "terminal" && leafIds(t.paneTree).includes(leaf),
+      )?.id ?? null
+    );
+  }, []);
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
   const graphTerminalFocus = useRef<ReadonlyMap<string, number>>(new Map());
@@ -1170,6 +1183,15 @@ export default function App() {
     },
     [setGraphPlacement, warmTab, setActiveId],
   );
+  const { viewPlacer, graphPlacer } = useViewPlacement({
+    tabsRef,
+    activeIdRef,
+    setActiveId,
+    tabOfPty,
+    placeTabBeside,
+    setGraphPlacement,
+    moveTabToSpace,
+  });
 
   /** The selection actions every text view's right-click menu offers. */
   const selectionMenuActions = useMemo(
@@ -2317,15 +2339,7 @@ export default function App() {
       showLibrary: showReaderLibrary,
       closeDock: closeReaderDock,
       forgetDeleted: forgetDeletedReadings,
-      tabOfPty: (ptyId: number) => {
-        const leaf = leafIdForPty(ptyId);
-        if (leaf === null) return null;
-        return (
-          tabsRef.current.find(
-            (t) => t.kind === "terminal" && leafIds(t.paneTree).includes(leaf),
-          )?.id ?? null
-        );
-      },
+      tabOfPty,
     }),
     [
       dockReading,
@@ -2333,6 +2347,7 @@ export default function App() {
       showReaderLibrary,
       closeReaderDock,
       forgetDeletedReadings,
+      tabOfPty,
     ],
   );
 
@@ -2611,13 +2626,14 @@ export default function App() {
           if (!checked.ok) throw { code: "command_failed", message: checked.message };
           return newMermaidTab(checked.source, title);
         },
-        openGraph: (source, graphId, origin) => {
+        placeView: viewPlacer,
+        // Without placement arguments a graph opens in its tab, as the
+        // drawing menus that call this expect.
+        openGraph: (source, graphId, origin, args) => {
+          const placer = graphPlacer(args ?? { open: "tab" });
           const opened = openGraph(source, graphId, origin);
-          useSpaces.getState().setActive(opened.tab.spaceId);
           warmTab(opened.tab.id);
-          activeIdRef.current = opened.tab.id;
-          setActiveId(opened.tab.id);
-          return opened;
+          return { ...opened, display: placer.show(opened.tab) };
         },
         updateGraph,
         readGraph,
@@ -2632,6 +2648,8 @@ export default function App() {
       warmTab,
       updateGraph,
       readGraph,
+      viewPlacer,
+      graphPlacer,
     ],
   );
 
@@ -2727,11 +2745,23 @@ export default function App() {
         hideSidebar();
         return { visible: false };
       },
-      openFile: ({ path, pin }) => {
-        handleOpenFile(path, pin);
-        return { opened: true };
+      openFile: ({ path, pin, open, callerPtyId }) => {
+        const kind = mediaPreviewKind(path);
+        const placer = viewPlacer(
+          kind === "video" || kind === "audio" ? "media" : "other",
+          { open, callerPtyId },
+        );
+        // A view going beside is pinned, so it never takes the preview slot
+        // (which may be the very tab it is meant to sit beside).
+        const tabId = isMarkdownPath(path)
+          ? newMarkdownTab(path)
+          : openFileTab(path, pin ?? placer.layout !== "tab");
+        if (tabId === null) return { opened: true };
+        const name = path.split(/[\\/]/).pop() || path;
+        return { opened: true, tabId, display: placer.show(tabId, name) };
       },
-      openPreview: ({ url, title }) => {
+      openPreview: ({ url, title, open, callerPtyId }) => {
+        const placer = viewPlacer("other", { open, callerPtyId });
         const existing = tabsRef.current.find(
           (t) => t.kind === "preview" && samePreviewUrl(t.url, url),
         );
@@ -2742,20 +2772,26 @@ export default function App() {
         }
         const customTitle = title?.trim();
         if (customTitle) updateTab(tabId, { customTitle });
-        return { tabId, url, created: !existing };
+        return {
+          tabId,
+          url,
+          created: !existing,
+          display: placer.show(tabId, customTitle || url),
+        };
       },
-      openGraph: ({ source, graphId }) => {
+      openGraph: ({ source, graphId, open, callerPtyId }) => {
+        const placer = graphPlacer({ open, callerPtyId });
         const { tab, created } = openGraph(source, graphId);
-        useSpaces.getState().setActive(tab.spaceId);
         warmTab(tab.id);
-        setActiveId(tab.id);
+        const display = placer.show(tab);
         return {
           tabId: tab.id,
           graphId: tab.graphId,
           documentId: tab.documentId,
           revision: tab.revision,
-          placement: tab.placement,
+          placement: readGraph(tab.graphId).placement,
           created,
+          display,
         };
       },
       readGraph: ({ graphId }) => {
@@ -2778,10 +2814,28 @@ export default function App() {
         const tab = placeGraphPanel(graphId, placement);
         return { tabId: tab.id, graphId, placement: tab.placement };
       },
-      openMermaid: async ({ source, title }) => {
-        const tabId = newMermaidTab(source, title ?? "Mermaid diagram");
+      openMermaid: async ({ source, title, open, callerPtyId }) => {
+        const placer = viewPlacer("diagram", { open, callerPtyId });
+        const label = title ?? "Mermaid diagram";
+        // Beside, the same diagram again is focused where it is, not stacked.
+        const same =
+          placer.layout === "tab"
+            ? undefined
+            : tabsRef.current.find(
+                (t) =>
+                  t.kind === "mermaid" &&
+                  t.source === source &&
+                  (title === undefined || (t.customTitle ?? t.title) === title),
+              );
+        const tabId = same?.id ?? newMermaidTab(source, label);
+        const display = placer.show(tabId, label);
         await waitForMermaidPane(tabId);
-        return { tabId, title: title ?? "Mermaid diagram" };
+        return {
+          tabId,
+          title: same ? (same.customTitle ?? same.title) : label,
+          ...(same && { created: false }),
+          display,
+        };
       },
       updateMermaid: async ({ tabId, source, title }) => {
         const tab = tabsRef.current.find((candidate) => candidate.id === tabId);
@@ -3181,10 +3235,13 @@ export default function App() {
       openNewTaskEditor,
       activeSpaceId,
       handleClose,
-      handleOpenFile,
       hideSidebar,
       openGitDiffTab,
       openPreviewTab,
+      openFileTab,
+      newMarkdownTab,
+      viewPlacer,
+      graphPlacer,
       openGraph,
       readGraph,
       updateGraph,

@@ -11,6 +11,8 @@ import {
 import { useRecordingRequests } from "@/modules/sketch/recording/useRecordingRequests";
 import type { SketchHost } from "@/modules/sketch/SketchCanvas";
 import type { SketchTab, Tab } from "@/modules/tabs";
+import { LinkedTabPane, useLinkedTabs } from "@/modules/tabs/LinkedTabPane";
+import { linkedSide } from "@/modules/tabs/lib/linkedTabs";
 import { labelFor } from "@/modules/tabs/lib/tabLabel";
 import { useTheme } from "@/modules/theme";
 import { isTauri } from "@tauri-apps/api/core";
@@ -58,35 +60,56 @@ function useSketchWindows(host: SketchHost) {
 }
 
 /**
- * The active drawing tab. Only the drawing in front is mounted: Excalidraw
- * keeps its whole scene in memory, and each drawing reloads from its store
- * file in a moment.
+ * The drawing in front, and the one beside it in a linked pair. Only those
+ * are mounted: Excalidraw keeps its whole scene in memory, and each drawing
+ * reloads from its store file in a moment.
  */
 export function SketchStack({ tabs, activeId, host }: Props) {
   useSketchWindows(host);
   useRecordingRequests();
   const { resolvedMode } = useTheme();
   const detached = useDetachedSketches((state) => state.ids);
-  const active = tabs.find(
-    (tab): tab is SketchTab => tab.id === activeId && tab.kind === "sketch",
+  const link = useLinkedTabs()?.link;
+  const shown = tabs.filter(
+    (tab): tab is SketchTab =>
+      tab.kind === "sketch" &&
+      (tab.id === activeId || !!linkedSide(link, tab.id)),
   );
-  if (!active) return null;
-  const title = labelFor(active);
+  if (shown.length === 0) return null;
+  return (
+    <div className="relative h-full w-full">
+      {shown.map((tab) => (
+        <LinkedTabPane key={tab.id} tabId={tab.id} active={tab.id === activeId}>
+          {detached.has(tab.sketchId) ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+              <p>This drawing is open in its own window.</p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void dockSketch(tab.sketchId)}
+              >
+                Bring it back
+              </Button>
+            </div>
+          ) : (
+            <SketchView tab={tab} theme={resolvedMode} host={host} />
+          )}
+        </LinkedTabPane>
+      ))}
+    </div>
+  );
+}
 
-  if (detached.has(active.sketchId))
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-        <p>This drawing is open in its own window.</p>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => void dockSketch(active.sketchId)}
-        >
-          Bring it back
-        </Button>
-      </div>
-    );
-
+function SketchView({
+  tab,
+  theme,
+  host,
+}: {
+  tab: SketchTab;
+  theme: "light" | "dark";
+  host: SketchHost;
+}) {
+  const title = labelFor(tab);
   return (
     <Suspense
       fallback={
@@ -96,10 +119,10 @@ export function SketchStack({ tabs, activeId, host }: Props) {
       }
     >
       <SketchCanvas
-        key={active.sketchId}
-        sketchId={active.sketchId}
+        key={tab.sketchId}
+        sketchId={tab.sketchId}
         title={title}
-        theme={resolvedMode}
+        theme={theme}
         host={host}
         onMessage={(text) => toast(text)}
         windowAction={
@@ -107,7 +130,7 @@ export function SketchStack({ tabs, activeId, host }: Props) {
             ? {
                 label: "Detach",
                 run: (flush) => {
-                  detachSketch(active.sketchId, title, flush).catch(() =>
+                  detachSketch(tab.sketchId, title, flush).catch(() =>
                     toast.error(
                       "The drawing could not open in a separate window.",
                     ),
