@@ -169,7 +169,8 @@ it("keeps capture unsettled until the asynchronous native submission completes",
   sent.resolve();
   await tick();
   expect(controls.values[1]).toBe(true);
-  expect(controls.clear).toHaveBeenCalledOnce();
+  // Capture replaces the snapshot with what is live; nothing empty is written first.
+  expect(controls.clear).not.toHaveBeenCalled();
 });
 it("does not send twice when restore is called again while readiness is pending", async () => {
   const ready = deferred();
@@ -243,17 +244,28 @@ it("restarts boot recovery safely after effect setup and cleanup replay", async 
   expect(controls.values[1]).toBe(true);
 });
 
-it("waits for recovery snapshot deletion before enabling capture", async () => {
+it("clears the snapshot and waits for it only when restore is turned off", async () => {
   const cleared = deferred();
   controls.clear.mockReturnValueOnce(cleared.promise);
-  const { api } = RestoreHarness();
-  api.restore([saved]);
+  const api = useAgentSessionRestore({
+    ready: true,
+    policy: "never",
+    shellFlavor: "posix",
+    getTabs: () => [],
+    knownSpaceIds: () => ["space"],
+    activeSpaceId: () => "space",
+    newTabInSpace: vi.fn(() => 1),
+    warmTab: vi.fn(),
+    setActiveId: vi.fn(),
+  });
+  for (const effect of controls.effects) effect();
   await tick();
-  expect(controls.submit).toHaveBeenCalledOnce();
+  expect(controls.clear).toHaveBeenCalledOnce();
   expect(controls.values[1]).toBe(false);
   cleared.resolve();
   await tick();
   expect(controls.values[1]).toBe(true);
+  expect(api.pending).toEqual([]);
 });
 
 it("reopens every session of a large snapshot with at most four starting at once", async () => {

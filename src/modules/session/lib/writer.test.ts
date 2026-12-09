@@ -100,4 +100,23 @@ describe("createDocWriter", () => {
     await flushed;
     expect(reasons).toEqual(["change", "update"]);
   });
+
+  it("checkpoints the newest document on quit, update and close even when unchanged", async () => {
+    const write = vi
+      .fn<(payload: string, reason: VaultReason) => Promise<VaultWriteReport>>()
+      .mockResolvedValue(report(1));
+    const writer = createDocWriter(write);
+    await writer.flush("quit");
+    expect(write).not.toHaveBeenCalled();
+    await writer.set("final");
+    await writer.flush("manual");
+    expect(write).toHaveBeenCalledTimes(1);
+    await writer.flush("quit");
+    await writer.flush("update");
+    expect(write.mock.calls).toEqual([
+      ["final", "change"],
+      ["final", "quit"],
+      ["final", "update"],
+    ]);
+  });
 });

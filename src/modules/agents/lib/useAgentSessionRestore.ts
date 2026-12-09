@@ -338,7 +338,14 @@ export function useAgentSessionRestore({
     [],
   );
 
-  const finish = useCallback(() => {
+  /**
+   * Ends the offer. With capture on, the snapshot is left as it is: capture
+   * replaces it with what is live (resumed sessions included) as soon as it
+   * starts, and writing an empty one first would leave an empty generation
+   * newer than every good one, which a damaged primary would then fall back
+   * to. Only `never`, which turns capture off, clears it.
+   */
+  const finish = useCallback((clear = false) => {
     const ticket = ++run.current;
     restoring.current = true;
     setPending([]);
@@ -348,7 +355,8 @@ export function useAgentSessionRestore({
       restoring.current = false;
       setSettled(true);
     };
-    void clearRestoreSnapshot().then(complete, complete);
+    if (clear) void clearRestoreSnapshot().then(complete, complete);
+    else void Promise.resolve().then(complete);
   }, []);
 
   const restore = useCallback(
@@ -390,7 +398,7 @@ export function useAgentSessionRestore({
     started.current = true;
     const ticket = run.current;
     if (policy === "never") {
-      finish();
+      finish(true);
       return;
     }
     void (async () => {
