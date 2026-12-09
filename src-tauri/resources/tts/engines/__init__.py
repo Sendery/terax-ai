@@ -16,6 +16,10 @@ def create_engine(name: str):
         from .rumble import RumbleEngine
 
         return RumbleEngine()
+    if name == "cohere":
+        from .cohere import CohereEngine
+
+        return CohereEngine()
     if name == "kokoro":
         from .kokoro import KokoroEngine
 

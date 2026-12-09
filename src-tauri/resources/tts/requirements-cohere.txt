@@ -1,0 +1,11 @@
+# Cohere Transcribe 2 (Apache-2.0), dictation in two sizes: Nano (450M) and
+# the 2B model. The `cohere_asr_v2` architecture first shipped in transformers
+# 5.27.0, newer than the 5.24.0 Rumble pins, so it has a venv of its own.
+# torchaudio is left out: transformers only needs it for word timestamps,
+# which dictation does not ask for.
+transformers==5.27.0
+torch==2.15.0
+numpy==2.4.6
+huggingface_hub==2.4.0
+tokenizers==0.23.3
+safetensors==0.8.0
