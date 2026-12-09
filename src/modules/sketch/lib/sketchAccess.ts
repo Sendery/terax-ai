@@ -2,7 +2,9 @@
  * Where an agent command finds a drawing: on screen in this window (its live
  * canvas), out in a window of its own (asked through `sketchRpc`), or only in
  * its store file. Reads, edits and imports go to whichever owns it now, so a
- * change is never saved over by the canvas that holds the drawing.
+ * change is never saved over by the canvas that holds the drawing. An edit
+ * to a drawing that is not open, which Excalidraw cannot undo, keeps a copy
+ * first and tells the user, with Restore.
  */
 
 import type { SketchElement } from "@/modules/sketch/lib/diagram";
@@ -11,6 +13,13 @@ import {
   placeRightOf,
 } from "@/modules/sketch/lib/importDiagram";
 import { liveSketch, type SceneData } from "@/modules/sketch/lib/live";
+import {
+  type CopyInfo,
+  copyInfo,
+  findCopy,
+  keepCopy,
+  sceneOfCopy,
+} from "@/modules/sketch/lib/sceneCopies";
 import {
   type EditOutcome,
   editStoredScene,
@@ -22,6 +31,7 @@ import {
   type StoredScene,
   saveScene,
 } from "@/modules/sketch/lib/store";
+import { toast } from "sonner";
 
 export type SketchPlace = "screen" | "window" | "store";
 
@@ -62,6 +72,7 @@ export async function readSketchScene(
 export async function editSketch(
   sketchId: string,
   ops: string,
+  title?: string,
 ): Promise<EditOutcome & { place: SketchPlace }> {
   const place = sketchPlace(sketchId);
   const live = liveSketch(sketchId);
@@ -75,7 +86,85 @@ export async function editSketch(
       })) as EditOutcome),
       place,
     };
-  return { ...(await editStoredScene(sketchId, ops)), place };
+  const outcome = await editStoredScene(sketchId, ops);
+  if (outcome.keptCopy) announceKeptCopy(sketchId, title, outcome.keptCopy);
+  return { ...outcome, place };
+}
+
+/** How long the notice with Restore stays up. */
+const NOTICE_MS = 30_000;
+
+/**
+ * Tells the user an agent changed a drawing that is not open, what it
+ * deleted, and offers the copy kept before it.
+ */
+function announceKeptCopy(
+  sketchId: string,
+  title: string | undefined,
+  copy: CopyInfo,
+) {
+  const name = title ? `"${title}"` : "a drawing";
+  const what = copy.deleted
+    ? `An agent deleted ${copy.deleted} ${copy.deleted === 1 ? "element" : "elements"} from ${name}`
+    : `An agent changed most of ${name}`;
+  toast.message(what, {
+    description: copy.summary.length
+      ? `${copy.summary.join(", ")}. A copy from before is kept for 3 days.`
+      : "A copy from before is kept for 3 days.",
+    duration: NOTICE_MS,
+    action: {
+      label: "Restore",
+      onClick: () => {
+        restoreSketch(sketchId, copy.id).then(
+          () =>
+            toast.success(
+              `${title ? `"${title}"` : "The drawing"} is back as it was.`,
+            ),
+          (error: unknown) =>
+            toast.error(
+              error instanceof Error
+                ? error.message
+                : "The copy could not be restored.",
+            ),
+        );
+      },
+    },
+  });
+}
+
+/**
+ * Puts a kept copy back. On screen and in its own window it is one undo step;
+ * a drawing that is not open keeps what it replaces as a copy of its own.
+ */
+export async function restoreSketch(
+  sketchId: string,
+  copyId?: string,
+): Promise<{ restored: CopyInfo; place: SketchPlace; keptCopy?: CopyInfo }> {
+  const copy = await findCopy(sketchId, copyId);
+  if (!copy)
+    throw new Error(
+      copyId
+        ? "That copy is no longer kept; read sketch.copies"
+        : "No copy of this drawing is kept",
+    );
+  const place = sketchPlace(sketchId);
+  const live = liveSketch(sketchId);
+  if (live) {
+    await live.replace(sceneOfCopy(copy));
+    return { restored: copyInfo(copy), place };
+  }
+  if (place === "window") {
+    await callSketchWindow({ sketchId, kind: "restore", copyId: copy.id });
+    return { restored: copyInfo(copy), place };
+  }
+  const current = (await loadScene(sketchId)) ?? EMPTY;
+  const kept = await keepCopy(sketchId, current, {
+    reason: "Before restoring a kept copy",
+    deleted: 0,
+    summary: [],
+  });
+  await saveScene(sketchId, copy.scene);
+  return { restored: copyInfo(copy), place, keptCopy: copyInfo(kept) };
 }
 
 /** Adds shapes to a drawing that is not on screen, through its store file. */

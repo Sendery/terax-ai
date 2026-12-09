@@ -1,12 +1,17 @@
 import { IS_MAC } from "@/lib/platform";
 import type { SelectionActions } from "@/modules/ai/components/SelectionActionItems";
 import type { ReadAloudOptions } from "@/modules/reader/components/ReadMenuItems";
+import {
+  ReaderInlineControls,
+  ReaderInlineText,
+} from "@/modules/reader/components/ReaderInlineControls";
+import { useInlineReading } from "@/modules/reader/components/useInlineReading";
+import { readerSourceForm } from "@/modules/reader/lib/inlineText";
 import { isSecondaryClick } from "@/modules/terminal/lib/pointer";
 import { TerminalContextMenu } from "@/modules/terminal/TerminalContextMenu";
-import { createContext, type ReactNode, useRef, useState } from "react";
+import { createContext, type ReactNode, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { playResponseAudio } from "@/modules/ai/lib/responseAudio";
-import { toggleReader } from "@/modules/reader/lib/player";
 import { useReaderStore } from "@/modules/reader/store/readerStore";
 import { AudioWave01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -19,12 +24,20 @@ export type AiResponseActions = {
 
 export const AiResponseActionsContext = createContext<AiResponseActions | null>(null);
 
-function selectionInside(response: HTMLElement): string | null {
+/** The rendered text parts of a reply (AiChat marks them): what a reading follows. */
+const RESPONSE_TEXT = "[data-response-text]";
+
+type CapturedSelection = { text: string; range: Range };
+
+function selectionInside(response: HTMLElement): CapturedSelection | null {
   const selection = response.ownerDocument.getSelection();
-  if (!selection || selection.isCollapsed ||
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0 ||
     !response.contains(selection.anchorNode) || !response.contains(selection.focusNode)) return null;
-  return selection.toString();
+  return { text: selection.toString(), range: selection.getRangeAt(0).cloneRange() };
 }
+
+/** A reading started from a selection of this reply, and the text it covers. */
+type SelectionReading = { docId: string; range: Range };
 
 export function AiResponseContextMenu({ actions, onPaste, text, streaming, children }: {
   actions: AiResponseActions;
@@ -33,23 +46,41 @@ export function AiResponseContextMenu({ actions, onPaste, text, streaming, child
   streaming: boolean;
   children: ReactNode;
 }) {
-  const beforeClick = useRef<string | null>(null);
-  const captured = useRef<string | null>(null);
-  const [docId, setDocId] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const beforeClick = useRef<CapturedSelection | null>(null);
+  const captured = useRef<CapturedSelection | null>(null);
+  const [selectionReading, setSelectionReading] = useState<SelectionReading | null>(null);
   const [starting, setStarting] = useState(false);
   const startingRef = useRef(false);
-  const phase = useReaderStore((state) =>
-    docId && state.playback.docId === docId ? state.playback.phase : "idle");
-  const error = useReaderStore((state) =>
-    docId && state.playback.docId === docId ? state.playback.error : null);
-  const playing = phase === "playing" || phase === "gap" || phase === "loading";
 
-  async function readHere(source: string, voiceId?: string) {
+  // The reply is being read when the reading's text is this reply's text,
+  // however it started: this button, an agent, or before a remount.
+  const source = useMemo(() => (streaming ? "" : readerSourceForm(text)), [streaming, text]);
+  const playingDocId = useReaderStore((state) => state.playback.docId);
+  const wholeReading = useReaderStore((state) => {
+    const id = state.playback.docId;
+    return source !== "" && id !== null && state.docs[id]?.source === source;
+  });
+  const reading = useMemo(() => {
+    if (streaming || !playingDocId) return null;
+    if (wholeReading) return { docId: playingDocId, range: null };
+    return selectionReading?.docId === playingDocId ? selectionReading : null;
+  }, [streaming, playingDocId, wholeReading, selectionReading]);
+
+  const { mode, away, backToReading } = useInlineReading({
+    container: containerRef,
+    docId: reading?.docId ?? null,
+    rootSelector: RESPONSE_TEXT,
+    scope: reading?.range ?? null,
+  });
+
+  async function readHere(source: string, voiceId?: string, range?: Range) {
     if (!source.trim() || startingRef.current) return;
     startingRef.current = true;
     setStarting(true);
     try {
-      setDocId(await playResponseAudio(source, voiceId, true));
+      const docId = await playResponseAudio(source, voiceId, true);
+      setSelectionReading(range ? { docId, range } : null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not read the response aloud.");
     } finally {
@@ -58,14 +89,23 @@ export function AiResponseContextMenu({ actions, onPaste, text, streaming, child
     }
   }
 
+  // Without a way to paint over the reply, the whole reply is shown as the
+  // Reader shows it; a selection keeps the reply and gets the controls only.
+  const readerText = reading !== null && reading.range === null && mode === "fallback";
+
   return (
-    <TerminalContextMenu {...actions} readSelection={() => captured.current}
+    <TerminalContextMenu {...actions} readSelection={() => captured.current?.text ?? null}
       onPaste={() => void onPaste()}
       onReadAloud={(selection, options) => {
-        if (options.here) void readHere(selection, options.voiceId);
-        else actions.onReadAloud(selection, options);
+        if (options.here) {
+          const range = captured.current?.text.trim() === selection.trim()
+            ? captured.current.range
+            : undefined;
+          void readHere(selection, options.voiceId, range);
+        } else actions.onReadAloud(selection, options);
       }}>
-      <div className="flex flex-col gap-3"
+      <div ref={containerRef} className="flex flex-col gap-3"
+        data-reading={reading ? "" : undefined}
         onMouseDownCapture={(event) => {
           beforeClick.current = isSecondaryClick(event, IS_MAC)
             ? selectionInside(event.currentTarget)
@@ -75,22 +115,17 @@ export function AiResponseContextMenu({ actions, onPaste, text, streaming, child
           captured.current = beforeClick.current ?? selectionInside(event.currentTarget);
           beforeClick.current = null;
         }}>
-        {children}
-        {!streaming && text ? (
-          <button type="button" disabled={starting && !playing}
-            onClick={() => {
-              if (docId && (playing || phase === "paused")) {
-                void toggleReader(docId).catch((error: unknown) => toast.error(String(error)));
-              } else {
-                void readHere(text);
-              }
-            }}
-            className="flex w-fit items-center gap-1.5 rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
+        {readerText ? <ReaderInlineText docId={reading.docId} /> : children}
+        {reading ? (
+          <ReaderInlineControls docId={reading.docId} away={away} onBack={backToReading} />
+        ) : !streaming && text ? (
+          <button type="button" disabled={starting}
+            onClick={() => void readHere(text)}
+            className="flex w-fit items-center gap-1.5 rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60">
             <HugeiconsIcon icon={AudioWave01Icon} size={13} />
-            {playing ? "Pause reading" : phase === "paused" ? "Resume reading" : "Read here"}
+            Read here
           </button>
         ) : null}
-        {error ? <p role="status" className="text-[11px] text-destructive">{error}</p> : null}
       </div>
     </TerminalContextMenu>
   );

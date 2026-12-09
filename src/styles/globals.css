@@ -448,3 +448,27 @@ html *::-webkit-scrollbar {
     background-position: 0% center;
   }
 }
+
+/* Code and diagrams in the reply are shown, not read aloud: they step back
+ * while it is read. */
+[data-reading]
+  [data-response-text]
+  :is(
+    pre,
+    .not-prose,
+    [data-markdown-diagram],
+    [data-streamdown="code-block"],
+    [data-streamdown="mermaid-block"]
+  ):not(
+    :is(
+        pre,
+        .not-prose,
+        [data-markdown-diagram],
+        [data-streamdown="code-block"],
+        [data-streamdown="mermaid-block"]
+      )
+      *
+  ) {
+  opacity: 0.55;
+  transition: opacity var(--dur-base, 0.2s);
+}

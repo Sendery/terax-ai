@@ -28,7 +28,8 @@ An agent can read the same information live: `app.guide` (MCP `terax_inspect gui
 | Drawing: import Mermaid or GraphX, open as Mermaid or GraphX tab | drawing menu | `sketch.import`, `sketch.convert` | `terax_open_view.import_into_sketch/convert_sketch` | `terax_call` | added |
 | Drawing: detach to its own window, dock back | drawing Detach button (`open_sketch_window`) | `sketch.detach` | `terax_open_view.detach_sketch` | `terax_call` | added |
 | Drawing: see it (export PNG, SVG, .excalidraw, Mermaid, GraphX of the whole scene), inspect every element | menu Export image, Save to | `sketch.export`, `sketch.inspect` | `terax_inspect.export_sketch`, `inspect_sketch` | `terax_call` | added |
-| Drawing: draw, restyle, move, connect, delete, group, frame, reorder, canvas colour and grid | Excalidraw canvas and toolbar | `sketch.edit` | `terax_draw.edit_sketch` | `terax_call` | added |
+| Drawing: draw, restyle, move, connect, delete, group, frame, reorder, canvas colour and grid | Excalidraw canvas and toolbar | `sketch.edit` | `terax_open_view.edit_sketch` | `terax_call` | added |
+| Drawing: restore the copy kept before an agent edit off screen | notification Restore, drawing menu | `sketch.copies`, `sketch.restore` | `terax_inspect.list_sketch_copies`, `terax_draw.restore_sketch` | `terax_call` | added |
 | Drawing: GraphX library (kinds, shapes, edge styles) | library panel | `sketch.library`, `sketch.edit` op component | `terax_inspect.sketch_library` | `terax_call` | added |
 | Drawing: write an export to a file | menu Export image, Save to | `sketch.exportFile` (asks first) | `terax_draw.export_sketch_file` | `terax_call` | added |
 | Drawing: recordings the user made with Record (GIF, frames, audio, timed transcript, action log) | drawing Record button | `sketch.recordings`, `sketch.recording` | `terax_inspect.list_sketch_recordings`, `read_sketch_recording` | `terax_call` | added (starting and stopping a recording excluded) |
@@ -128,7 +129,8 @@ Every shortcut of `src/modules/shortcuts/shortcuts.ts` (default bindings, Cmd on
 | `sketch.list`, `sketch.read` | read | `terax_inspect.list_sketches`, `read_sketch` |
 | `sketch.open`, `sketch.import`, `sketch.convert`, `sketch.detach` | act | `terax_open_view.open_sketch`, `import_into_sketch`, `convert_sketch`, `detach_sketch` |
 | `sketch.inspect`, `sketch.export`, `sketch.library` | read (export writes only to the private app cache, like `app.capture`) | `terax_inspect.inspect_sketch`, `export_sketch`, `sketch_library` |
-| `sketch.edit` | act (one undo step on screen) | `terax_draw.edit_sketch` |
+| `sketch.edit` | act (one undo step on screen; a kept copy off screen) | `terax_open_view.edit_sketch` |
+| `sketch.copies` / `sketch.restore` | read / act | `terax_inspect.list_sketch_copies`, `terax_draw.restore_sketch` |
 | `sketch.recordings`, `sketch.recording` | read (files the user recorded, in the private app cache) | `terax_inspect.list_sketch_recordings`, `read_sketch_recording` |
 | `sketch.exportFile` | approve (writes, and may replace, a user's file) | `terax_draw.export_sketch_file` |
 | `graphx.convert`, `graphx.applyText` | act | `terax_open_view.convert_to_graphx`, `apply_text_to_graphx` |

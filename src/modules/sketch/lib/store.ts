@@ -1,4 +1,5 @@
 import { isSketchId } from "@/modules/sketch/lib/ids";
+import { deleteCopies } from "@/modules/sketch/lib/sceneCopies";
 import { LazyStore } from "@tauri-apps/plugin-store";
 
 /**
@@ -124,4 +125,5 @@ export async function deleteScene(id: string): Promise<void> {
   await store.clear();
   await store.save();
   stores.delete(id);
+  await deleteCopies(id).catch(() => {});
 }

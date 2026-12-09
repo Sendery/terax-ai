@@ -2,7 +2,7 @@ import {
   type GraphOrigin,
   toGraphDocument,
 } from "@/modules/graphx/lib/converted";
-import { GraphConverter } from "@/modules/graphx/lib/converter";
+import { sharedGraphConverter } from "@/modules/graphx/lib/converter";
 import { chatHandlers } from "@/modules/remote/lib/companionHandlers";
 import { remoteNative } from "@/modules/remote/lib/native";
 import { remoteOwnsShortcut, useRemotePeers } from "@/modules/remote-peer";
@@ -27,12 +27,14 @@ import { libraryEntries } from "@/modules/sketch/lib/graphxCatalog";
 import { isSketchId, newSketchId } from "@/modules/sketch/lib/ids";
 import { diagramShapes } from "@/modules/sketch/lib/importDiagram";
 import { liveSketch, type SceneData } from "@/modules/sketch/lib/live";
+import { copyInfo, loadCopies } from "@/modules/sketch/lib/sceneCopies";
 import { EditError, parseEditOps } from "@/modules/sketch/lib/sceneEdit";
 import { inspectScene, sceneBounds } from "@/modules/sketch/lib/sceneInspect";
 import {
   editSketch,
   importIntoSketch,
   readSketchScene,
+  restoreSketch,
 } from "@/modules/sketch/lib/sketchAccess";
 import {
   detachSketch,
@@ -108,13 +110,7 @@ const EMPTY_SCENE: StoredScene = {
   files: {},
 };
 
-let converter: GraphConverter | null = null;
-
-/** One hidden GraphX frame for every agent conversion, made on first use. */
-function graphConverter(): GraphConverter {
-  converter ??= new GraphConverter();
-  return converter;
-}
+const graphConverter = sharedGraphConverter;
 
 async function convertText(
   format: GraphOrigin["format"],
@@ -297,6 +293,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
       const sketchId = newSketchId();
       let shapes = 0;
       let warnings: string[] = [];
+      let layout: string | undefined;
       if (source) {
         const drawn = await diagramShapes(source);
         const files = Object.fromEntries(
@@ -309,6 +306,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
         });
         shapes = drawn.elements.length;
         warnings = drawn.warnings;
+        layout = drawn.layout;
       }
       const tabId = host.openSketchTab({
         sketchId,
@@ -319,6 +317,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
         sketchId,
         title: title ?? "Drawing",
         shapes,
+        ...(layout ? { layout } : {}),
         ...(warnings.length ? { warnings } : {}),
       };
     },
@@ -421,7 +420,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
       const tab = sketchTab(sketchId);
       try {
         parseEditOps(ops);
-        const outcome = await editSketch(sketchId, ops);
+        const outcome = await editSketch(sketchId, ops, labelFor(tab));
         return { sketchId, tabId: tab.id, ...outcome };
       } catch (error) {
         if (error instanceof EditError || error instanceof Error)
@@ -440,6 +439,21 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
           'Place a kind or shape with sketch.edit [{"op":"component","name":"kind:service","label":"API"}]; draw an edge style with [{"op":"connect","from":"<id>","to":"<id>","style":"async"}]. The same items are in every drawing\'s library panel.',
         items: entries,
       };
+    },
+
+    "sketch.copies": async ({ sketchId }) => {
+      const tab = sketchTab(sketchId);
+      const copies = (await loadCopies(sketchId)).map(copyInfo);
+      return { sketchId, tabId: tab.id, count: copies.length, copies };
+    },
+
+    "sketch.restore": async ({ sketchId, copyId }) => {
+      const tab = sketchTab(sketchId);
+      const result = await restoreSketch(sketchId, copyId).catch(
+        (error: unknown) =>
+          fail(error instanceof Error ? error.message : String(error)),
+      );
+      return { sketchId, tabId: tab.id, ...result };
     },
 
     "sketch.recordings": async ({ limit }) => {

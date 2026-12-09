@@ -15,7 +15,8 @@ export const SKETCH_RPC_TIMEOUT_MS = 12_000;
 export type SketchRpcRequest =
   | { requestId: string; sketchId: string; kind: "flush" }
   | { requestId: string; sketchId: string; kind: "edit"; ops: string }
-  | { requestId: string; sketchId: string; kind: "import"; text: string };
+  | { requestId: string; sketchId: string; kind: "import"; text: string }
+  | { requestId: string; sketchId: string; kind: "restore"; copyId: string };
 
 export type SketchRpcResponse = {
   requestId: string;

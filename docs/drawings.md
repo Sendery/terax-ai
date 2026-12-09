@@ -64,10 +64,15 @@ GraphX is drawn directly, not through Mermaid:
 | `color`, `fill` | stroke and fill of the component |
 | title and root data (owners, statuses, tour, flows, fx...) | a title text that keeps them |
 
-Layout is layered, left to right or top to bottom as `direction` says, with
-each top-level container in a band of its own so frames do not overlap other
-nodes. GraphX's own ELK layout runs only inside its sandboxed frame, so the
-drawing's layout is not the GraphX tab's.
+Nodes go where GraphX's own layout (ELK, as in a GraphX tab) puts them. The
+sandboxed GraphX frame lays the document out off screen, with every container
+expanded and links and markup removed, and answers only node and group boxes
+(`terax:graphx:layout`); each component is centred on its node's box, with the
+layout spread as much as the library components are larger than GraphX's
+cards, and frames drawn around what they hold. When the frame does not load
+or answer within 10 seconds, a layered layout of Terax's own is used instead:
+left to right or top to bottom as `direction` says, each top-level container
+in a band of its own. `sketch.open` says which one placed the drawing.
 
 ### Drawing to GraphX and Mermaid
 
@@ -195,6 +200,23 @@ Remote Teraxes and the phone list only terminal tabs, so a drawing tab does
 not show there. The app snapshot (`terax_inspect`) lists it as `kind:
 "sketch"` with its title and id.
 
+## Kept copies
+
+Excalidraw can only undo what happens on its canvas. When an agent edits a
+drawing that is not open (its tab is not in front and it is not out in a
+window), and the edit deletes elements or changes most of the drawing, Terax
+first keeps a copy of the drawing as it was, then shows a notification naming
+what was deleted, such as *An agent deleted 3 elements from "Checkout"*, with
+**Restore**. Restore puts the copy back. The drawing's menu has **Restore copy
+from before an agent edit** for when the notification is gone; on screen that
+is one undo step, so Undo returns to the version it replaced.
+
+Copies are kept next to the drawing in `sketches/<id>.copies.json`: the last
+10, for 3 days, up to 24 MB in all, and are deleted with the drawing. A drawing
+too large to copy is not edited off screen; the agent is told to open it first.
+Restoring a drawing that is not open keeps what it replaces as a copy too.
+Agents list copies with `sketch.copies` and restore one with `sketch.restore`.
+
 ## Agents
 
 Every agent surface reaches drawings through the `sketch.*` commands
@@ -219,9 +241,11 @@ Every agent surface reaches drawings through the `sketch.*` commands
   `order`, `move` and `canvas` (background, grid). Colours are hex or palette
   names (`red`, `blue.1`). The operations apply together or not at all. On
   screen they are one undo step; the canvas recomputes them if you drew in the
-  meantime. A drawing out in its own window takes them there; one that is not
-  open takes them in its store file.
+  meantime. A drawing out in its own window takes them there, also as one undo
+  step; one that is not open takes them in its store file (see Kept copies).
 - **Components**: `sketch.library` lists the GraphX items by name.
+- **Kept copies**: `sketch.copies` lists them and `sketch.restore` puts one
+  back (see below).
 - **Files**: `sketch.exportFile` writes an export to a path inside an
   authorized workspace, with the extension its type calls for, and asks first.
 - **Recordings**: `sketch.recordings` lists what the user recorded with the
