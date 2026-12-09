@@ -3,6 +3,7 @@ import type {
   RemoteTab,
   RemoteTabPane,
   RemoteTabsResult,
+  RemoteViewTab,
 } from "@/modules/remote/lib/protocol";
 
 /** One pane of a tab's split layout, as fractions of the tab's area. */
@@ -135,6 +136,8 @@ export type SpaceGroup = {
   color: string | null;
   active: boolean;
   tabs: RemoteTab[];
+  /** Drawings and diagrams, shown read-only. */
+  views: RemoteViewTab[];
 };
 
 /** Tabs by space, in the desktop's order; empty spaces are dropped. */
@@ -142,22 +145,27 @@ export function tabsBySpace(result: RemoteTabsResult | null): SpaceGroup[] {
   if (!result) return [];
   const groups = new Map<string, SpaceGroup>();
   for (const space of result.spaces)
-    groups.set(space.id, { ...space, tabs: [] });
-  for (const tab of result.tabs) {
-    let group = groups.get(tab.spaceId);
+    groups.set(space.id, { ...space, tabs: [], views: [] });
+  const groupOf = (spaceId: string) => {
+    let group = groups.get(spaceId);
     if (!group) {
       group = {
-        id: tab.spaceId,
-        name: tab.spaceId,
+        id: spaceId,
+        name: spaceId,
         color: null,
         active: false,
         tabs: [],
+        views: [],
       };
-      groups.set(tab.spaceId, group);
+      groups.set(spaceId, group);
     }
-    group.tabs.push(tab);
-  }
-  return [...groups.values()].filter((g) => g.tabs.length > 0);
+    return group;
+  };
+  for (const tab of result.tabs) groupOf(tab.spaceId).tabs.push(tab);
+  for (const view of result.views ?? []) groupOf(view.spaceId).views.push(view);
+  return [...groups.values()].filter(
+    (g) => g.tabs.length > 0 || g.views.length > 0,
+  );
 }
 
 /** The last few non-empty lines of a terminal, for a card's thumbnail. */

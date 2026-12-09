@@ -446,6 +446,12 @@ export async function encodeLeafKey(
   }
 }
 
+/** Whether the program in this pane takes a paste as one (bracketed paste). */
+export function leafTakesBracketedPaste(leafId: number): boolean {
+  const native = getNativeLeaf(leafId);
+  return Boolean(native && !native.exited && native.bracketedPaste);
+}
+
 export function pasteIntoLeaf(leafId: number, text: string): boolean {
   const native = getNativeLeaf(leafId);
   if (!native || native.exited) return false;

@@ -7,6 +7,7 @@ import {
   resolveModel,
 } from "@/modules/ai/config";
 import { cliAcceptsImages } from "@/modules/ai/lib/attachments";
+import { parseGraphSource } from "@/modules/graphx/lib/document";
 import { loadMessages } from "@/modules/ai/lib/sessions";
 import { useAgentsStore } from "@/modules/ai/store/agentsStore";
 import { chats, stop, useChatStore } from "@/modules/ai/store/chatStore";
@@ -28,6 +29,7 @@ import {
   summaryOf,
 } from "./readerCommands";
 import { projectRemoteTabs } from "./tabsCommands";
+import { createViewCommands, type ViewScene } from "./viewCommands";
 import { createVoiceCommands } from "./voiceCommands";
 
 export type CompanionContext = {
@@ -389,9 +391,68 @@ function readerHandlers(): RemoteHandlers {
   });
 }
 
+let mermaidRenders = 0;
+
+/** Drawings and diagrams; Excalidraw and Mermaid load on a phone's first ask. */
+function viewHandlers(context: CompanionContext): RemoteHandlers {
+  return createViewCommands({
+    getTabs: context.getTabs,
+    graphSpec: (source) => JSON.stringify(parseGraphSource(source)),
+    readSketch: async (sketchId) => {
+      const { readSketchScene } = await import(
+        "@/modules/sketch/lib/sketchAccess"
+      );
+      return (await readSketchScene(sketchId)).scene as ViewScene;
+    },
+    renderSketch: async (scene, { format, maxSize, dark }) => {
+      const { exportScene, EXPORT_DEFAULT_SCALE } = await import(
+        "@/modules/sketch/lib/excalidrawShell"
+      );
+      const rendered = await exportScene(
+        scene as Parameters<typeof exportScene>[0],
+        {
+          format,
+          dark,
+          ...(format === "png" ? { scale: EXPORT_DEFAULT_SCALE, maxSize } : {}),
+        },
+      );
+      return {
+        bytes: rendered.bytes,
+        width: rendered.width,
+        height: rendered.height,
+        scale: rendered.scale,
+      };
+    },
+    renderMermaid: async (source, dark) => {
+      const [{ renderMermaidSource }, { validateMermaidSource }, mermaid] =
+        await Promise.all([
+          import("@/modules/mermaid/lib/render"),
+          import("@/modules/mermaid/lib/source"),
+          import("mermaid"),
+        ]);
+      const validation = validateMermaidSource(source);
+      if (!validation.ok) throw new Error(validation.message);
+      mermaidRenders += 1;
+      const renderId = `terax-remote-mermaid-${mermaidRenders}`;
+      try {
+        return await renderMermaidSource(
+          mermaid.default,
+          validation.source,
+          renderId,
+          dark ? "dark" : "light",
+        );
+      } finally {
+        // Mermaid leaves the container it measured in behind on both paths.
+        document.getElementById(`d${renderId}`)?.remove();
+      }
+    },
+  });
+}
+
 /**
- * Handlers for the companion's domains: tabs, the Terax AI chat, voice and
- * the Reader. Speech, dictation and Reader code load on a phone's first ask.
+ * Handlers for the companion's domains: tabs, drawings and diagrams, the
+ * Terax AI chat, voice and the Reader. Speech, dictation, Reader, Excalidraw
+ * and Mermaid code load on a phone's first ask.
  */
 export function createCompanionHandlers(
   context: CompanionContext,
@@ -407,6 +468,7 @@ export function createCompanionHandlers(
         digests: useAgentStore.getState().digests,
         isMounted: context.isMounted,
       }),
+    ...viewHandlers(context),
     ...chatHandlers(),
     ...voiceHandlers(),
     ...readerHandlers(),

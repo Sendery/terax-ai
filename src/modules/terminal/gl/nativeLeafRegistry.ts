@@ -11,6 +11,8 @@ export type NativeLeaf = {
   readonly focused: boolean;
   readonly tuiReady: boolean;
   readonly alternateScreen: boolean;
+  /** The program asked for bracketed paste (mode 2004). */
+  readonly bracketedPaste?: boolean;
   /** The grid the program sees and the cursor's row in it, when known. */
   readonly screen?: {
     cols: number;

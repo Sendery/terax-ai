@@ -48,7 +48,15 @@ const PAGE_MARKER: &[u8] = b"name=\"terax-remote\"";
 /// so slow polls never take every connection from ordinary requests.
 const MAX_LONG_POLLS: usize = 32;
 const ATTACH_COMMAND: &str = "remote.terminal.attach";
-const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// `frame-src 'self'`: the GraphX frame (`/graphx/index.html`), sandboxed
+/// without `allow-same-origin`, draws a diagram tab on the phone.
+const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// The GraphX frame's files, served without a token as the page's assets are:
+/// the desktop's own bundle, the same files its GraphX tabs load.
+const GRAPHX_FILES: [&str; 3] = ["index.html", "frame.js", "engine.js"];
+/// The frame's own policy, as strict as the meta tag in its `index.html`,
+/// which also applies: its two scripts, inline styles, nothing to fetch.
+const GRAPHX_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
 struct Slot(Arc<AtomicUsize>);
 
@@ -78,6 +86,8 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
             (EVENT_REMOTE_COMMAND, false)
         }
         "remote.tabs" | "remote.chat.state" => (EVENT_REMOTE_COMMAND, false),
+        // A read-only picture of a drawing or a diagram tab.
+        "remote.tab.view" => (EVENT_REMOTE_COMMAND, false),
         // A desktop peer replicates a pane from the bytes its terminal
         // parses, which nothing can redact the way `terminal.read` redacts
         // text. So replicating needs Can type: a device that may type could
@@ -91,6 +101,8 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
         // and non-terminal tabs before calling the registry.
         "terminal.open" | "terminal.split" | "terminal.close" => (EVENT_REMOTE_COMMAND, true),
         "tab.close" | "tab.focus" | "tab.rename" | "tab.setColor" => (EVENT_REMOTE_COMMAND, true),
+        // A new, empty drawing tab; the gate drops any source to draw.
+        "sketch.open" => (EVENT_REMOTE_COMMAND, true),
         // Speaking renders audio for the phone; nothing plays on the desktop.
         "remote.voice.speak" => (EVENT_REMOTE_COMMAND, false),
         "remote.reader.list" | "remote.reader.document" => (EVENT_REMOTE_COMMAND, false),
@@ -111,7 +123,10 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
 fn ui_timeout(command: &str) -> Option<Duration> {
     matches!(
         command,
-        "remote.voice.transcribe" | "remote.voice.speak" | "remote.reader.prepare"
+        "remote.voice.transcribe"
+            | "remote.voice.speak"
+            | "remote.reader.prepare"
+            | "remote.tab.view"
     )
     .then_some(SLOW_COMMAND_TIMEOUT)
 }
@@ -297,6 +312,9 @@ fn route(app: &AppHandle, request: &Request, stop: &AtomicBool) -> Response {
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") | ("GET", "/remote.html") => page(app),
         ("GET", path) if path.starts_with("/assets/") => asset(app, &path["/assets/".len()..]),
+        ("GET", path) if path.starts_with("/graphx/") => {
+            graphx_file(app, &path["/graphx/".len()..], request)
+        }
         ("POST", "/api/pair") if is_json(request) => pair(app, request),
         ("GET", "/api/hello") => match authenticated(app, request) {
             Ok(device) => hello(app, &device, request),
@@ -406,6 +424,52 @@ fn asset(app: &AppHandle, name: &str) -> Response {
             body: asset.bytes,
         },
         _ => not_found(),
+    }
+}
+
+/// A validator for a GraphX file: the app's version and the file's bytes, so
+/// a phone keeps the 2 MB engine between visits and fetches it again only
+/// after the desktop changed it.
+fn graphx_etag(version: &str, bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("\"{version}-{:x}-{hash:016x}\"", bytes.len())
+}
+
+/// Whether an `If-None-Match` list names this validator.
+fn etag_matches(header: Option<&str>, etag: &str) -> bool {
+    header.is_some_and(|value| {
+        value
+            .split(',')
+            .map(|item| item.trim().trim_start_matches("W/"))
+            .any(|item| item == etag || item == "*")
+    })
+}
+
+fn graphx_file(app: &AppHandle, name: &str, request: &Request) -> Response {
+    if !GRAPHX_FILES.contains(&name) {
+        return not_found();
+    }
+    let Some(asset) = app.asset_resolver().get(format!("graphx/{name}")) else {
+        return not_found();
+    };
+    let html = name.ends_with(".html");
+    // Tauri answers a file it lacks with the main window's index.html.
+    if html != asset.mime_type.starts_with("text/html") {
+        return not_found();
+    }
+    let etag = graphx_etag(&app.package_info().version.to_string(), &asset.bytes);
+    let fresh = etag_matches(request.header("if-none-match"), &etag);
+    Response {
+        status: if fresh { 304 } else { 200 },
+        content_type: asset.mime_type,
+        cache_control: "no-cache",
+        csp: html.then_some(GRAPHX_CSP),
+        extra_headers: vec![("ETag", etag)],
+        body: if fresh { Vec::new() } else { asset.bytes },
     }
 }
 
@@ -935,6 +999,7 @@ mod tests {
     fn companion_reads_need_no_write_permission() {
         for command in [
             "remote.tabs",
+            "remote.tab.view",
             "remote.chat.state",
             "remote.voice.speak",
             "remote.reader.list",
@@ -970,9 +1035,33 @@ mod tests {
     }
 
     #[test]
+    fn graphx_files_revalidate_by_version_and_content() {
+        let etag = graphx_etag("0.9.0-dev.39", b"engine");
+        assert_eq!(etag, graphx_etag("0.9.0-dev.39", b"engine"));
+        assert_ne!(etag, graphx_etag("0.9.0-dev.40", b"engine"));
+        assert_ne!(etag, graphx_etag("0.9.0-dev.39", b"engin3"));
+        assert!(etag.starts_with('"') && etag.ends_with('"'));
+        assert!(etag_matches(Some(&etag), &etag));
+        assert!(etag_matches(Some(&format!("\"x\", W/{etag}")), &etag));
+        assert!(etag_matches(Some("*"), &etag));
+        assert!(!etag_matches(Some("\"other\""), &etag));
+        assert!(!etag_matches(None, &etag));
+    }
+
+    #[test]
+    fn the_page_may_frame_only_its_own_graphx_frame() {
+        assert!(PAGE_CSP.contains("frame-src 'self'"));
+        assert!(PAGE_CSP.contains("frame-ancestors 'none'"));
+        assert!(GRAPHX_CSP.contains("connect-src 'none'"));
+        assert!(GRAPHX_CSP.contains("frame-ancestors 'self'"));
+        assert_eq!(GRAPHX_FILES, ["index.html", "frame.js", "engine.js"]);
+    }
+
+    #[test]
     fn only_speech_and_generation_wait_longer() {
         assert_eq!(ui_timeout("remote.voice.speak"), Some(SLOW_COMMAND_TIMEOUT));
         assert_eq!(ui_timeout("remote.reader.prepare"), Some(SLOW_COMMAND_TIMEOUT));
+        assert_eq!(ui_timeout("remote.tab.view"), Some(SLOW_COMMAND_TIMEOUT));
         assert_eq!(ui_timeout("remote.chat.state"), None);
         assert_eq!(ui_timeout("terminal.read"), None);
     }
@@ -1026,6 +1115,7 @@ mod tests {
             "tab.focus",
             "tab.rename",
             "tab.setColor",
+            "sketch.open",
         ] {
             let route = classify_command(command).unwrap_or_else(|| panic!("{command} must be allowed"));
             assert!(route.write, "{command}");

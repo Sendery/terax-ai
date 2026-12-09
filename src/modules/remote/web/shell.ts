@@ -24,6 +24,8 @@ export type Shell = {
   openTerminal: (leafId: number, fresh?: boolean) => void;
   closeTerminal: (leafId: number) => void;
   openReader: (docId?: string) => void;
+  /** Shows a drawing or diagram tab read-only, over the current view. */
+  openView: (tabId: number) => void;
   goHome: (() => void) | null;
 };
 

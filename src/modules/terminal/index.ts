@@ -14,6 +14,7 @@ export {
   leafEngine,
   leafIdForPty,
   leafScreen,
+  leafTakesBracketedPaste,
   navigateFocusedBlocks,
   pasteIntoLeaf,
   ptyIdForLeaf,

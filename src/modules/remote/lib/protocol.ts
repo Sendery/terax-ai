@@ -9,6 +9,7 @@ export const REMOTE_COMMAND_EVENT = "terax:remote-command";
  * Commands of the app's own registry a paired device may send. The tab and
  * terminal writes (docs/remote-peers.md) pass the webview's remote gate
  * first, which refuses private and non-terminal tabs and shell commands.
+ * `sketch.open` opens an empty drawing, with at most a title.
  */
 export const REMOTE_REGISTRY_COMMANDS = [
   "terminal.list",
@@ -22,6 +23,7 @@ export const REMOTE_REGISTRY_COMMANDS = [
   "tab.focus",
   "tab.rename",
   "tab.setColor",
+  "sketch.open",
 ] as const;
 
 /** Registry commands that reach the registry only through the remote gate. */
@@ -33,6 +35,7 @@ export const REMOTE_GATED_REGISTRY_COMMANDS = [
   "tab.focus",
   "tab.rename",
   "tab.setColor",
+  "sketch.open",
 ] as const satisfies readonly (typeof REMOTE_REGISTRY_COMMANDS)[number][];
 
 /** Commands that exist only for the remote bridge. */
@@ -63,6 +66,7 @@ export const REMOTE_ONLY_COMMANDS = [
   "remote.terminal.attach",
   "remote.terminal.start",
   "remote.terminal.paste",
+  "remote.tab.view",
 ] as const;
 
 export const REMOTE_READ_DEFAULT_LINES = 200;
@@ -103,6 +107,8 @@ export const REMOTE_WRITE_COMMANDS: readonly RemoteCommand[] = [
   "tab.focus",
   "tab.rename",
   "tab.setColor",
+  // Opens an empty drawing tab on the desktop.
+  "sketch.open",
   "remote.terminal.input",
   // Unredacted, unlike terminal.read: replicating a pane needs Can type.
   "remote.terminal.attach",
@@ -202,7 +208,85 @@ export type RemoteTabsResult = {
   spaces: { id: string; name: string; color: string | null; active: boolean }[];
   tabs: RemoteTab[];
   privateTerminals: number;
+  /** Drawings and diagrams, shown read-only; absent from older desktops. */
+  views?: RemoteViewTab[];
 };
+
+/* ------------------ Drawings and diagrams (remote.tab.view) ------------- */
+
+/** Tabs the phone shows read-only, beside the terminals. */
+export const REMOTE_VIEW_KINDS = ["sketch", "mermaid", "graphx"] as const;
+export type RemoteViewKind = (typeof REMOTE_VIEW_KINDS)[number];
+
+export type RemoteViewTab = {
+  tabId: number;
+  spaceId: string;
+  kind: RemoteViewKind;
+  title: string;
+  color: string | null;
+  active: boolean;
+  /** The text a GraphX tab was converted from, when it was. */
+  origin: "mermaid" | "plantuml" | null;
+};
+
+/**
+ * remote.tab.view: what a drawing or diagram tab shows now. `since` is the
+ * `version` the phone already has: the answer is then `unchanged` without a
+ * render. `dark` renders a drawing or Mermaid diagram for a dark screen.
+ */
+export type RemoteTabViewPayload = {
+  tabId: number;
+  since?: string;
+  dark?: boolean;
+};
+
+/** A rendered picture: SVG, or PNG when the SVG would be too large. */
+export type RemoteViewImage = {
+  mime: "image/svg+xml" | "image/png";
+  /** Base64 of the file. */
+  data: string;
+  width: number;
+  height: number;
+};
+
+type RemoteTabViewBase = {
+  tabId: number;
+  kind: RemoteViewKind;
+  title: string;
+  /** Changes whenever what the tab shows changes. */
+  version: string;
+};
+
+export type RemoteTabView =
+  | (RemoteTabViewBase & { unchanged: true })
+  | (RemoteTabViewBase & {
+      kind: "sketch" | "mermaid";
+      /** Null for a drawing with nothing on it yet. */
+      image: RemoteViewImage | null;
+      /** The PNG was drawn smaller than the drawing to fit the size cap. */
+      reduced?: boolean;
+    })
+  | (RemoteTabViewBase & {
+      kind: "graphx";
+      /** The GraphX document as the desktop's GraphX tab validated it, JSON;
+       *  drawn on the phone by the desktop's own sandboxed GraphX frame
+       *  (`/graphx/index.html`). */
+      spec: string;
+    });
+
+/** The largest picture remote.tab.view sends, before base64. */
+export const REMOTE_VIEW_MAX_BYTES = 4 * 1024 * 1024;
+/** The largest GraphX document it sends (the desktop's own cap is 48 KiB). */
+export const REMOTE_VIEW_MAX_SPEC_CHARS = 256 * 1024;
+/**
+ * Static files of the GraphX frame the bridge serves without a token, as it
+ * serves the page's own assets: `GET /graphx/<file>`.
+ */
+export const REMOTE_GRAPHX_FILES = [
+  "index.html",
+  "frame.js",
+  "engine.js",
+] as const;
 
 /* ------------------------- Pi-Terax chat (remote.chat.*) ---------------- */
 
@@ -489,12 +573,25 @@ export const REMOTE_KEYS = {
 export type RemoteKey = keyof typeof REMOTE_KEYS;
 
 export const REMOTE_INPUT_MAX_CHARS = 4000;
+/** A text of several lines (a paste) may be longer than a typed line. */
+export const REMOTE_INPUT_PASTE_MAX_CHARS = 12_000;
+/**
+ * How long the desktop waits between the text and the Enter that submits it.
+ * Agent CLIs (Claude Code, Codex) take a carriage return that arrives in the
+ * same burst as the text as part of a paste, a new line, not a submit.
+ */
+export const REMOTE_SUBMIT_DELAY_MS = 90;
 
 export type RemoteInputPayload = {
   leafId: number;
-  /** Typed as is; one line, no control characters. */
+  /**
+   * One line is typed as is. Several lines (separated by `\n`; tabs allowed)
+   * go as one bracketed paste, and only to a program that turned bracketed
+   * paste on, so a shell never runs them one by one. No other control
+   * characters.
+   */
   text?: string;
-  /** Press Enter after the text. */
+  /** Press Enter after the text, as its own key a moment later. */
   submit?: boolean;
   key?: RemoteKey;
 };

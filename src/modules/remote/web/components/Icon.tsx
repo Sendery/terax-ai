@@ -48,6 +48,8 @@ const PATHS = {
   ),
   back: <path d="m15 6-6 6 6 6" />,
   plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  fit: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
   more: <path d="M5 12h.01M12 12h.01M19 12h.01" />,
   flow: (
     <>

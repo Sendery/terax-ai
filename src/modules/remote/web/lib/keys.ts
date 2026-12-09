@@ -54,3 +54,41 @@ export function typedChar(before: string, after: string): string | null {
     if (after[i] !== before[i]) return after[i];
   return null;
 }
+
+/**
+ * What the terminal field sends when the user submits it: its text (several
+ * lines stay one paste on the desktop) with Enter after it, or a bare Enter
+ * when it is empty. Line breaks become `\n`; trailing ones are dropped, since
+ * the Enter after the text already ends the last line.
+ */
+export function draftInput(
+  draft: string,
+): { text: string; submit: true } | { key: "enter" } {
+  const text = draft.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+  return text ? { text, submit: true } : { key: "enter" };
+}
+
+/** Lines in a draft, for the note that a paste goes as one. */
+export function draftLines(draft: string): number {
+  const text = draft.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+  return text ? text.split("\n").length : 0;
+}
+
+/**
+ * Whether a key press in the terminal field submits it: any Enter, unless an
+ * IME is composing. The field takes line breaks only from a paste.
+ */
+export function submitsField(event: {
+  key: string;
+  isComposing?: boolean;
+  keyCode?: number;
+}): boolean {
+  if (event.key !== "Enter") return false;
+  // 229: the key went to an IME composition, not to the field.
+  return !event.isComposing && event.keyCode !== 229;
+}
+
+/** Whether a `beforeinput` is the field's Enter (IMEs that send no key). */
+export function insertsLineBreak(inputType: string): boolean {
+  return inputType === "insertLineBreak" || inputType === "insertParagraph";
+}

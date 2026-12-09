@@ -195,3 +195,66 @@ describe("projectRemoteTabs", () => {
     expect(fallback.spaces[0].active).toBe(true);
   });
 });
+
+describe("drawings and diagrams in remote.tabs", () => {
+  it("lists them read-only beside the terminals, in tab order", () => {
+    const tabs = [
+      tab(1),
+      {
+        id: 2,
+        kind: "sketch",
+        spaceId: "work",
+        title: "Drawing",
+        customTitle: "  Plan ",
+        sketchId: "s-1",
+        color: "blue",
+      },
+      {
+        id: 3,
+        kind: "graphx",
+        spaceId: "home",
+        title: "Flow",
+        graphId: "g",
+        documentId: "d",
+        source: "{}",
+        revision: 4,
+        placement: "tab",
+        origin: { format: "plantuml", text: "@startuml" },
+      },
+      { id: 4, kind: "mermaid", spaceId: "work", title: "", source: "graph TD" },
+      { id: 5, kind: "editor", spaceId: "work", title: "a.ts", path: "/a.ts" },
+    ] as unknown as Tab[];
+    const result = projectRemoteTabs(source({ tabs, activeTabId: 3 }));
+
+    expect(result.tabs.map((t) => t.tabId)).toEqual([1]);
+    expect(result.views).toEqual([
+      {
+        tabId: 2,
+        spaceId: "work",
+        kind: "sketch",
+        title: "Plan",
+        color: expect.stringMatching(/^#/),
+        active: false,
+        origin: null,
+      },
+      {
+        tabId: 3,
+        spaceId: "home",
+        kind: "graphx",
+        title: "Flow",
+        color: null,
+        active: true,
+        origin: "plantuml",
+      },
+      {
+        tabId: 4,
+        spaceId: "work",
+        kind: "mermaid",
+        title: "Mermaid",
+        color: null,
+        active: false,
+        origin: null,
+      },
+    ]);
+  });
+});

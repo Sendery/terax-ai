@@ -79,12 +79,25 @@ describe("dock", () => {
   it("drops terminals the desktop no longer lists", () => {
     const state: DockState = {
       terminals: [1, 2, 3],
-      fresh: [2],
+      fresh: [],
       active: "term:2",
     };
     const pruned = dockReducer(state, { type: "prune", alive: [1, 3] });
     expect(pruned).toEqual({ terminals: [1, 3], fresh: [], active: "term:1" });
     expect(dockReducer(state, { type: "prune", alive: [1, 2, 3] })).toBe(state);
+  });
+
+  it("keeps a terminal opened a moment ago that a stale list misses", () => {
+    const state: DockState = {
+      terminals: [1, 2],
+      fresh: [2],
+      active: "term:2",
+    };
+    expect(dockReducer(state, { type: "prune", alive: [1] })).toBe(state);
+    const settled = dockReducer(state, { type: "settle", leafId: 2 });
+    expect(dockReducer(settled, { type: "prune", alive: [1] }).terminals).toEqual(
+      [1],
+    );
   });
 
   it("knows the neighbours of the active view", () => {
