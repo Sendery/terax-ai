@@ -4,7 +4,7 @@ use modules::{
     agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, clipboard_image, exit_signals, fs, git, history, lsp, mcp, net, notify,
     oauth, pi,
     pisessions, privacy, profile,
-    pty, reader, remote, scheduler, secrets, shell, sketch_export, slotmonit, tts, waker, workspace,
+    pty, reader, remote, scheduler, secrets, shell, sketch_export, sketch_recording, slotmonit, tts, waker, workspace,
 };
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -445,6 +445,12 @@ pub fn run() {
             capture::capture_persist,
             sketch_export::sketch_export_persist,
             sketch_export::sketch_export_copy,
+            sketch_recording::sketch_recording_begin,
+            sketch_recording::sketch_recording_write,
+            sketch_recording::sketch_recording_read,
+            sketch_recording::sketch_recording_discard,
+            sketch_recording::sketch_recording_list,
+            sketch_recording::sketch_recording_get,
             pty::pty_open,
             pty::pty_write,
             pty::pty_resize,
