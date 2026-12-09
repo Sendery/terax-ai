@@ -35,7 +35,7 @@ export function NewTabSheet({ onClose }: { onClose: () => void }) {
       shell.refreshTabs();
       onClose();
       if (opened.kind === "terminal") shell.openTerminal(opened.leafId, true);
-      else if (opened.kind === "drawing") shell.show("tabs");
+      else if (opened.kind === "drawing") shell.openView(opened.tabId);
       else shell.show("pi");
     } catch (error) {
       setProblem(messageOf(error, "Nothing was opened on the desktop"));

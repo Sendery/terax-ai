@@ -10,6 +10,7 @@ import type {
   RemoteTab,
   RemoteTabPane,
   RemoteTabsResult,
+  RemoteViewTab,
 } from "./protocol";
 
 export type TabsSource = {
@@ -92,14 +93,51 @@ function paneOf(
   };
 }
 
+type ViewTab = Extract<Tab, { kind: "sketch" | "mermaid" | "graphx" }>;
+
+export function isViewTab(tab: Tab): tab is ViewTab {
+  return tab.kind === "sketch" || tab.kind === "mermaid" || tab.kind === "graphx";
+}
+
+const VIEW_FALLBACK_TITLE: Record<ViewTab["kind"], string> = {
+  sketch: "Drawing",
+  mermaid: "Mermaid",
+  graphx: "GraphX",
+};
+
+export function viewTitle(tab: ViewTab): string {
+  return clip(
+    (tab.customTitle?.trim() || tab.title?.trim() || VIEW_FALLBACK_TITLE[tab.kind]),
+    TITLE_MAX_CHARS,
+  );
+}
+
+function viewOf(tab: ViewTab, activeTabId: number | null): RemoteViewTab {
+  return {
+    tabId: tab.id,
+    spaceId: tab.spaceId,
+    kind: tab.kind,
+    title: viewTitle(tab),
+    color: tab.color ? TAB_COLOR_CSS[tab.color] : null,
+    active: tab.id === activeTabId,
+    origin: tab.kind === "graphx" ? (tab.origin?.format ?? null) : null,
+  };
+}
+
 /**
- * Terminal tabs as the phone draws them. A private tab is left out whole,
+ * Terminal tabs as the phone draws them, and the drawings and diagrams it
+ * shows read-only. A private tab is left out whole,
  * layout and all, and only counted, so the phone can say something is hidden.
  */
 export function projectRemoteTabs(source: TabsSource): RemoteTabsResult {
   const tabs: RemoteTab[] = [];
+  const views: RemoteViewTab[] = [];
   let privateTerminals = 0;
   for (const tab of source.tabs) {
+    if (isViewTab(tab)) {
+      views.push(viewOf(tab, source.activeTabId));
+      continue;
+    }
     if (tab.kind !== "terminal") continue;
     if (tab.private) {
       privateTerminals += 1;
@@ -133,5 +171,6 @@ export function projectRemoteTabs(source: TabsSource): RemoteTabsResult {
     })),
     tabs,
     privateTerminals,
+    views,
   };
 }

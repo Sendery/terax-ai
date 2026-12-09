@@ -33,6 +33,7 @@ import PiView from "@/modules/remote/web/views/PiView";
 import ReaderView from "@/modules/remote/web/views/ReaderView";
 import TabsView from "@/modules/remote/web/views/TabsView";
 import TerminalView from "@/modules/remote/web/views/TerminalView";
+import ViewerView from "@/modules/remote/web/views/ViewerView";
 import {
   lazy,
   Suspense,
@@ -101,6 +102,7 @@ function DesktopShell({
   const [problem, setProblem] = useState<Problem | null>(null);
   const [tabs, setTabs] = useState<RemoteTabsResult | null>(null);
   const [reader, setReader] = useState<{ docId: string | null } | null>(null);
+  const [viewer, setViewer] = useState<number | null>(null);
 
   const shellDesktop = useMemo(() => companion.desktop(), []);
   const desktopKey = shellDesktop?.id ?? desktopId ?? "default";
@@ -184,6 +186,7 @@ function DesktopShell({
 
   const show = useCallback((view: ViewId) => {
     setReader(null);
+    setViewer(null);
     dispatch({ type: "show", view });
   }, []);
 
@@ -217,10 +220,15 @@ function DesktopShell({
       show,
       openTerminal: (leafId, fresh) => {
         setReader(null);
+        setViewer(null);
         dispatch({ type: "open", leafId, fresh });
       },
       closeTerminal: (leafId) => dispatch({ type: "close", leafId }),
       openReader: (docId) => setReader({ docId: docId ?? null }),
+      openView: (tabId) => {
+        setReader(null);
+        setViewer(tabId);
+      },
       goHome: companion.canGoHome() ? () => companion.openHome() : null,
     };
   }, [
@@ -275,12 +283,14 @@ function DesktopShell({
           previousColor={peekColor(near.previous, tabs)}
           nextColor={peekColor(near.next, tabs)}
           edgesOnly={dock.active === "flow"}
-          disabled={reader !== null}
+          disabled={reader !== null || viewer !== null}
           onStep={(delta) => dispatch({ type: "step", delta })}
         >
           {visited.has("pi") ? (
             <div className="r-pane" hidden={dock.active !== "pi"}>
-              <PiView active={dock.active === "pi" && reader === null} />
+              <PiView
+                active={dock.active === "pi" && reader === null && viewer === null}
+              />
             </div>
           ) : null}
           {visited.has("flow") ? (
@@ -288,13 +298,17 @@ function DesktopShell({
               <Suspense
                 fallback={<p className="r-hint">Loading Agent Flow…</p>}
               >
-                <FlowView active={dock.active === "flow" && reader === null} />
+                <FlowView
+                  active={
+                    dock.active === "flow" && reader === null && viewer === null
+                  }
+                />
               </Suspense>
             </div>
           ) : null}
           {dock.active === "tabs" ? (
             <div className="r-pane">
-              <TabsView active={reader === null} />
+              <TabsView active={reader === null && viewer === null} />
             </div>
           ) : null}
           {leafId !== null ? (
@@ -309,9 +323,17 @@ function DesktopShell({
                 onClose={() => setReader(null)}
               />
             </div>
+          ) : viewer !== null ? (
+            <div className="r-pane r-pane-over">
+              <ViewerView
+                key={viewer}
+                tabId={viewer}
+                onClose={() => setViewer(null)}
+              />
+            </div>
           ) : null}
         </Swiper>
-        {reader ? null : <Dock state={dock} />}
+        {reader || viewer !== null ? null : <Dock state={dock} />}
       </main>
     </ShellContext.Provider>
   );

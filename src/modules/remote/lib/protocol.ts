@@ -66,6 +66,7 @@ export const REMOTE_ONLY_COMMANDS = [
   "remote.terminal.attach",
   "remote.terminal.start",
   "remote.terminal.paste",
+  "remote.tab.view",
 ] as const;
 
 export const REMOTE_READ_DEFAULT_LINES = 200;
@@ -207,7 +208,85 @@ export type RemoteTabsResult = {
   spaces: { id: string; name: string; color: string | null; active: boolean }[];
   tabs: RemoteTab[];
   privateTerminals: number;
+  /** Drawings and diagrams, shown read-only; absent from older desktops. */
+  views?: RemoteViewTab[];
 };
+
+/* ------------------ Drawings and diagrams (remote.tab.view) ------------- */
+
+/** Tabs the phone shows read-only, beside the terminals. */
+export const REMOTE_VIEW_KINDS = ["sketch", "mermaid", "graphx"] as const;
+export type RemoteViewKind = (typeof REMOTE_VIEW_KINDS)[number];
+
+export type RemoteViewTab = {
+  tabId: number;
+  spaceId: string;
+  kind: RemoteViewKind;
+  title: string;
+  color: string | null;
+  active: boolean;
+  /** The text a GraphX tab was converted from, when it was. */
+  origin: "mermaid" | "plantuml" | null;
+};
+
+/**
+ * remote.tab.view: what a drawing or diagram tab shows now. `since` is the
+ * `version` the phone already has: the answer is then `unchanged` without a
+ * render. `dark` renders a drawing or Mermaid diagram for a dark screen.
+ */
+export type RemoteTabViewPayload = {
+  tabId: number;
+  since?: string;
+  dark?: boolean;
+};
+
+/** A rendered picture: SVG, or PNG when the SVG would be too large. */
+export type RemoteViewImage = {
+  mime: "image/svg+xml" | "image/png";
+  /** Base64 of the file. */
+  data: string;
+  width: number;
+  height: number;
+};
+
+type RemoteTabViewBase = {
+  tabId: number;
+  kind: RemoteViewKind;
+  title: string;
+  /** Changes whenever what the tab shows changes. */
+  version: string;
+};
+
+export type RemoteTabView =
+  | (RemoteTabViewBase & { unchanged: true })
+  | (RemoteTabViewBase & {
+      kind: "sketch" | "mermaid";
+      /** Null for a drawing with nothing on it yet. */
+      image: RemoteViewImage | null;
+      /** The PNG was drawn smaller than the drawing to fit the size cap. */
+      reduced?: boolean;
+    })
+  | (RemoteTabViewBase & {
+      kind: "graphx";
+      /** The GraphX document as the desktop's GraphX tab validated it, JSON;
+       *  drawn on the phone by the desktop's own sandboxed GraphX frame
+       *  (`/graphx/index.html`). */
+      spec: string;
+    });
+
+/** The largest picture remote.tab.view sends, before base64. */
+export const REMOTE_VIEW_MAX_BYTES = 4 * 1024 * 1024;
+/** The largest GraphX document it sends (the desktop's own cap is 48 KiB). */
+export const REMOTE_VIEW_MAX_SPEC_CHARS = 256 * 1024;
+/**
+ * Static files of the GraphX frame the bridge serves without a token, as it
+ * serves the page's own assets: `GET /graphx/<file>`.
+ */
+export const REMOTE_GRAPHX_FILES = [
+  "index.html",
+  "frame.js",
+  "engine.js",
+] as const;
 
 /* ------------------------- Pi-Terax chat (remote.chat.*) ---------------- */
 

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   REMOTE_CLIENT_HEADER,
   REMOTE_GATED_REGISTRY_COMMANDS,
+  REMOTE_GRAPHX_FILES,
   REMOTE_PROTOCOL,
   REMOTE_ONLY_COMMANDS,
   REMOTE_REGISTRY_COMMANDS,
@@ -82,6 +83,24 @@ describe("remote command allowlist parity", () => {
           (REMOTE_GATED_REGISTRY_COMMANDS as readonly string[]).includes(id) ||
             id === "terminal.focus",
         ).toBe(true);
+  });
+
+  it("serves the GraphX frame files the page loads, and only those", () => {
+    const source = readFileSync(
+      new URL("src-tauri/src/modules/remote/server.rs", repoRoot),
+      "utf8",
+    );
+    const line = source
+      .split("\n")
+      .find((l) => l.startsWith("const GRAPHX_FILES"));
+    expect(line).toBeDefined();
+    expect((line?.match(/"[^"]+"/g) ?? []).map((n) => n.slice(1, -1))).toEqual(
+      [...REMOTE_GRAPHX_FILES],
+    );
+    for (const name of REMOTE_GRAPHX_FILES)
+      expect(
+        readFileSync(new URL(`public/graphx/${name}`, repoRoot)).length,
+      ).toBeGreaterThan(0);
   });
 
   it("speaks the same protocol and client header as the Rust bridge", () => {

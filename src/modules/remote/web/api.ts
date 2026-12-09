@@ -23,7 +23,11 @@ export class RemoteApiError extends Error {
 
 export type RemoteApi = {
   hello: () => Promise<RemoteHello>;
-  call: <T>(command: RemoteCommand, payload?: unknown) => Promise<T>;
+  call: <T>(
+    command: RemoteCommand,
+    payload?: unknown,
+    options?: { timeoutMs?: number },
+  ) => Promise<T>;
   /** Sends an image or a WAV to the desktop's upload store; with a name, any
    *  file, kept under that name for a terminal. */
   upload: (body: Blob, mime: string, name?: string) => Promise<RemoteUpload>;
@@ -106,12 +110,22 @@ export function createRemoteApi(
       });
       return body as unknown as RemoteHello;
     },
-    async call<T>(command: RemoteCommand, payload?: unknown) {
-      const body = await request(fetchImpl, token, "/api/command", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ command, payload: payload ?? null }),
-      });
+    async call<T>(
+      command: RemoteCommand,
+      payload?: unknown,
+      options?: { timeoutMs?: number },
+    ) {
+      const body = await request(
+        fetchImpl,
+        token,
+        "/api/command",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ command, payload: payload ?? null }),
+        },
+        options?.timeoutMs,
+      );
       if (body.ok !== true) throw failure(body, 200);
       return body.value as T;
     },

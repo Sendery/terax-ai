@@ -146,6 +146,31 @@ describe("lookups", () => {
     expect(groups[1].tabs[0].title).toBe("notes");
     expect(tabsBySpace(null)).toEqual([]);
   });
+
+  it("keeps a space that holds only drawings or diagrams", () => {
+    const groups = tabsBySpace({
+      spaces: [
+        { id: "a", name: "A", color: null, active: true },
+        { id: "b", name: "B", color: null, active: false },
+      ],
+      tabs: [],
+      privateTerminals: 0,
+      views: [
+        {
+          tabId: 5,
+          spaceId: "b",
+          kind: "sketch",
+          title: "Plan",
+          color: null,
+          active: false,
+          origin: null,
+        },
+      ],
+    });
+    expect(groups.map((g) => [g.id, g.tabs.length, g.views.length])).toEqual([
+      ["b", 0, 1],
+    ]);
+  });
 });
 
 describe("tailLines", () => {

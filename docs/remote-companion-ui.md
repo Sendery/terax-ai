@@ -70,11 +70,24 @@ The Tabs view's `+` (and its empty state) opens the desktop's New tab menu as
 far as the phone can follow it: a terminal (`terminal.open` with no command,
 in the desktop's working folder; the phone opens it at once, and the dock keeps
 it while a tab list sent before it existed arrives), an empty drawing
-(`sketch.open` with no source) and a new Terax AI chat (`remote.chat.new`, then
+(`sketch.open` with no source; the phone then shows it read-only) and a new Terax AI chat (`remote.chat.new`, then
 the Pi-Terax view). Private terminals, editors, previews, GraphX from scratch
 and git views stay on the desktop. The commands go to the paired desktop only:
 a desktop it shows as a remote space is not reachable from the phone, which
 pairs with that desktop directly instead.
+
+Drawings and diagrams are listed in the Tabs view beside the terminals (cards
+and tree), each with its kind. Tapping one shows it read-only over the view,
+as Reader does (`ViewerView`): a drawing or a Mermaid diagram as the picture
+`remote.tab.view` renders on the desktop, in the phone's light or dark, which
+pans with a finger, zooms with two, a double tap or the header's buttons, and
+fits the screen at first; a GraphX tab, converted from Mermaid or PlantUML or
+not, in the desktop's own GraphX frame (`/graphx/index.html`, sandboxed
+without same-origin), which pans and zooms it itself. The view asks every 3
+seconds whether the tab changed and redraws only then; a tab closed on the
+desktop says so. Nothing is edited from the phone: the drawing is edited on
+the desktop and its window, detached or not. A drawing opened from New tab
+shows here at once, empty until something is drawn on the desktop.
 
 A tapped link to anything but the tunnel (http, https or mailto) opens in the
 phone's browser; the page stays where it was.

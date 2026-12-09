@@ -1,4 +1,4 @@
-import type { RemoteTab } from "@/modules/remote/lib/protocol";
+import type { RemoteTab, RemoteViewTab } from "@/modules/remote/lib/protocol";
 import {
   DesktopHeader,
   IconButton,
@@ -19,6 +19,7 @@ import {
   tabTone,
 } from "@/modules/remote/web/lib/tabs";
 import { shortPath } from "@/modules/remote/web/lib/view";
+import { viewKindLabel } from "@/modules/remote/web/lib/viewer";
 import { useShell } from "@/modules/remote/web/shell";
 import { useTails } from "@/modules/remote/web/views/useTails";
 import {
@@ -143,6 +144,7 @@ function CardsMode({
   const shown =
     space === ALL ? groups : groups.filter((group) => group.id === space);
   const tabs = shown.flatMap((group) => group.tabs);
+  const views = shown.flatMap((group) => group.views);
   return (
     <>
       {groups.length > 1 ? (
@@ -158,7 +160,7 @@ function CardsMode({
             aria-selected={space === ALL}
             onClick={() => setSpace(ALL)}
           >
-            All · {groups.reduce((n, g) => n + g.tabs.length, 0)}
+            All · {groups.reduce((n, g) => n + g.tabs.length + g.views.length, 0)}
           </button>
           {groups.map((group) => (
             <button
@@ -168,7 +170,7 @@ function CardsMode({
               aria-selected={space === group.id}
               onClick={() => setSpace(group.id)}
             >
-              {group.name} · {group.tabs.length}
+              {group.name} · {group.tabs.length + group.views.length}
             </button>
           ))}
         </div>
@@ -176,6 +178,9 @@ function CardsMode({
       <div className="r-scroll r-cards">
         {tabs.map((tab) => (
           <TabCard key={tab.tabId} tab={tab} tails={tails} watch={watch} />
+        ))}
+        {views.map((view) => (
+          <ViewCard key={view.tabId} view={view} />
         ))}
       </div>
     </>
@@ -277,6 +282,34 @@ function TabCard({
   );
 }
 
+/** A drawing or a diagram: opens read-only over the tabs. */
+function ViewCard({ view }: { view: RemoteViewTab }) {
+  const shell = useShell();
+  const kind = viewKindLabel(view);
+  return (
+    <button
+      type="button"
+      className="r-tab-card r-view-card"
+      style={
+        view.color ? ({ "--r-tint": view.color } as CSSProperties) : undefined
+      }
+      aria-label={`Show ${view.title}, ${kind}, read-only`}
+      onClick={() => shell.openView(view.tabId)}
+    >
+      <span className="r-tab-card-head">
+        <span className="r-tab-swatch" aria-hidden="true" />
+        <span className="r-tab-card-title">{view.title}</span>
+        <span className="r-meta">{kind}</span>
+        <span className="r-badge r-muted">View</span>
+      </span>
+      <span className="r-view-card-body" aria-hidden="true">
+        <Icon name={view.kind === "sketch" ? "pencil" : "flow"} size={22} />
+        <span>Read-only on the phone</span>
+      </span>
+    </button>
+  );
+}
+
 function TreeMode({ groups }: { groups: SpaceGroup[] }) {
   const shell = useShell();
   const [closedSpaces, setClosedSpaces] = useState<ReadonlySet<string>>(
@@ -311,7 +344,7 @@ function TreeMode({ groups }: { groups: SpaceGroup[] }) {
               <Icon name="chev" size={12} className={open ? "" : "r-rot"} />
               <span>Space · {group.name}</span>
               <span className="r-rule" aria-hidden="true" />
-              <span>{group.tabs.length}</span>
+              <span>{group.tabs.length + group.views.length}</span>
             </button>
             {open
               ? group.tabs.map((tab) => {
@@ -390,6 +423,34 @@ function TreeMode({ groups }: { groups: SpaceGroup[] }) {
                     </div>
                   );
                 })
+              : null}
+            {open
+              ? group.views.map((view) => (
+                  <div
+                    key={view.tabId}
+                    className="r-tree-tab"
+                    style={
+                      view.color
+                        ? ({ "--r-tint": view.color } as CSSProperties)
+                        : undefined
+                    }
+                  >
+                    <button
+                      type="button"
+                      className="r-tree-tab-row"
+                      aria-label={`Show ${view.title}, ${viewKindLabel(view)}, read-only`}
+                      onClick={() => shell.openView(view.tabId)}
+                    >
+                      <Icon
+                        name={view.kind === "sketch" ? "pencil" : "flow"}
+                        size={12}
+                      />
+                      <span className="r-tab-bar" aria-hidden="true" />
+                      <span className="r-tree-tab-title">{view.title}</span>
+                      <span className="r-meta">{viewKindLabel(view)}</span>
+                    </button>
+                  </div>
+                ))
               : null}
           </section>
         );

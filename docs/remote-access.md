@@ -43,13 +43,14 @@ A paired device can:
 - see the agent sessions in those panes: state, pending question, recap, running tasks and pull requests;
 - open the desktop's Agent Flow (canvas, nodes, timeline and replay, source filters, layout and zoom settings, the agent inspector), the same component as the detached window, and jump from an agent to its terminal;
 - see the tabs and spaces with each tab's split layout, colour and the agent in every pane;
+- see drawing (Excalidraw) and diagram (GraphX, Mermaid, GraphX converted from PlantUML) tabs read-only, following them as they change on the desktop;
 - read the Terax AI chat: its sessions, the newest messages, its state, the agents and the models on offer (the selected one, the models starred in the desktop picker, catalogue models included, then the built-in list);
 - have a short text rendered with the desktop's voice and play it on the phone (nothing plays on the desktop);
 - list the Reader library and stream a document's audio that is already rendered;
 - with **Can type**: type text, press Enter, and send the keys a phone keyboard lacks (Esc, Tab, arrows, Ctrl-C and others), and start a pane that has not been started yet by focusing it on the desktop;
 - with **Can type**: write to the Terax AI chat (with photos), start a new chat, change its agent or model, stop it and answer its approvals; dictate with the desktop's local dictation; open text in the Reader, render its next segments and save the reading position and bookmarks.
 
-A paired device with **Can type** may also open, split and close terminals, open an empty drawing, focus, rename, colour and close tabs, and attach a pane to replicate its terminal; the phone's Tabs view offers New tab (terminal, drawing, Terax AI chat) through those commands and `remote.chat.new`; that is what a second Terax paired as a desktop uses (see [Desktop peers](remote-peers.md)). It cannot reach private terminals or non-terminal tabs at all, cannot run a shell command through those commands, and cannot call any other Terax command.
+A paired device with **Can type** may also open, split and close terminals, open an empty drawing, focus, rename, colour and close tabs, and attach a pane to replicate its terminal; the phone's Tabs view offers New tab (terminal, drawing, Terax AI chat) through those commands and `remote.chat.new`; that is what a second Terax paired as a desktop uses (see [Desktop peers](remote-peers.md)). It cannot reach private terminals, and of the other tabs only reads drawings and diagrams; it cannot run a shell command through those commands, and cannot call any other Terax command.
 
 ## Protocol
 
@@ -58,6 +59,7 @@ The bridge speaks a small subset of HTTP/1.1. Requests carry a sized body or non
 | Route | Auth | Purpose |
 | --- | --- | --- |
 | `GET /`, `GET /assets/<file>` | none | The remote page and its hashed assets. They are the app's own bundle. |
+| `GET /graphx/<file>` | none | `index.html`, `frame.js` and `engine.js` of the desktop's GraphX frame, from the same bundle, for the phone to draw a GraphX tab in a frame sandboxed without same-origin. The HTML carries its own strict policy (scripts from itself, inline styles, nothing to fetch); every file has an `ETag` of the app version and its content and answers `304` to a matching `If-None-Match`, so the 2 MB engine travels once per version. |
 | `POST /api/pair` | pairing code | Body `{code, name, clientKey, kind?, appVersion?}`, `kind` `"phone"` (default) or `"desktop"`, `appVersion` the pairing app's version. Answers `{deviceId, token, address, desktopName, protocol}` once. |
 | `GET /api/hello` | device token | Desktop name, `version`, `protocol`, and what this device may do (`device.write`, `device.kind`). The client sends `X-Terax-Client: <kind>/<version>`; see [Versions](#versions). `401` means the device was removed. |
 | `POST /api/command` | device token | Body `{command, payload}`. Answers the command registry's `{ok, value}` or `{ok, error}`. |
@@ -88,6 +90,7 @@ Commands a device may send:
 | `remote.flow.snapshot`, `remote.flow.trace` | no | the remote bridge |
 | `remote.terminal.input`, `remote.terminal.paste` | yes | the remote bridge |
 | `remote.tabs` | no | `lib/tabsCommands.ts` |
+| `remote.tab.view` | no | `lib/viewCommands.ts` |
 | `remote.chat.state` | no | `lib/chatCommands.ts` |
 | `remote.chat.send`, `remote.chat.configure`, `remote.chat.approve`, `remote.chat.stop`, `remote.chat.new` | yes | `lib/chatCommands.ts` |
 | `remote.chat.switch`, `remote.chat.rename`, `remote.chat.delete` | yes | `lib/chatCommands.ts` |
@@ -98,7 +101,7 @@ Commands a device may send:
 
 `remote.chat.state` sends each message as parts: Markdown text, collapsed reasoning, images and other files (by type and name, never their bytes), the web sources a reply cites (http and https only) and tool calls with their state and, when one failed, its error. The phone renders the Markdown with Streamdown, as the desktop does. A device that may type changes conversation with `remote.chat.switch`, so the chat it shows is the one Stop and Approve act on; a read-only device passes `sessionId` to `remote.chat.state` to read another conversation without opening it on the desktop.
 
-`remote.voice.speak`, `remote.voice.transcribe` and `remote.reader.prepare` may take up to 120 seconds to answer; every other command keeps the 15 second window.
+`remote.voice.speak`, `remote.voice.transcribe`, `remote.reader.prepare` and `remote.tab.view` may take up to 120 seconds to answer; every other command keeps the 15 second window.
 
 `remote.flow.snapshot` wakes an on-demand Agent Flow source in the main window (`RemoteFlowSource`), which runs only while a phone has asked in the last 20 seconds and returns the detached window's snapshot without any run of a private shell. `remote.flow.trace` reads one transcript, and only for a session that snapshot already shows. On the phone the Agent Flow module runs unchanged; a small stand-in for Tauri's internals carries its one `invoke` (`agent_flow_trace`) to `remote.flow.trace`.
 
@@ -116,7 +119,8 @@ A pane of a restored tab nobody opened since has no shell yet: `remote.terminal.
 
 The payloads and answers are typed in `src/modules/remote/lib/protocol.ts`. Each domain keeps its validation and projections in a pure module with its dependencies injected; `lib/companionHandlers.ts` binds them to the stores, and loads the speech, dictation and Reader code only when a phone first asks for it.
 
-- **`remote.tabs`** lists terminal tabs with their pane layout, colour, focus, start state and agent. A private tab is left out whole, layout and directories included, and only counted in `privateTerminals`.
+- **`remote.tabs`** lists terminal tabs with their pane layout, colour, focus, start state and agent. A private tab is left out whole, layout and directories included, and only counted in `privateTerminals`. Drawing, Mermaid and GraphX tabs are listed apart in `views` (absent from older desktops), with their kind and, for GraphX, the text they were converted from.
+- **`remote.tab.view {tabId, since?, dark?}`** answers what such a tab shows now, with a `version`; given the version the phone holds it answers `unchanged` without rendering, so the phone asks every 3 seconds while it shows one. A drawing is read wherever it is (its tab, its detached window through `sketchRpc`, or its file) and rendered with the desktop's Excalidraw export: SVG up to 2 MiB, otherwise a PNG of at most 2400, 1600 or 1024 pixels a side, whichever fits 4 MiB (`reduced` when drawn smaller than the drawing); drawings of more than 20000 elements, and pictures that fit no size, are refused with a message. An empty drawing answers `image: null`. A Mermaid tab is rendered as its tab renders it (strict security level, no HTML labels). A GraphX tab answers its document as the tab validates it (at most 256 KiB), which the phone draws in the desktop's GraphX frame from `GET /graphx/`. Renders are cached per tab and version (six), and `dark` is part of the version. It may take up to 120 seconds to answer.
 - **`remote.chat.*`** works on the desktop's Terax AI chat. Messages are projected to text, an image marker (never its bytes) and tool calls with their one-line summary and, while one waits, its approval id. Sending to a session other than the active one first makes it active on the desktop, and the chat window opens so the desktop shows what the phone started. Images come from `/api/upload`; their type is taken from their bytes, not from what the phone said. A model is accepted only from the list offered (models whose provider needs no key or has one), and an agent only from the configured ones. Approvals are answered only while the desktop's active session is waiting on that id.
 - **`remote.voice.transcribe`** takes a WAV upload and runs it through the desktop's local dictation with its language, writing style and dictionary, starting the engine if it is installed but stopped. **`remote.voice.speak`** renders up to 4000 characters with the desktop's active voice (or `voiceId`), joins the pieces into one WAV and answers `{mediaId, durationMs}`; when rendering would outlast the answer window it stops early and adds `truncated: true`.
 - **`remote.reader.*`** reads and changes the Reader library through the Reader's own player code. `document` lists the segments that have something to say, with their cache key and whether they are rendered for the document's voice; `prepare` renders up to six of them; `progress` moves the reading position to the first word of a segment and can add a bookmark there.
