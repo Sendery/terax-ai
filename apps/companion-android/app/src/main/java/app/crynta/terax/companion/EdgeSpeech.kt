@@ -44,7 +44,7 @@ class EdgeSpeech private constructor(context: Context) {
                 SttEngine(model, models.store.dir(model), THREADS).also { stt = it }
             }
             touch()
-            engine.transcribe(pcm, language, phoneLanguage(), isCancelled)
+            engine.transcribe(pcm, language, isCancelled)
         }
         return text to pcm.durationMs
     }
@@ -105,11 +105,11 @@ class EdgeSpeech private constructor(context: Context) {
         /** Big cores of a mid-range phone; more threads mostly add contention. */
         private const val THREADS = 4
 
-        private const val LIBRARY = "libsherpa-onnx-jni.so"
+        private const val LIBRARY = "libonnxruntime.so"
 
         /**
-         * Why this install cannot run edge speech, or null when it can: the sherpa-onnx library
-         * ships for arm64 only. Checked on disk, so asking does not load the library.
+         * Why this install cannot run edge speech, or null when it can: the app ships ONNX
+         * Runtime for arm64 only. Checked on disk, so asking does not load the library.
          */
         fun nativeProblem(context: Context): String? {
             val dir = context.applicationInfo.nativeLibraryDir ?: return NO_LIBRARY

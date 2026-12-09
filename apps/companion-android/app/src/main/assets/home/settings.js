@@ -100,7 +100,10 @@
 
   /* ------------------------------------------------------------------- voice */
 
-  var LANGUAGE_NAMES = { "": "Detect (or the phone's language)", es: "Español", en: "English", ca: "Català", fr: "Français", de: "Deutsch", it: "Italiano", pt: "Português" };
+  var LANGUAGE_NAMES = {
+    "": "Detect", es: "Español", en: "English", fr: "Français", de: "Deutsch", it: "Italiano", pt: "Português",
+    nl: "Nederlands", pl: "Polski", el: "Ελληνικά", ar: "العربية", ja: "日本語", ko: "한국어", vi: "Tiếng Việt", zh: "中文"
+  };
 
   function speech() {
     return state.speech || { dictation: "remote", listening: "remote", language: "", languages: [""] };
@@ -350,11 +353,11 @@
         { id: "b", name: "MacBook M2", version: "0.9.0-dev.37", lastSeenMs: now - 3600e3, update: { side: "desktop", required: false, version: "0.9.0-dev.37" } }
       ],
       models: [
-        { id: "stt-sample", kind: "stt", title: "Canary 180M Flash", description: "Dictation with punctuation and capitals", languages: ["es", "en", "de", "fr"], license: "CC-BY-4.0 (NVIDIA)", source: "huggingface.co/csukuangfj/...", sizeBytes: 207e6, installed: true, bytesOnDisk: 207e6, state: "idle" },
-        { id: "tts-sample", kind: "tts", title: "Supertonic 3", description: "Reading voice for the Reader and read-aloud", languages: ["es", "en", "+29"], license: "OpenRAIL-M weights, MIT code", source: "huggingface.co/csukuangfj2/...", sizeBytes: 145e6, installed: false, bytesOnDisk: 36e6, state: "downloading", doneBytes: 36e6 }
+        { id: "stt-sample", kind: "stt", title: "Cohere Transcribe 2 Nano", description: "Dictation with punctuation, the desktop's Light model; detects the language", languages: ["es", "en", "fr", "de", "it", "pt"], license: "Apache-2.0 (Cohere)", source: "huggingface.co/onnx-community/...", sizeBytes: 546e6, installed: true, bytesOnDisk: 546e6, state: "idle" },
+        { id: "tts-sample", kind: "tts", title: "Kitten TTS 2 Nano", description: "A 17M Kokoro-style voice per language, the smallest download", languages: ["es", "en"], license: "Apache-2.0 (KittenML)", source: "huggingface.co/KittenML/...", sizeBytes: 48e6, installed: false, bytesOnDisk: 20e6, state: "downloading", doneBytes: 20e6 }
       ],
       freeBytes: 12e9,
-      speech: { dictation: "edge", listening: "remote", language: "", languages: ["", "es", "en", "ca", "fr", "de", "it", "pt"], dictationUses: "stt-sample", listeningUses: null },
+      speech: { dictation: "edge", listening: "remote", language: "", languages: ["", "es", "en", "fr", "de", "it", "pt", "nl", "pl", "el", "ar", "ja", "ko", "vi", "zh"], dictationUses: "stt-sample", listeningUses: null },
       appearance: ui.defaultAppearance(),
       themes: Object.keys(THEMES),
       uiFonts: ["Inter", "IBM Plex Sans", "Space Grotesk", "DM Sans", "Manrope", "Source Sans 3"],
