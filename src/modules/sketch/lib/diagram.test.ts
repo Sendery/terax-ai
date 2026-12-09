@@ -101,7 +101,14 @@ describe("extractDiagram", () => {
         dashed: false,
       },
       // Drawn from the decision with the head at its start: it points back.
-      { id: "e2", from: "n1", to: "n3", arrow: true, dashed: true },
+      {
+        id: "e2",
+        from: "n1",
+        to: "n3",
+        arrow: true,
+        dashed: true,
+        kind: "async",
+      },
     ]);
   });
 });
@@ -136,7 +143,7 @@ describe("diagramToGraphx", () => {
     expect(spec.edges[1]).toMatchObject({
       from: "n1",
       to: "n3",
-      emphasis: "muted",
+      kind: "async",
     });
   });
 
