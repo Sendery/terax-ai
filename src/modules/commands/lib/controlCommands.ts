@@ -9,6 +9,13 @@ import { CHAT_LAYOUT_MODES, type ChatLayoutMode } from "@/modules/ai/lib/chatLay
 import { WATCH_ACTIONS, type WatchAction } from "@/modules/watchers/lib/watch";
 import type { CommandParamSchema } from "./registry";
 import {
+  SESSION_COMMAND_IDS,
+  SESSION_COMMAND_SPECS,
+  type SessionCommandHandlers,
+  type SessionCommandId,
+  type SessionCommandPayloads,
+} from "./sessionCommands";
+import {
   APP_COMMAND_IDS,
   APP_COMMAND_SPECS,
   type AppCommandHandlers,
@@ -57,6 +64,7 @@ export const CONTROL_COMMAND_IDS = [
   "reader.generate",
   ...WORKSPACE_COMMAND_IDS,
   ...APP_COMMAND_IDS,
+  ...SESSION_COMMAND_IDS,
 ] as const;
 
 export type ControlCommandId = (typeof CONTROL_COMMAND_IDS)[number];
@@ -94,7 +102,7 @@ export type WatchFields = {
   prompt?: string;
 };
 
-export type ControlPayloads = WorkspaceCommandPayloads & AppCommandPayloads & {
+export type ControlPayloads = WorkspaceCommandPayloads & AppCommandPayloads & SessionCommandPayloads & {
   "terminal.list": undefined;
   "terminal.read": { leafId: number; lines?: number };
   "terminal.open": { cwd?: string; command?: string; title?: string };
@@ -181,7 +189,7 @@ export type ControlPayloads = WorkspaceCommandPayloads & AppCommandPayloads & {
 
 type Reply = Promise<unknown> | unknown;
 
-export type ControlHandlers = WorkspaceCommandHandlers & AppCommandHandlers & {
+export type ControlHandlers = WorkspaceCommandHandlers & AppCommandHandlers & SessionCommandHandlers & {
   listTerminals: () => Reply;
   readTerminal: (payload: ControlPayloads["terminal.read"]) => Reply;
   openTerminal: (payload: ControlPayloads["terminal.open"]) => Reply;
@@ -334,6 +342,7 @@ function watchParams(required: boolean): ControlParam[] {
 const CONTROL_SPECS: Record<ControlCommandId, ControlSpec> = {
   ...WORKSPACE_COMMAND_SPECS,
   ...APP_COMMAND_SPECS,
+  ...SESSION_COMMAND_SPECS,
   "terminal.list": {
     description:
       "List every terminal pane that is not private: pane id, tab, space, title, directory, whether it has focus and which coding agent runs in it. Private terminals are counted, never described.",
@@ -965,6 +974,9 @@ export function dispatchControlCommand(
   }
   if ((APP_COMMAND_IDS as readonly string[]).includes(id)) {
     return handlers[id as AppCommandId](payload as never);
+  }
+  if ((SESSION_COMMAND_IDS as readonly string[]).includes(id)) {
+    return handlers[id as SessionCommandId](payload as never);
   }
   const p = payload as never;
   switch (id) {

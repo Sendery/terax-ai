@@ -1,0 +1,48 @@
+{
+  "snapshot": {
+    "version": 1,
+    "savedAt": 1764300000000,
+    "sessions": [
+      {
+        "agent": "claude",
+        "cwd": "/Users/ana/code/web",
+        "spaceId": "default",
+        "sessionId": "9f1c4d2e-0000-4000-8000-000000000000",
+        "tabIndex": 0,
+        "leafIndex": 0,
+        "tabTitle": "agents",
+        "tabColor": "blue",
+        "startedAt": 1764290000000
+      },
+      {
+        "agent": "codex",
+        "cwd": "/Users/ana/code/api",
+        "spaceId": "default",
+        "tabIndex": 0,
+        "leafIndex": 1,
+        "tabTitle": "agents",
+        "tabColor": "blue",
+        "startedAt": 1764290000001
+      },
+      {
+        "agent": "pi",
+        "cwd": "/Users/ana/code/platform/infra",
+        "spaceId": "sp-mf3k2a-x7q2pd",
+        "sessionId": "pi_session_01",
+        "tabIndex": 0,
+        "leafIndex": 1,
+        "tabTitle": "platform",
+        "startedAt": 1764290000002
+      },
+      {
+        "agent": "claude",
+        "cwd": "/Users/ana",
+        "spaceId": "sp-mf3k2a-x7q2pd",
+        "sessionId": "1a2b3c4d-0000-4000-8000-000000000000",
+        "tabIndex": 4,
+        "tabTitle": "ana",
+        "startedAt": 1764290000003
+      }
+    ]
+  }
+}

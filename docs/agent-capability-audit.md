@@ -50,6 +50,7 @@ An agent can read the same information live: `app.guide` (MCP `terax_inspect gui
 | Settings window | Cmd/Ctrl+, | `settings.open` | `terax_manage_panels.open_settings` | `terax_call` | covered (values excluded) |
 | Remote access status and paired devices | Settings > Remote | `remote.status` | `terax_inspect.remote_status` | `terax_call` | added (changes excluded) |
 | Remote Terax peers (desktop as a space) | Spaces menu > Remote | `remote.peers`, `remote.focusPeer` | `terax_inspect.list_remote_peers`, `terax_manage_tabs.focus_remote_peer` | `terax_call` | added (pairing excluded) |
+| Session save and restore (what a relaunch reopens, how it is stored) | automatic; restore dialog and notices | `session.status`, `session.save`, `app.quit` | `terax_inspect.session_status`, `terax_manage_tabs.save_session`, `quit_app` | `terax_call` | added |
 | Companion phone | Android app | the phone's own bridge routes (`docs/remote-access.md`) | none | none | excluded (not an agent surface) |
 | Private terminals | Cmd/Ctrl+R | none | none | none | excluded |
 | AI diff approve or reject | AI diff tab | none | none | none | excluded |
@@ -138,6 +139,8 @@ Every shortcut of `src/modules/shortcuts/shortcuts.ts` (default bindings, Cmd on
 | `remote.status`, `remote.peers` | read | `terax_inspect.remote_status`, `list_remote_peers` |
 | `remote.focusPeer` | act | `terax_manage_tabs.focus_remote_peer` |
 | `chat.state` | read | `terax_inspect.chat_state` |
+| `session.status` / `session.save` | read / act | `terax_inspect.session_status`, `terax_manage_tabs.save_session` |
+| `app.quit` | approve (stops every agent and terminal in Terax) | `terax_manage_tabs.quit_app` |
 | `chat.send` | approve, shell-capable (`terax_run` in Pi) | `terax_chat.send_chat_message` |
 | `chat.new`, `chat.switch`, `chat.stop`, `chat.configure` | act | `terax_chat.new_chat`, `switch_chat`, `stop_chat`, `configure_chat` |
 

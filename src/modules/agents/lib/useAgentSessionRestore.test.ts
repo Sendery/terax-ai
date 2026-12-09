@@ -11,6 +11,8 @@ const controls = vi.hoisted(() => ({
   ready: true,
   submit: vi.fn<(leaf: number, text: string) => Promise<void>>(),
   clear: vi.fn(async () => {}),
+  waiting: 0,
+  peak: 0,
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -42,7 +44,10 @@ vi.mock("@/modules/terminal", async () => {
         _timeout: number,
         current: () => boolean,
       ) => {
+        controls.waiting++;
+        controls.peak = Math.max(controls.peak, controls.waiting);
         await controls.readiness;
+        controls.waiting--;
         if (!controls.ready || !current()) return false;
         try {
           await controls.submit(leaf, text);
@@ -54,10 +59,24 @@ vi.mock("@/modules/terminal", async () => {
     }),
   };
 });
-vi.mock("@/modules/agents/lib/restoreStore", () => ({
-  clearRestoreSnapshot: controls.clear,
-  readRestoreSnapshot: () => controls.snapshot,
-}));
+vi.mock("@/modules/agents/lib/restoreStore", async () => {
+  const { readRestoreSnapshotValue } = await import(
+    "@/modules/agents/lib/restore"
+  );
+  return {
+    clearRestoreSnapshot: controls.clear,
+    readRestoreSnapshot: async () => {
+      const parsed = readRestoreSnapshotValue(await controls.snapshot);
+      return {
+        snapshot: parsed.ok ? parsed.snapshot : null,
+        report: null,
+        rejected: [],
+        invalid: 0,
+        error: null,
+      };
+    },
+  };
+});
 const { useAgentSessionRestore } = await import(
   "@/modules/agents/lib/useAgentSessionRestore"
 );
@@ -118,6 +137,8 @@ beforeEach(() => {
   controls.ready = true;
   controls.submit.mockReset().mockResolvedValue(undefined);
   controls.clear.mockClear();
+  controls.waiting = 0;
+  controls.peak = 0;
 });
 it.each(["private", "closed", "cwd", "leaf"])(
   "does not resume after its target becomes %s during readiness",
@@ -148,7 +169,8 @@ it("keeps capture unsettled until the asynchronous native submission completes",
   sent.resolve();
   await tick();
   expect(controls.values[1]).toBe(true);
-  expect(controls.clear).toHaveBeenCalledOnce();
+  // Capture replaces the snapshot with what is live; nothing empty is written first.
+  expect(controls.clear).not.toHaveBeenCalled();
 });
 it("does not send twice when restore is called again while readiness is pending", async () => {
   const ready = deferred();
@@ -222,15 +244,70 @@ it("restarts boot recovery safely after effect setup and cleanup replay", async 
   expect(controls.values[1]).toBe(true);
 });
 
-it("waits for recovery snapshot deletion before enabling capture", async () => {
+it("clears the snapshot and waits for it only when restore is turned off", async () => {
   const cleared = deferred();
   controls.clear.mockReturnValueOnce(cleared.promise);
-  const { api } = RestoreHarness();
-  api.restore([saved]);
+  const api = useAgentSessionRestore({
+    ready: true,
+    policy: "never",
+    shellFlavor: "posix",
+    getTabs: () => [],
+    knownSpaceIds: () => ["space"],
+    activeSpaceId: () => "space",
+    newTabInSpace: vi.fn(() => 1),
+    warmTab: vi.fn(),
+    setActiveId: vi.fn(),
+  });
+  for (const effect of controls.effects) effect();
   await tick();
-  expect(controls.submit).toHaveBeenCalledOnce();
+  expect(controls.clear).toHaveBeenCalledOnce();
   expect(controls.values[1]).toBe(false);
   cleared.resolve();
   await tick();
+  expect(controls.values[1]).toBe(true);
+  expect(api.pending).toEqual([]);
+});
+
+it("reopens every session of a large snapshot with at most four starting at once", async () => {
+  const ready = deferred();
+  controls.readiness = ready.promise;
+  const count = 60;
+  const tabs: Tab[] = Array.from({ length: count }, (_, i) => ({
+    id: 1000 + i,
+    kind: "terminal",
+    title: `t${i}`,
+    spaceId: "space",
+    cwd: `/repo/${i}`,
+    activeLeafId: 5000 + i,
+    paneTree: { kind: "leaf", id: 5000 + i, cwd: `/repo/${i}` },
+  }));
+  const sessions: SavedAgentSession[] = tabs.map((_, i) => ({
+    ...saved,
+    cwd: `/repo/${i}`,
+    tabIndex: i,
+    leafIndex: 0,
+    sessionId: `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`,
+  }));
+  const api = useAgentSessionRestore({
+    ready: true,
+    policy: "ask",
+    shellFlavor: "posix",
+    getTabs: () => tabs,
+    knownSpaceIds: () => ["space"],
+    activeSpaceId: () => "space",
+    newTabInSpace: vi.fn(() => 1),
+    warmTab: vi.fn(),
+    setActiveId: vi.fn(),
+  });
+  api.restore(sessions);
+  await tick();
+  expect(controls.peak).toBe(4);
+  ready.resolve();
+  for (let i = 0; i < 40 && controls.submit.mock.calls.length < count; i++) {
+    await tick();
+  }
+  expect(controls.submit).toHaveBeenCalledTimes(count);
+  expect(controls.peak).toBe(4);
+  expect(new Set(controls.submit.mock.calls.map(([leaf]) => leaf)).size).toBe(count);
   expect(controls.values[1]).toBe(true);
 });

@@ -107,6 +107,11 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         summary: "Remote access state and paired devices; the pairing code itself is never returned.",
       },
       list_remote_peers: { command: "remote.peers", summary: "Paired remote Terax desktops and which one is on screen." },
+      session_status: {
+        command: "session.status",
+        summary:
+          "How the session is saved and what this launch restored: files, last verified write, backups, rejected files, agent restore progress.",
+      },
       chat_state: {
         command: "chat.state",
         summary: "Terax AI chat sessions, run status, agents and models, without message contents.",
@@ -315,7 +320,7 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
     name: "terax_manage_tabs",
     title: "Manage Terax tabs",
     purpose:
-      "Arrange existing tabs and spaces: focus, rename, colour, reorder, pin or close tabs, move a tab to another space, switch space. Read tab ids with terax_inspect snapshot and space ids with terax_inspect list_spaces first. close_tab removes a tab; everything else is reversible.",
+      "Arrange existing tabs and spaces: focus, rename, colour, reorder, pin or close tabs, move a tab to another space, switch space; save the session (tabs, panes and agent sessions) and verify it, or quit or relaunch Terax after saving. Read tab ids with terax_inspect snapshot and space ids with terax_inspect list_spaces first. close_tab removes a tab and quit_app ends every agent and terminal in Terax; everything else is reversible.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: true,
@@ -353,6 +358,14 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       focus_remote_peer: {
         command: "remote.focusPeer",
         summary: "Show a paired remote Terax in place of the local workspace, or return to it.",
+      },
+      save_session: {
+        command: "session.save",
+        summary: "Save every tab, pane and agent session now and verify each write.",
+      },
+      quit_app: {
+        command: "app.quit",
+        summary: "Quit Terax as Cmd-Q does, saving first, or relaunch it as an update does.",
       },
     },
   },

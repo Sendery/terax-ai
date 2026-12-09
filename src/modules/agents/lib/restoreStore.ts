@@ -1,49 +1,86 @@
-import { LazyStore } from "@tauri-apps/plugin-store";
+import {
+  loadUsable,
+  type VaultLoadReport,
+  type VaultReason,
+  type VaultRejected,
+  vaultWrite,
+} from "@/modules/session/lib/vault";
+import { createDocWriter, type WriteOutcome } from "@/modules/session/lib/writer";
 import {
   type AgentRestoreSnapshot,
-  parseRestoreSnapshot,
+  RESTORE_SNAPSHOT_VERSION,
+  readRestoreSnapshotValue,
   type SavedAgentSession,
 } from "./restore";
 
 /**
  * Which agent sessions were live the last time Terax was running.
  *
- * Kept out of `terax-spaces.json` on purpose: the space state describes tabs
- * and is rewritten on every tab change, while this is a short-lived record that
- * is consumed and cleared on the next launch. Writing it continuously rather
- * than at shutdown is what makes it survive a crash, an update, or a
- * reinstall - none of which get to run a close handler.
+ * A document of its own in the session vault, apart from the spaces: the
+ * space state describes tabs, while this is a record the next launch consumes.
+ * It is written while the agents run rather than at shutdown, which is what
+ * makes it survive a crash or a kill; every exit that can wait also saves it
+ * once more on the way out.
  */
-const STORE_PATH = "terax-agent-restore.json";
-const KEY_SNAPSHOT = "snapshot";
+const writer = createDocWriter<AgentRestoreSnapshot>((payload, reason) =>
+  vaultWrite("agents", payload, reason),
+);
 
-const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 500 });
+export type ReadRestore = {
+  snapshot: AgentRestoreSnapshot | null;
+  report: VaultLoadReport | null;
+  rejected: VaultRejected[];
+  /** Saved entries dropped because they could not be reopened. */
+  invalid: number;
+  error: string | null;
+};
 
-export async function readRestoreSnapshot(): Promise<AgentRestoreSnapshot | null> {
+export async function readRestoreSnapshot(): Promise<ReadRestore> {
+  let invalid = 0;
   try {
-    return parseRestoreSnapshot(await store.get(KEY_SNAPSHOT));
-  } catch {
-    return null;
+    const { report, value, rejected } = await loadUsable<AgentRestoreSnapshot | null>(
+      "agents",
+      (loaded) => {
+        // Older builds kept the snapshot under a `snapshot` key of their store.
+        const raw =
+          loaded.format === "legacy"
+            ? (loaded.payload as { snapshot?: unknown } | null)?.snapshot
+            : loaded.payload;
+        const parsed = readRestoreSnapshotValue(raw);
+        if (!parsed.ok) return parsed;
+        invalid = parsed.invalid;
+        return { ok: true, value: parsed.snapshot };
+      },
+    );
+    return { snapshot: value, report, rejected, invalid, error: null };
+  } catch (error) {
+    return {
+      snapshot: null,
+      report: null,
+      rejected: [],
+      invalid,
+      error: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 
-export async function writeRestoreSnapshot(
+export function writeRestoreSnapshot(
   snapshot: AgentRestoreSnapshot,
-): Promise<void> {
-  try {
-    await store.set(KEY_SNAPSHOT, snapshot);
-  } catch {
-    // A snapshot that cannot be written is a lost convenience, never an error
-    // the user has to deal with mid-session.
-  }
+  reason: VaultReason = "change",
+): Promise<WriteOutcome> {
+  return writer.set(snapshot, reason);
 }
 
-export async function clearRestoreSnapshot(): Promise<void> {
-  try {
-    await store.delete(KEY_SNAPSHOT);
-  } catch {
-    /* ignore */
-  }
+/** Records that nothing is waiting to be reopened. The backups keep the rest. */
+export function clearRestoreSnapshot(): Promise<WriteOutcome> {
+  return writer.set(
+    { version: RESTORE_SNAPSHOT_VERSION, savedAt: Date.now(), sessions: [] },
+    "restore",
+  );
+}
+
+export function flushRestoreSnapshot(reason?: VaultReason): Promise<WriteOutcome> {
+  return writer.flush(reason);
 }
 
 export type { AgentRestoreSnapshot, SavedAgentSession };

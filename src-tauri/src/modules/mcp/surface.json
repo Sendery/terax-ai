@@ -9,7 +9,7 @@
     {
       "name": "terax_inspect",
       "title": "Inspect Terax",
-      "description": "Read the running Terax app without changing it: the manual of the whole app (guide), window layout, tabs, spaces, terminal panes and their scrollback, notes, scheduled tasks, watches, speech, drawings, themes, remote access, the Terax AI chat, the command catalog and every command palette entry, file content search and PNG captures of a surface. Private terminals are never listed or read.\n\nActions:\n- guide(topic?): The manual of the whole app by topic (overview, commands, palette, shortcuts, recipes, limits). Read overview before anything else.\n- list_palette(): Every command palette entry and keyboard shortcut action, live: enabled or why not, its key binding, and how to run it.\n- list_sketches(): Excalidraw drawing tabs and whether each is out in its own window.\n- read_sketch(sketchId, format?): A drawing's boxes, text, frames and arrows as Mermaid or GraphX.\n- inspect_sketch(sketchId, offset?, limit?, elementIds?, skipParts?): Every element of a drawing with id, bounds, text, colours, style, frame, groups, bindings and GraphX data, plus scene bounds and canvas; paged.\n- export_sketch(sketchId, fileType, scale?, maxSize?, background?, dark?, padding?, elementIds?, frameId?, inline?): Render a whole drawing (or elements or a frame) to png, svg, excalidraw, mermaid or graphx in the app cache, whatever is on screen; returns path, bytes, width and height. png with inline true also returns the image.\n- sketch_library(category?): The GraphX components (kinds, shapes, edge styles) a drawing can place.\n- list_sketch_copies(sketchId): Copies of a drawing kept before agent edits Excalidraw cannot undo, with what each edit deleted.\n- list_sketch_recordings(limit?): Explanations the user recorded over drawings (frames, voice, actions), newest first.\n- read_sketch_recording(recordingId): One drawing recording: paths of its GIF, PNG frames, audio and texts, plus its timed transcript and action log.\n- list_themes(): Built-in and custom themes, the one in use and the appearance.\n- remote_status(): Remote access state and paired devices; the pairing code itself is never returned.\n- list_remote_peers(): Paired remote Terax desktops and which one is on screen.\n- chat_state(): Terax AI chat sessions, run status, agents and models, without message contents.\n- read_graphx(graphId): Read a GraphX document source and revision explicitly.\n- status(): Whether a Terax instance is reachable from this server, and which one. Call it first when another call fails to connect.\n- snapshot(): Redacted window state: active space and tab, every tab (id, kind, title, cwd), sidebar, scheduled tasks and speech status. Tab ids from here feed the other tools.\n- list_commands(): The full registry catalog with every argument, type and enum value.\n- build_info(): Repository, branch, commit and channel of the running binary.\n- list_terminals(): Every terminal pane that is not private: pane id (leafId), tab, space, directory, focus and the coding agent running in it.\n- read_terminal(leafId, lines?): Tail of one terminal pane's scrollback, secrets redacted.\n- list_spaces(): Spaces (named groups of tabs) and which one is active.\n- list_watches(): Watches with their command, interval, state and last change.\n- read_watch(id): One watch with the output of its last run.\n- list_notes(): Note cards on the active tab.\n- list_chat_responses(): List the active Terax AI chat's completed response IDs for Read here, without returning message contents.\n- git_status(repoRoot, offset?): Read staged, unstaged and untracked paths in an authorized Git worktree.\n- list_tasks(): Scheduled tasks with their prompts and schedules.\n- speech_status(): Installed and running speech engines and downloaded models.\n- list_voices(language?): Every voice (profiles and presets), with readiness, for speak.\n- dictation_status(): Local dictation: provider, engines, models, install jobs, style and memory tiers.\n- list_reader_documents(): Documents in the Reader library and where reading stopped.\n- reader_state(docId?): A Reader document's position, word, timing, speed and cut points.\n- search_content(query, root, caseInsensitive?, maxResults?): Ripgrep content search under a root; secret paths are never returned.\n- capture(target, tabId?): Rasterize a Terax surface to a PNG in the app cache and return its path. Refused while a private terminal is in scope.\n- wait(ms): Pause before reading state again, for UI changes that settle asynchronously.",
+      "description": "Read the running Terax app without changing it: the manual of the whole app (guide), window layout, tabs, spaces, terminal panes and their scrollback, notes, scheduled tasks, watches, speech, drawings, themes, remote access, the Terax AI chat, the command catalog and every command palette entry, file content search and PNG captures of a surface. Private terminals are never listed or read.\n\nActions:\n- guide(topic?): The manual of the whole app by topic (overview, commands, palette, shortcuts, recipes, limits). Read overview before anything else.\n- list_palette(): Every command palette entry and keyboard shortcut action, live: enabled or why not, its key binding, and how to run it.\n- list_sketches(): Excalidraw drawing tabs and whether each is out in its own window.\n- read_sketch(sketchId, format?): A drawing's boxes, text, frames and arrows as Mermaid or GraphX.\n- inspect_sketch(sketchId, offset?, limit?, elementIds?, skipParts?): Every element of a drawing with id, bounds, text, colours, style, frame, groups, bindings and GraphX data, plus scene bounds and canvas; paged.\n- export_sketch(sketchId, fileType, scale?, maxSize?, background?, dark?, padding?, elementIds?, frameId?, inline?): Render a whole drawing (or elements or a frame) to png, svg, excalidraw, mermaid or graphx in the app cache, whatever is on screen; returns path, bytes, width and height. png with inline true also returns the image.\n- sketch_library(category?): The GraphX components (kinds, shapes, edge styles) a drawing can place.\n- list_sketch_copies(sketchId): Copies of a drawing kept before agent edits Excalidraw cannot undo, with what each edit deleted.\n- list_sketch_recordings(limit?): Explanations the user recorded over drawings (frames, voice, actions), newest first.\n- read_sketch_recording(recordingId): One drawing recording: paths of its GIF, PNG frames, audio and texts, plus its timed transcript and action log.\n- list_themes(): Built-in and custom themes, the one in use and the appearance.\n- remote_status(): Remote access state and paired devices; the pairing code itself is never returned.\n- list_remote_peers(): Paired remote Terax desktops and which one is on screen.\n- session_status(): How the session is saved and what this launch restored: files, last verified write, backups, rejected files, agent restore progress.\n- chat_state(): Terax AI chat sessions, run status, agents and models, without message contents.\n- read_graphx(graphId): Read a GraphX document source and revision explicitly.\n- status(): Whether a Terax instance is reachable from this server, and which one. Call it first when another call fails to connect.\n- snapshot(): Redacted window state: active space and tab, every tab (id, kind, title, cwd), sidebar, scheduled tasks and speech status. Tab ids from here feed the other tools.\n- list_commands(): The full registry catalog with every argument, type and enum value.\n- build_info(): Repository, branch, commit and channel of the running binary.\n- list_terminals(): Every terminal pane that is not private: pane id (leafId), tab, space, directory, focus and the coding agent running in it.\n- read_terminal(leafId, lines?): Tail of one terminal pane's scrollback, secrets redacted.\n- list_spaces(): Spaces (named groups of tabs) and which one is active.\n- list_watches(): Watches with their command, interval, state and last change.\n- read_watch(id): One watch with the output of its last run.\n- list_notes(): Note cards on the active tab.\n- list_chat_responses(): List the active Terax AI chat's completed response IDs for Read here, without returning message contents.\n- git_status(repoRoot, offset?): Read staged, unstaged and untracked paths in an authorized Git worktree.\n- list_tasks(): Scheduled tasks with their prompts and schedules.\n- speech_status(): Installed and running speech engines and downloaded models.\n- list_voices(language?): Every voice (profiles and presets), with readiness, for speak.\n- dictation_status(): Local dictation: provider, engines, models, install jobs, style and memory tiers.\n- list_reader_documents(): Documents in the Reader library and where reading stopped.\n- reader_state(docId?): A Reader document's position, word, timing, speed and cut points.\n- search_content(query, root, caseInsensitive?, maxResults?): Ripgrep content search under a root; secret paths are never returned.\n- capture(target, tabId?): Rasterize a Terax surface to a PNG in the app cache and return its path. Refused while a private terminal is in scope.\n- wait(ms): Pause before reading state again, for UI changes that settle asynchronously.",
       "annotations": {
         "title": "Inspect Terax",
         "readOnlyHint": true,
@@ -36,6 +36,7 @@
               "list_themes",
               "remote_status",
               "list_remote_peers",
+              "session_status",
               "chat_state",
               "read_graphx",
               "status",
@@ -316,6 +317,10 @@
         },
         "list_remote_peers": {
           "command": "remote.peers",
+          "params": []
+        },
+        "session_status": {
+          "command": "session.status",
           "params": []
         },
         "chat_state": {
@@ -857,7 +862,7 @@
     {
       "name": "terax_manage_tabs",
       "title": "Manage Terax tabs",
-      "description": "Arrange existing tabs and spaces: focus, rename, colour, reorder, pin or close tabs, move a tab to another space, switch space. Read tab ids with terax_inspect snapshot and space ids with terax_inspect list_spaces first. close_tab removes a tab; everything else is reversible.\n\nActions:\n- link_tabs(tabId, partnerTabId): Link two eligible tabs in one space and open their side-by-side view.\n- unlink_tabs(tabId): Separate linked tabs, keeping both tabs open.\n- resize_linked_tabs(tabId, percent): Set the left side of a linked pair to 20–80 percent.\n- create_space(name, root?): Create and switch to a space with a terminal, optionally in an authorized directory.\n- rename_space(spaceId, name): Rename an existing space.\n- remove_space(spaceId): Remove a space and close its tabs. Spaces with private terminals cannot be removed by an agent.\n- focus_tab(tabId): Make a tab active.\n- close_tab(tabId?): Close a tab, or the active one when tabId is omitted.\n- rename_tab(tabId, title): Set a custom tab title.\n- reset_tab_title(tabId): Drop the custom title so the tab follows its content again.\n- set_tab_color(tabId, color): Set or clear a tab's accent colour.\n- move_tab(tabId, index): Move a tab to an index within its space.\n- pin_tab(tabId, pinned): Pin or unpin an editor tab.\n- move_tab_to_space(tabId, spaceId): Move a tab to another space.\n- focus_space(spaceId): Switch to a space.\n- focus_remote_peer(peerId?): Show a paired remote Terax in place of the local workspace, or return to it.",
+      "description": "Arrange existing tabs and spaces: focus, rename, colour, reorder, pin or close tabs, move a tab to another space, switch space; save the session (tabs, panes and agent sessions) and verify it, or quit or relaunch Terax after saving. Read tab ids with terax_inspect snapshot and space ids with terax_inspect list_spaces first. close_tab removes a tab and quit_app ends every agent and terminal in Terax; everything else is reversible.\n\nActions:\n- link_tabs(tabId, partnerTabId): Link two eligible tabs in one space and open their side-by-side view.\n- unlink_tabs(tabId): Separate linked tabs, keeping both tabs open.\n- resize_linked_tabs(tabId, percent): Set the left side of a linked pair to 20–80 percent.\n- create_space(name, root?): Create and switch to a space with a terminal, optionally in an authorized directory.\n- rename_space(spaceId, name): Rename an existing space.\n- remove_space(spaceId): Remove a space and close its tabs. Spaces with private terminals cannot be removed by an agent.\n- focus_tab(tabId): Make a tab active.\n- close_tab(tabId?): Close a tab, or the active one when tabId is omitted.\n- rename_tab(tabId, title): Set a custom tab title.\n- reset_tab_title(tabId): Drop the custom title so the tab follows its content again.\n- set_tab_color(tabId, color): Set or clear a tab's accent colour.\n- move_tab(tabId, index): Move a tab to an index within its space.\n- pin_tab(tabId, pinned): Pin or unpin an editor tab.\n- move_tab_to_space(tabId, spaceId): Move a tab to another space.\n- focus_space(spaceId): Switch to a space.\n- focus_remote_peer(peerId?): Show a paired remote Terax in place of the local workspace, or return to it.\n- save_session(): Save every tab, pane and agent session now and verify each write.\n- quit_app(relaunch?): Quit Terax as Cmd-Q does, saving first, or relaunch it as an update does.",
       "annotations": {
         "title": "Manage Terax tabs",
         "readOnlyHint": false,
@@ -886,7 +891,9 @@
               "pin_tab",
               "move_tab_to_space",
               "focus_space",
-              "focus_remote_peer"
+              "focus_remote_peer",
+              "save_session",
+              "quit_app"
             ],
             "description": "What to do. Each action's arguments are listed in the tool description; ? marks optional ones."
           },
@@ -948,6 +955,10 @@
           "peerId": {
             "type": "string",
             "description": "Peer id from remote.peers. Omit to return to the local workspace."
+          },
+          "relaunch": {
+            "type": "boolean",
+            "description": "Start Terax again after it quits, as an update does."
           }
         },
         "required": [
@@ -1059,6 +1070,16 @@
           "command": "remote.focusPeer",
           "params": [
             "peerId"
+          ]
+        },
+        "save_session": {
+          "command": "session.save",
+          "params": []
+        },
+        "quit_app": {
+          "command": "app.quit",
+          "params": [
+            "relaunch"
           ]
         }
       }

@@ -274,6 +274,7 @@ import {
   type ReaderDockBinding,
   WorkspaceSurface,
 } from "./components/WorkspaceSurface";
+import { useSessionFlushBridge } from "@/modules/session";
 import { useAppCloseGuard } from "./hooks/useAppCloseGuard";
 import { FlowWindowBridge } from "@/modules/agent-flow/FlowWindowBridge";
 import { useTabCloseGuards } from "./hooks/useTabCloseGuards";
@@ -479,6 +480,8 @@ export default function App() {
     activeSpaceId: activeSpaceId ?? DEFAULT_SPACE_ID,
     enabled: spacesHydrated,
   });
+  // Rust asks for one last verified save before a quit or an update.
+  useSessionFlushBridge();
 
   const restoreAgentSessionsPref = usePreferencesStore(
     (s) => s.restoreAgentSessions,

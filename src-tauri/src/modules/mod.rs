@@ -25,6 +25,7 @@ pub mod remote;
 pub mod scheduler;
 pub mod secrets;
 pub mod secrets_vault;
+pub mod session_vault;
 pub mod shell;
 pub mod sketch_export;
 pub mod sketch_recording;

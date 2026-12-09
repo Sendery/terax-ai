@@ -11,7 +11,12 @@ import {
   type RestorableAgent,
   type SavedAgentSession,
 } from "./restore";
-import { writeRestoreSnapshot } from "./restoreStore";
+import { registerFlusher } from "@/modules/session/lib/flush";
+import { createSaveScheduler } from "@/modules/session/lib/schedule";
+import type { VaultReason } from "@/modules/session/lib/vault";
+import type { WriteOutcome } from "@/modules/session/lib/writer";
+import { forgetResumed, pendingResumed, resumedHint } from "./restoreHints";
+import { flushRestoreSnapshot, writeRestoreSnapshot } from "./restoreStore";
 
 /** Agents whose sessions can be reopened, mapped from the detected harness. */
 function restorableAgent(harness: AgentHarness): RestorableAgent | null {
@@ -21,6 +26,8 @@ function restorableAgent(harness: AgentHarness): RestorableAgent | null {
 }
 
 const PERSIST_DEBOUNCE_MS = 1000;
+/** Longest a change waits while agent state keeps changing. */
+const PERSIST_MAX_WAIT_MS = 4000;
 /** Floor between two transcript listings for one leaf, so signals cannot storm IPC. */
 const RESOLVE_INTERVAL_MS = 5000;
 /** Transcripts read per directory: enough to skip the ones other leaves hold. */
@@ -46,6 +53,66 @@ type Live = {
   tabColor?: SavedAgentSession["tabColor"];
   startedAt: number;
 };
+
+type Position = {
+  spaceId: string;
+  tabIndex: number;
+  leafIndex: number;
+  cwd: string | undefined;
+  tabTitle: string;
+  tabColor?: SavedAgentSession["tabColor"];
+};
+
+/** Where a pane sits, counted the way the restore matcher counts. */
+function panePosition(tabs: Tab[], leafId: number): Position | null {
+  const counters = new Map<string, number>();
+  for (const tab of tabs) {
+    if (!isSerializableTab(tab)) continue;
+    const tabIndex = counters.get(tab.spaceId) ?? 0;
+    counters.set(tab.spaceId, tabIndex + 1);
+    if (tab.kind !== "terminal") continue;
+    const leafIndex = leafIds(tab.paneTree).indexOf(leafId);
+    if (leafIndex < 0) continue;
+    return {
+      spaceId: tab.spaceId,
+      tabIndex,
+      leafIndex,
+      cwd: findLeafCwd(tab.paneTree, leafId) ?? tab.cwd,
+      tabTitle: tab.customTitle ?? tab.title,
+      ...(tab.color !== undefined && { tabColor: tab.color }),
+    };
+  }
+  return null;
+}
+
+/**
+ * Sessions a restore resumed whose agent has not shown up live yet, at the
+ * pane they were typed into, so a crash in that window does not lose them.
+ */
+function carriedResumes(live: readonly Live[], tabs: Tab[]): SavedAgentSession[] {
+  const liveLeaves = new Set(live.map((entry) => entry.leafId));
+  const out: SavedAgentSession[] = [];
+  for (const [leafId, session] of pendingResumed()) {
+    if (liveLeaves.has(leafId)) {
+      forgetResumed(leafId);
+      continue;
+    }
+    const position = panePosition(tabs, leafId);
+    if (!position || position.cwd !== session.cwd) {
+      forgetResumed(leafId);
+      continue;
+    }
+    out.push({
+      ...session,
+      spaceId: position.spaceId,
+      tabIndex: position.tabIndex,
+      leafIndex: position.leafIndex,
+      tabTitle: position.tabTitle,
+      ...(position.tabColor !== undefined && { tabColor: position.tabColor }),
+    });
+  }
+  return out;
+}
 
 /** The live agents worth remembering: not private, still in a tab, with a cwd. */
 function liveAgents(
@@ -133,7 +200,6 @@ export function useAgentSessionCapture({
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tracked = useRef<Map<number, Tracked>>(new Map());
   const lastJson = useRef<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const sessionsRef = useRef(sessions);
@@ -141,16 +207,23 @@ export function useAgentSessionCapture({
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
 
-  const persist = useRef(() => {});
-  persist.current = () => {
-    if (!enabledRef.current) return;
+  const persist = useRef(
+    (_reason?: VaultReason): Promise<WriteOutcome> | null => null,
+  );
+  persist.current = (reason: VaultReason = "change") => {
+    if (!enabledRef.current) return null;
     const live = liveAgents(sessionsRef.current, tabsRef.current);
     const candidates: SavedAgentSession[] = [];
     for (const entry of live) {
       // The id the agent's own hook reported beats the one inferred from the
       // transcript directory, which can only guess between panes sharing a cwd.
+      // A pane a restore just resumed knows its id before either does.
+      const hint = resumedHint(entry.leafId);
       const id =
         sessionsRef.current[entry.leafId]?.sessionId ??
+        (hint && hint.agent === entry.agent && hint.cwd === entry.cwd
+          ? hint.sessionId
+          : undefined) ??
         tracked.current.get(entry.leafId)?.sessionId;
       candidates.push({
         agent: entry.agent,
@@ -164,12 +237,22 @@ export function useAgentSessionCapture({
         startedAt: entry.startedAt,
       });
     }
+    candidates.push(...carriedResumes(live, tabsRef.current));
     const snapshot = buildRestoreSnapshot(candidates, Date.now());
     const json = JSON.stringify(snapshot.sessions);
-    if (json === lastJson.current) return;
+    if (json === lastJson.current) return null;
     lastJson.current = json;
-    void writeRestoreSnapshot(snapshot);
+    return writeRestoreSnapshot(snapshot, reason);
   };
+
+  const scheduler = useRef<ReturnType<typeof createSaveScheduler> | null>(
+    null,
+  );
+  scheduler.current ??= createSaveScheduler(
+    () => void persist.current(),
+    PERSIST_DEBOUNCE_MS,
+    PERSIST_MAX_WAIT_MS,
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry is the manual re-resolve trigger
   useEffect(() => {
@@ -225,7 +308,7 @@ export function useAgentSessionCapture({
         const id = claimSessionId({ listed, before: state.before, claimed });
         if (id) {
           state.sessionId = id;
-          persist.current();
+          void persist.current();
           // Agent Flow needs the id too (transcript, tools, messages, name):
           // without hooks nothing else ever binds it.
           const live = useAgentStore.getState().sessions[entry.leafId];
@@ -245,15 +328,10 @@ export function useAgentSessionCapture({
       }
     })();
 
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      persist.current();
-    }, PERSIST_DEBOUNCE_MS);
+    scheduler.current?.touch();
 
     return () => {
       cancelled = true;
-      if (timer.current) clearTimeout(timer.current);
     };
   }, [sessions, tabs, enabled, retry]);
 
@@ -266,15 +344,28 @@ export function useAgentSessionCapture({
 
   useEffect(() => {
     if (!enabled) return;
-    const flush = () => persist.current();
+    const flush = () => {
+      scheduler.current?.cancel();
+      void persist.current();
+    };
     const onHidden = () => {
       if (document.visibilityState === "hidden") flush();
     };
+    // The snapshot the restore consumed is replaced at once with what is live.
+    flush();
     document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", flush);
     window.addEventListener("beforeunload", flush);
+    const unregister = registerFlusher("agents", async (reason) => {
+      scheduler.current?.cancel();
+      await persist.current(reason);
+      return flushRestoreSnapshot(reason);
+    });
     return () => {
       document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", flush);
       window.removeEventListener("beforeunload", flush);
+      unregister();
       flush();
     };
   }, [enabled]);

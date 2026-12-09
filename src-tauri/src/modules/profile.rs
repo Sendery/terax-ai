@@ -268,6 +268,18 @@ pub fn sandbox_reset_from_installed(app: tauri::AppHandle) -> Result<(), String>
     std::fs::write(own.join(RESET_MARKER), b"").map_err(|e| e.to_string())
 }
 
+fn set_session_aside(own: &Path) {
+    let session = own.join(crate::modules::session_vault::disk::DIR);
+    if !session.exists() {
+        return;
+    }
+    let aside = own.join("session-before-reset");
+    let _ = std::fs::remove_dir_all(&aside);
+    if let Err(err) = std::fs::rename(&session, &aside) {
+        log::warn!("the sandbox session was not reset: {err}");
+    }
+}
+
 /// Seeds the sandbox at launch: once on first run, and again after a reset was
 /// asked for. Runs in `setup`, before the webview can read a store.
 pub fn seed_on_launch(app: &tauri::AppHandle) {
@@ -288,6 +300,9 @@ pub fn seed_on_launch(app: &tauri::AppHandle) {
         if let Err(err) = std::fs::write(own.join(SECRETS_RESET_MARKER), b"") {
             log::warn!("the sandbox secrets will not be reset: {err}");
         }
+        // The session vault outranks the store copied below, so a reset moves
+        // the sandbox's own one aside for the copy to be read.
+        set_session_aside(&own);
     }
     match seed_stores(&installed, &own, reset) {
         Ok(copied) => {
