@@ -292,7 +292,7 @@ pub fn generations_to_remove(generations: &[GenerationName]) -> Vec<GenerationNa
         .iter()
         .filter(|generation| generation.tag != Tag::Unreadable)
         .collect();
-    readable.sort_by(|a, b| (b.seq, b.saved_at).cmp(&(a.seq, a.saved_at)));
+    readable.sort_by_key(|g| std::cmp::Reverse((g.seq, g.saved_at)));
     let mut keep: Vec<&GenerationName> = Vec::new();
     keep.extend(readable.iter().take(RECENT_KEEP).copied());
     keep.extend(
@@ -325,7 +325,7 @@ pub fn generations_to_remove(generations: &[GenerationName]) -> Vec<GenerationNa
         .iter()
         .filter(|generation| generation.tag == Tag::Unreadable)
         .collect();
-    unreadable.sort_by(|a, b| b.saved_at.cmp(&a.saved_at));
+    unreadable.sort_by_key(|g| std::cmp::Reverse(g.saved_at));
     keep.extend(unreadable.into_iter().take(UNREADABLE_KEEP));
 
     generations

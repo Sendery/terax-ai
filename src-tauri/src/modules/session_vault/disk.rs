@@ -382,7 +382,7 @@ impl Vault {
     pub fn generations(&self, kind: Kind) -> Vec<GenerationInfo> {
         let dir = self.generations_dir();
         let mut names = self.generation_names(kind);
-        names.sort_by(|a, b| (b.seq, b.saved_at).cmp(&(a.seq, a.saved_at)));
+        names.sort_by_key(|g| std::cmp::Reverse((g.seq, g.saved_at)));
         names
             .into_iter()
             .map(|name| {
@@ -457,7 +457,7 @@ impl Vault {
 
         let mut names = self.generation_names(kind);
         names.retain(|name| name.tag != Tag::Unreadable);
-        names.sort_by(|a, b| (b.seq, b.saved_at).cmp(&(a.seq, a.saved_at)));
+        names.sort_by_key(|g| std::cmp::Reverse((g.seq, g.saved_at)));
         max_seq = names.iter().map(|name| name.seq).chain([max_seq]).max().unwrap_or(0);
         let mut generation: Option<Candidate> = None;
         for name in &names {
