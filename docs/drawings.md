@@ -15,7 +15,28 @@ spaces. Only the shapes still on the canvas, the images they use and the view
 
 Closing the tab deletes the drawing, as closing a GraphX or Mermaid tab drops
 its source. To keep a copy, use **Save to...** or **Export image** in the menu,
-or open it as Mermaid or GraphX.
+or open it as Mermaid or GraphX. **Export image** exports the whole drawing,
+or the selection, whatever part of it is on screen.
+
+## The GraphX library
+
+Every drawing's library panel (the book icon in the toolbar) holds a **GraphX**
+library: one card per GraphX node kind (service, datastore, queue, user... 34
+in all, each with GraphX's own icon), one figure per GraphX shape (kpi, gauge,
+donut, table, decision, actor, the UML and C4 shapes... all 77 the engine
+draws) and one arrow per edge style (call, http, rpc, event, queue, async,
+data, dependency, render, other, hero, muted). Drag one onto the canvas and
+edit it like any shape; it stays grouped, and its body keeps what it stands for
+in `customData.graphx` (kind or shape and its GraphX fields), so converting the
+drawing back to GraphX keeps it.
+
+The items come from one table (`src/modules/sketch/lib/graphxCatalog.ts`),
+which the converters and the agent guide read too, and a test reads the
+bundled engine and fails when it knows a kind or shape the table does not.
+They are generated each time a drawing loads and never saved, so they always
+match the engine. Items you add to the library yourself are kept for every
+drawing in `sketches/library.json`; two windows adding and removing items do
+not undo each other.
 
 ## Mermaid and GraphX
 
@@ -23,20 +44,54 @@ The menu (top left) adds:
 
 - **Import Mermaid or GraphX...** draws a Mermaid flowchart or a GraphX
   document next to what is already on the canvas, as shapes you can edit. The
-  dialog also lists the Mermaid and GraphX tabs that are open. GraphX goes
-  through Mermaid: parents become subgraphs; flows and tours have no drawing.
-  Excalidraw's own **Mermaid to Excalidraw** (under the extra tools of the
-  toolbar) and pasting Mermaid text onto the canvas work too.
+  dialog also lists the Mermaid and GraphX tabs that are open. Excalidraw's own
+  **Mermaid to Excalidraw** (under the extra tools of the toolbar) and pasting
+  Mermaid text onto the canvas work too.
 - **Copy as Mermaid** and **Open as Mermaid tab** write the drawing as a
   Mermaid flowchart.
 - **Open as GraphX tab** opens it as a GraphX document.
+
+### GraphX to drawing
+
+GraphX is drawn directly, not through Mermaid:
+
+| GraphX | Drawing |
+| --- | --- |
+| node | the library component for its shape (or its kind, for a plain box), labelled, with every GraphX field in `customData.graphx` |
+| node that is a parent | a frame around its children, named with its label |
+| edge | an arrow bound to both ends, labelled; dashed for event, queue, async and dependency, dotted for data, thick blue for `emphasis: hero`, faded for `muted`; `color`, `line`, `head` and `tail` respected |
+| edge to a container | an arrow to the frame's edge (frames cannot hold bindings), with its ends kept in its data |
+| `color`, `fill` | stroke and fill of the component |
+| title and root data (owners, statuses, tour, flows, fx...) | a title text that keeps them |
+
+Layout is layered, left to right or top to bottom as `direction` says, with
+each top-level container in a band of its own so frames do not overlap other
+nodes. GraphX's own ELK layout runs only inside its sandboxed frame, so the
+drawing's layout is not the GraphX tab's.
+
+### Drawing to GraphX and Mermaid
 
 The export reads boxes (rectangles, rounded rectangles, ellipses, diamonds),
 free text, frames, and the arrows and lines bound at both ends to boxes. A
 box's text is its label; an arrow's text is the edge label. Frames become
 subgraphs in Mermaid and parent nodes in GraphX. Freehand strokes, images and
-arrows that do not connect two boxes are left out. Dashed arrows stay dashed in
-Mermaid and come out muted in GraphX; a line with no arrowhead keeps no head.
+arrows that do not connect two boxes are left out.
+
+Components from the GraphX library come back with their GraphX id, kind, shape
+and data, so GraphX to drawing to GraphX keeps nodes, kinds, shapes, labels,
+data, groups, edges with their labels and kinds, and the root data. When that
+data goes beyond Terax's strict GraphX schema the document is written in the
+engine's own schema (`"schema": "graphx/1"`); links and markup are always left
+out. What you change wins over what was kept: a recoloured component exports
+its new colour, a dashed arrow made solid loses its async kind. A hand-drawn
+arrow maps by its look: dashed to `async`, dotted to `data`, stroke width 4 or
+more to `hero`, opacity 70 or less to `muted`. In Mermaid, dashed arrows stay
+dashed and hero arrows become `==>`.
+
+Still lost on the way back: the drawing's own positions (GraphX lays out
+again), freehand strokes and images, frames inside frames beyond the GraphX
+parent each frame records, and GraphX features with no drawing (lanes, levels,
+flows and tours are kept as root data but not drawn).
 
 ## Its own window
 
@@ -90,11 +145,38 @@ not show there. The app snapshot (`terax_inspect`) lists it as `kind:
 ## Agents
 
 Every agent surface reaches drawings through the `sketch.*` commands
-(`docs/pi-terax.md`): `sketch.list`, `sketch.read` (the diagram as Mermaid or
-GraphX), `sketch.open` (optionally drawn from Mermaid or GraphX),
-`sketch.import`, `sketch.convert` (open as a Mermaid or GraphX tab) and
-`sketch.detach` (its own window, or back). The drawing on screen is edited
-through its canvas (`lib/live.ts`); one that is not goes through its store
-file with the same import code (`lib/importDiagram.ts`). A drawing out in its
-window keeps its single writer: agents read its last save and must dock it
-before importing into it.
+(`docs/pi-terax.md`):
+
+- **See**: `sketch.export` renders the whole drawing, some elements or one
+  frame to `png`, `svg`, `excalidraw`, `mermaid` or `graphx` and returns the
+  file's path, size and pixels. It draws from the drawing's data with
+  Excalidraw's exporters, so where the view is scrolled, how far it is zoomed
+  and whether the tab is mounted make no difference; fonts and images are
+  embedded. PNGs default to 2 pixels per unit and are scaled down to 8192
+  pixels a side. With `inline` an MCP client also gets a PNG of 1 MiB or less
+  as an image. `sketch.inspect` lists every element with id, bounds, rotation,
+  text or label, colours, fill, stroke, roughness, opacity, roundness, font,
+  frame, groups, bound arrows, arrowheads, link, lock and GraphX data, with the
+  scene bounds and canvas, 200 elements a page by default.
+- **Edit**: `sketch.edit` takes a JSON list of operations: `add` (rectangle,
+  ellipse, diamond, text, arrow, line, frame, freedraw, image from a local
+  file), `component` (a library item by name, such as `kind:service`),
+  `update` (any style or geometry field, a label, GraphX `data`), `connect`
+  (a bound arrow with label and style), `delete`, `group`, `ungroup`, `frame`,
+  `order`, `move` and `canvas` (background, grid). Colours are hex or palette
+  names (`red`, `blue.1`). The operations apply together or not at all. On
+  screen they are one undo step; the canvas recomputes them if you drew in the
+  meantime. A drawing out in its own window takes them there; one that is not
+  open takes them in its store file.
+- **Components**: `sketch.library` lists the GraphX items by name.
+- **Files**: `sketch.exportFile` writes an export to a path inside an
+  authorized workspace, with the extension its type calls for, and asks first.
+- **Diagrams**: `sketch.read` (Mermaid or GraphX text), `sketch.open`,
+  `sketch.import`, `sketch.convert` and `sketch.detach` as before. Importing
+  into a drawing out in its window now works.
+
+Exports are kept in a private folder of the app cache (`sketch-exports/`,
+pruned after an hour or past 512 MB) and copied from there when written to a
+path. Text an edit adds is measured with Excalidraw; a drawing that is not on
+screen is measured with the fonts the main window has, and Excalidraw measures
+it again when it opens.
