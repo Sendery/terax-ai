@@ -15,6 +15,7 @@ pub const POCKET_SPEC_VERSION: u32 = 1;
 pub const OMNIVOICE_SPEC_VERSION: u32 = 1;
 pub const ZONOS3_SPEC_VERSION: u32 = 1;
 pub const RUMBLE_SPEC_VERSION: u32 = 1;
+pub const COHERE_SPEC_VERSION: u32 = 1;
 pub const ISOLATOR_SPEC_VERSION: u32 = 1;
 
 /// The interpreter every engine gets unless it needs a newer one.
@@ -30,6 +31,9 @@ pub enum Engine {
     Zonos3,
     /// Speech to text: Reson8's Rumble-2-Flash, the Light dictation tier.
     Rumble,
+    /// Speech to text: Cohere Transcribe 2, in a Light (Nano) and a Medium
+    /// size, on transformers newer than Rumble's.
+    Cohere,
     /// Audio cleanup: Inworld's Voice Isolator, for dictation input, reading
     /// output and voice samples.
     Isolator,
@@ -47,13 +51,14 @@ pub enum EngineKind {
 impl Engine {
     /// Every engine, for the loops that must not miss one (purge, sizes,
     /// kill on exit).
-    pub const ALL: [Engine; 7] = [
+    pub const ALL: [Engine; 8] = [
         Engine::Kokoro,
         Engine::Chatterbox,
         Engine::Pocket,
         Engine::Omnivoice,
         Engine::Zonos3,
         Engine::Rumble,
+        Engine::Cohere,
         Engine::Isolator,
     ];
 
@@ -67,14 +72,14 @@ impl Engine {
     ];
 
     /// The engines that transcribe dictation.
-    pub const TRANSCRIPTION: [Engine; 1] = [Engine::Rumble];
+    pub const TRANSCRIPTION: [Engine; 2] = [Engine::Rumble, Engine::Cohere];
 
     /// The engines that clean audio for the other two.
     pub const CLEANUP: [Engine; 1] = [Engine::Isolator];
 
     pub fn kind(self) -> EngineKind {
         match self {
-            Engine::Rumble => EngineKind::Transcription,
+            Engine::Rumble | Engine::Cohere => EngineKind::Transcription,
             Engine::Isolator => EngineKind::Cleanup,
             _ => EngineKind::Speech,
         }
@@ -88,6 +93,7 @@ impl Engine {
             Engine::Omnivoice => "omnivoice",
             Engine::Zonos3 => "zonos3",
             Engine::Rumble => "rumble",
+            Engine::Cohere => "cohere",
             Engine::Isolator => "isolator",
         }
     }
@@ -100,6 +106,7 @@ impl Engine {
             Engine::Omnivoice => OMNIVOICE_SPEC_VERSION,
             Engine::Zonos3 => ZONOS3_SPEC_VERSION,
             Engine::Rumble => RUMBLE_SPEC_VERSION,
+            Engine::Cohere => COHERE_SPEC_VERSION,
             Engine::Isolator => ISOLATOR_SPEC_VERSION,
         }
     }
@@ -114,7 +121,7 @@ impl Engine {
     }
 
     /// The model an "Install" from Settings downloads along with the engine:
-    /// the one that speaks the most languages.
+    /// the one that speaks the most languages, or for Cohere the smaller size.
     pub fn default_model(self) -> Model {
         match self {
             Engine::Kokoro => Model::Kokoro82m,
@@ -123,6 +130,7 @@ impl Engine {
             Engine::Omnivoice => Model::Omnivoice,
             Engine::Zonos3 => Model::Zonos3Mini,
             Engine::Rumble => Model::Rumble2Flash,
+            Engine::Cohere => Model::CohereTranscribe2Nano,
             Engine::Isolator => Model::VoiceIsolatorV1,
         }
     }
@@ -135,6 +143,7 @@ impl Engine {
             Engine::Omnivoice => "requirements-omnivoice.txt",
             Engine::Zonos3 => "requirements-zonos3.txt",
             Engine::Rumble => "requirements-rumble.txt",
+            Engine::Cohere => "requirements-cohere.txt",
             Engine::Isolator => "requirements-isolator.txt",
         }
     }
@@ -204,6 +213,7 @@ impl FromStr for Engine {
             "omnivoice" => Ok(Engine::Omnivoice),
             "zonos3" => Ok(Engine::Zonos3),
             "rumble" => Ok(Engine::Rumble),
+            "cohere" => Ok(Engine::Cohere),
             "isolator" => Ok(Engine::Isolator),
             other => Err(format!("unknown tts engine: {other}")),
         }
@@ -228,12 +238,16 @@ pub enum Model {
     Zonos3Mini,
     #[serde(rename = "rumble-2-flash")]
     Rumble2Flash,
+    #[serde(rename = "cohere-transcribe-2-nano")]
+    CohereTranscribe2Nano,
+    #[serde(rename = "cohere-transcribe-2")]
+    CohereTranscribe2,
     #[serde(rename = "voice-isolator-v1")]
     VoiceIsolatorV1,
 }
 
 impl Model {
-    pub const ALL: [Model; 9] = [
+    pub const ALL: [Model; 11] = [
         Model::Kokoro82m,
         Model::ChatterboxMultilingual,
         Model::ChatterboxTurbo,
@@ -242,6 +256,8 @@ impl Model {
         Model::Omnivoice,
         Model::Zonos3Mini,
         Model::Rumble2Flash,
+        Model::CohereTranscribe2Nano,
+        Model::CohereTranscribe2,
         Model::VoiceIsolatorV1,
     ];
 
@@ -255,6 +271,8 @@ impl Model {
             Model::Omnivoice => "omnivoice",
             Model::Zonos3Mini => "zonos3-mini",
             Model::Rumble2Flash => "rumble-2-flash",
+            Model::CohereTranscribe2Nano => "cohere-transcribe-2-nano",
+            Model::CohereTranscribe2 => "cohere-transcribe-2",
             Model::VoiceIsolatorV1 => "voice-isolator-v1",
         }
     }
@@ -275,6 +293,8 @@ impl Model {
             Model::Omnivoice => "k2-fsa/OmniVoice",
             Model::Zonos3Mini => "Zyphra/ZONOS3-Mini",
             Model::Rumble2Flash => "Reson8/Rumble-2-Flash",
+            Model::CohereTranscribe2Nano => "CohereLabs/cohere-transcribe-2.0-nano",
+            Model::CohereTranscribe2 => "CohereLabs/cohere-transcribe-2.0",
             Model::VoiceIsolatorV1 => "inworld/voice-isolator",
         }
     }
@@ -290,6 +310,8 @@ impl Model {
             Model::Omnivoice => "models--k2-fsa--OmniVoice",
             Model::Zonos3Mini => "models--Zyphra--ZONOS3-Mini",
             Model::Rumble2Flash => "models--Reson8--Rumble-2-Flash",
+            Model::CohereTranscribe2Nano => "models--CohereLabs--cohere-transcribe-2.0-nano",
+            Model::CohereTranscribe2 => "models--CohereLabs--cohere-transcribe-2.0",
             Model::VoiceIsolatorV1 => "models--inworld--voice-isolator",
         }
     }
@@ -305,6 +327,7 @@ pub fn engine_of(model: Model) -> Engine {
         Model::Omnivoice => Engine::Omnivoice,
         Model::Zonos3Mini => Engine::Zonos3,
         Model::Rumble2Flash => Engine::Rumble,
+        Model::CohereTranscribe2Nano | Model::CohereTranscribe2 => Engine::Cohere,
         Model::VoiceIsolatorV1 => Engine::Isolator,
     }
 }
@@ -322,6 +345,8 @@ impl FromStr for Model {
             "omnivoice" => Ok(Model::Omnivoice),
             "zonos3-mini" => Ok(Model::Zonos3Mini),
             "rumble-2-flash" => Ok(Model::Rumble2Flash),
+            "cohere-transcribe-2-nano" => Ok(Model::CohereTranscribe2Nano),
+            "cohere-transcribe-2" => Ok(Model::CohereTranscribe2),
             "voice-isolator-v1" => Ok(Model::VoiceIsolatorV1),
             other => Err(format!("unknown tts model: {other}")),
         }
@@ -439,6 +464,14 @@ pub const SERVER_FILES: &[EmbeddedFile] = &[
         body: include_str!("../../../resources/tts/engines/rumble.py"),
     },
     EmbeddedFile {
+        rel: "engines/cohere.py",
+        body: include_str!("../../../resources/tts/engines/cohere.py"),
+    },
+    EmbeddedFile {
+        rel: "requirements-cohere.txt",
+        body: include_str!("../../../resources/tts/requirements-cohere.txt"),
+    },
+    EmbeddedFile {
         rel: "engines/isolator.py",
         body: include_str!("../../../resources/tts/engines/isolator.py"),
     },
@@ -554,10 +587,42 @@ mod tests {
         assert_eq!(seen, all);
         assert_eq!(Engine::Rumble.default_model(), Model::Rumble2Flash);
         assert_eq!(Model::Rumble2Flash.hf_repo(), "Reson8/Rumble-2-Flash");
+        assert_eq!(Engine::Cohere.kind(), EngineKind::Transcription);
+        assert_eq!(Engine::Cohere.default_model(), Model::CohereTranscribe2Nano);
         assert_eq!(
             serde_json::to_string(&EngineKind::Transcription).unwrap(),
             "\"transcription\""
         );
+    }
+
+    #[test]
+    fn both_cohere_sizes_share_one_engine_with_its_own_venv() {
+        assert_eq!(engine_of(Model::CohereTranscribe2Nano), Engine::Cohere);
+        assert_eq!(engine_of(Model::CohereTranscribe2), Engine::Cohere);
+        assert_eq!(
+            Model::CohereTranscribe2.hf_repo(),
+            "CohereLabs/cohere-transcribe-2.0"
+        );
+        assert_eq!(
+            Model::from_str("cohere-transcribe-2-nano"),
+            Ok(Model::CohereTranscribe2Nano)
+        );
+        for bad in ["cohere", "cohere-transcribe-2.0", "transcribe-2", "cohere-transcribe-2 "] {
+            assert!(Model::from_str(bad).is_err(), "{bad} must be rejected");
+        }
+        let pins = Engine::Cohere.pins();
+        assert!(pins.contains(&"transformers==5.27.0".to_string()), "{pins:?}");
+        assert!(
+            Engine::Rumble
+                .pins()
+                .contains(&"transformers==5.24.0".to_string()),
+            "Rumble keeps the pins it was verified with"
+        );
+        assert_ne!(
+            Engine::Cohere.requirements_file_name(),
+            Engine::Rumble.requirements_file_name()
+        );
+        assert!(SERVER_FILES.iter().any(|f| f.rel == "engines/cohere.py"));
     }
 
     #[test]

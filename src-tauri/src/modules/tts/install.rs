@@ -361,11 +361,16 @@ pub fn pip_install_args(engine: Engine, torch_backend: Option<&str>) -> Vec<Stri
     args
 }
 
-/// Settings' single "Install": the engine, then its default model, in one job
-/// and one log. A model already downloaded is not fetched again.
-pub fn install_provider(job: &Job, layout: &Layout, engine: Engine) -> Result<(), String> {
+/// Settings' single "Install": the engine, then one of its models (the
+/// default unless the caller picked one), in one job and one log. A model
+/// already downloaded is not fetched again.
+pub fn install_provider(
+    job: &Job,
+    layout: &Layout,
+    engine: Engine,
+    model: Model,
+) -> Result<(), String> {
     install_engine(job, layout, engine)?;
-    let model = engine.default_model();
     if layout.model_dir(model).is_dir() {
         job.step(&format!("{} is already downloaded", model.id()));
         return Ok(());

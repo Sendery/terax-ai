@@ -112,22 +112,46 @@ pub fn tts_install_engine(
     state: State<'_, TtsState>,
     engine: String,
     with_model: Option<bool>,
+    model: Option<String>,
 ) -> Result<u32, String> {
     let engine = parse_engine(&engine)?;
     // The default since dev.26: an engine is useless without a model, so one
     // install fetches both unless the caller asks for the engine alone.
     let with_model = with_model.unwrap_or(true);
-    let model = with_model.then(|| engine.default_model());
+    let model = install_model(engine, with_model, model.as_deref())?;
     let job = state
         .jobs
         .begin(JobKind::EngineInstall, Some(engine), model)?;
-    spawn_job(app, job, move |_, job, layout| {
-        if with_model {
-            install::install_provider(job, layout, engine)
-        } else {
-            install::install_engine(job, layout, engine)
-        }
+    spawn_job(app, job, move |_, job, layout| match model {
+        Some(model) => install::install_provider(job, layout, engine, model),
+        None => install::install_engine(job, layout, engine),
     })
+}
+
+/// The model an engine install also downloads: the one asked for, which must
+/// belong to the engine, else the engine's default, else none.
+fn install_model(
+    engine: Engine,
+    with_model: bool,
+    requested: Option<&str>,
+) -> Result<Option<Model>, String> {
+    match (with_model, requested) {
+        (false, Some(_)) => Err("a model was named but withModel is false".into()),
+        (false, None) => Ok(None),
+        (true, None) => Ok(Some(engine.default_model())),
+        (true, Some(raw)) => {
+            let model = parse_model(raw)?;
+            if model.engine() != engine {
+                return Err(format!(
+                    "{} belongs to the {} engine, not {}",
+                    model.id(),
+                    model.engine().id(),
+                    engine.id()
+                ));
+            }
+            Ok(Some(model))
+        }
+    }
 }
 
 #[tauri::command]
@@ -439,6 +463,22 @@ pub async fn tts_sample_remove(app: AppHandle, sample_id: String) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_engine_install_downloads_the_named_model_of_that_engine_only() {
+        assert_eq!(
+            install_model(Engine::Cohere, true, None),
+            Ok(Some(Model::CohereTranscribe2Nano))
+        );
+        assert_eq!(
+            install_model(Engine::Cohere, true, Some("cohere-transcribe-2")),
+            Ok(Some(Model::CohereTranscribe2))
+        );
+        assert_eq!(install_model(Engine::Rumble, false, None), Ok(None));
+        assert!(install_model(Engine::Rumble, true, Some("cohere-transcribe-2")).is_err());
+        assert!(install_model(Engine::Cohere, true, Some("whisper")).is_err());
+        assert!(install_model(Engine::Cohere, false, Some("cohere-transcribe-2")).is_err());
+    }
 
     #[test]
     fn reveal_targets_are_a_closed_set_inside_the_root() {

@@ -350,6 +350,16 @@ mod tests {
             .all(|m| m.engine.kind() == EngineKind::Speech));
         assert_eq!(status.transcribers[0].id, Engine::Rumble);
         assert_eq!(status.transcriber_models[0].id, Model::Rumble2Flash);
+        assert_eq!(status.transcribers[1].id, Engine::Cohere);
+        assert_eq!(
+            status
+                .transcriber_models
+                .iter()
+                .filter(|m| m.engine == Engine::Cohere)
+                .map(|m| m.id)
+                .collect::<Vec<_>>(),
+            vec![Model::CohereTranscribe2Nano, Model::CohereTranscribe2]
+        );
         let json = serde_json::to_value(&status).unwrap();
         assert!(json.get("transcribers").is_some());
         assert!(json.get("transcriberModels").is_some());

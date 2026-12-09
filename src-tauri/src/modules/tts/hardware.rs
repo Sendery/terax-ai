@@ -248,6 +248,7 @@ pub fn plan(engine: Engine, hw: &Hardware) -> EnginePlan {
             }
         }
         Engine::Rumble => rumble_plan(hw, cores),
+        Engine::Cohere => cohere_plan(hw, cores),
         Engine::Isolator => isolator_plan(hw, cores),
     };
     if plan.supported {
@@ -348,6 +349,76 @@ fn rumble_plan(hw: &Hardware, cores: u32) -> EnginePlan {
         }
         p
     }
+}
+
+/// GPU memory below which Cohere Transcribe 2 stays on the CPU: Nano's
+/// 0.9 GB of bf16 weights plus activations.
+const COHERE_MIN_VRAM_MB: u64 = 2048;
+/// GPU memory the 2B size needs: 4.3 GB of bf16 weights plus activations.
+const COHERE_2B_VRAM_MB: u64 = 6144;
+/// Memory below which the 2B size is flagged as tight. On a CPU its float32
+/// weights alone take 8.6 GB.
+const COHERE_2B_COMFORT_GB: u64 = 16;
+
+/// Cohere Transcribe 2: one engine for both sizes, so the plan covers both and
+/// says when the 2B one is too big here. Half precision means bfloat16 only:
+/// the model's RMSNorm epsilon is zero in float16.
+fn cohere_plan(hw: &Hardware, cores: u32) -> EnginePlan {
+    let usable_gpu = hw
+        .nvidia
+        .as_ref()
+        .filter(|gpu| gpu.memory_mb.is_none_or(|mb| mb >= COHERE_MIN_VRAM_MB));
+    let mut p = if let Some(gpu) = usable_gpu {
+        let mut p = base("cuda", hw);
+        p.dtype = Some("bfloat16".into());
+        p.notes.push(format!(
+            "Runs on {} in bfloat16: 0.9 GB of weights for Nano, 4.3 GB for the 2B model, no quantization.",
+            gpu.name
+        ));
+        p.notes.push(
+            "GPUs older than Ampere, which lack bfloat16, run it in float32: float16 breaks this model.".into(),
+        );
+        if let Some(mb) = gpu.memory_mb.filter(|mb| *mb < COHERE_2B_VRAM_MB) {
+            p.warnings.push(format!(
+                "{} has {} GB of memory: enough for Nano, too little for the 2B model, which needs about 6 GB.",
+                gpu.name,
+                mb / 1024
+            ));
+        }
+        p
+    } else if hw.apple_silicon {
+        let mut p = base("mps", hw);
+        p.dtype = Some("bfloat16".into());
+        p.notes.push(
+            "Runs on the Apple GPU (MPS) in bfloat16: 0.9 GB of weights for Nano, 4.3 GB for the 2B model, no quantization.".into(),
+        );
+        p
+    } else {
+        let mut p = base("cpu", hw);
+        p.threads = Some(cores.min(8));
+        p.notes.push(format!(
+            "Runs on the CPU in float32 with {} threads: about 1.8 GB of memory for Nano, 8.6 GB for the 2B model.",
+            cores.min(8)
+        ));
+        if let Some(gpu) = &hw.nvidia {
+            p.notes.push(format!(
+                "{} has less than 2 GB of memory, so the CPU is used instead.",
+                gpu.name
+            ));
+        }
+        p.warnings.push(
+            "The 2B model is slow on the CPU; Nano is the size for dictation here.".into(),
+        );
+        p
+    };
+    if let Some(gb) = hw.memory_bytes.map(|bytes| bytes / (1024 * 1024 * 1024)) {
+        if gb < COHERE_2B_COMFORT_GB {
+            p.warnings.push(format!(
+                "{gb} GB of memory is tight for the 2B model; Nano fits comfortably."
+            ));
+        }
+    }
+    p
 }
 
 static PROBED: OnceLock<Hardware> = OnceLock::new();
@@ -637,6 +708,57 @@ mod tests {
         let p = plan(Engine::Rumble, &small);
         assert_eq!(p.device, "cpu");
         assert!(p.notes.iter().any(|n| n.contains("less than 2 GB")), "{:?}", p.notes);
+    }
+
+    #[test]
+    fn cohere_runs_in_bfloat16_on_a_gpu_and_float32_on_a_cpu() {
+        let mac = plan(Engine::Cohere, &m4_pro());
+        assert!(mac.supported);
+        assert_eq!(
+            (mac.device.as_str(), mac.dtype.as_deref(), mac.torch_backend.as_deref()),
+            ("mps", Some("bfloat16"), None)
+        );
+        assert!(mac.warnings.is_empty(), "{:?}", mac.warnings);
+        let gpu = plan(Engine::Cohere, &linux_cuda());
+        assert_eq!(
+            (gpu.device.as_str(), gpu.dtype.as_deref(), gpu.torch_backend.as_deref()),
+            ("cuda", Some("bfloat16"), Some("auto"))
+        );
+        assert!(gpu.warnings.is_empty(), "{:?}", gpu.warnings);
+        let cpu = plan(Engine::Cohere, &linux_cpu());
+        assert_eq!(
+            (cpu.device.as_str(), cpu.dtype.as_deref(), cpu.threads),
+            ("cpu", Some("float32"), Some(8))
+        );
+        assert!(cpu.warnings.iter().any(|w| w.contains("Nano")), "{:?}", cpu.warnings);
+        for p in [&mac, &gpu, &cpu] {
+            assert!(!p.quantize);
+            assert_ne!(p.dtype.as_deref(), Some("float16"));
+        }
+    }
+
+    #[test]
+    fn cohere_flags_the_2b_size_where_memory_is_short() {
+        let mut small_mac = m4_pro();
+        small_mac.memory_bytes = Some(8 * 1024 * 1024 * 1024);
+        let mac = plan(Engine::Cohere, &small_mac);
+        assert!(mac.supported);
+        assert!(
+            mac.warnings.iter().any(|w| w.contains("8 GB") && w.contains("2B")),
+            "{:?}",
+            mac.warnings
+        );
+        let mut small_gpu = linux_cuda();
+        if let Some(gpu) = small_gpu.nvidia.as_mut() {
+            gpu.memory_mb = Some(4096);
+        }
+        let p = plan(Engine::Cohere, &small_gpu);
+        assert_eq!(p.device, "cuda");
+        assert!(p.warnings.iter().any(|w| w.contains("too little")), "{:?}", p.warnings);
+        if let Some(gpu) = small_gpu.nvidia.as_mut() {
+            gpu.memory_mb = Some(1024);
+        }
+        assert_eq!(plan(Engine::Cohere, &small_gpu).device, "cpu");
     }
 
     #[test]
