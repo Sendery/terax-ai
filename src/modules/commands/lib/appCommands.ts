@@ -48,6 +48,8 @@ export const APP_COMMAND_IDS = [
   "sketch.exportFile",
   "sketch.edit",
   "sketch.library",
+  "sketch.copies",
+  "sketch.restore",
   "graphx.convert",
   "graphx.applyText",
   "theme.list",
@@ -104,6 +106,8 @@ export type AppCommandPayloads = {
   "sketch.library": {
     category?: (typeof SKETCH_LIBRARY_CATEGORIES)[number];
   };
+  "sketch.copies": { sketchId: string };
+  "sketch.restore": { sketchId: string; copyId?: string };
   "graphx.convert": {
     format: GraphTextFormat;
     text: string;
@@ -319,7 +323,7 @@ export const APP_COMMAND_SPECS = {
   },
   "sketch.open": {
     description:
-      "Open a new Excalidraw drawing tab, optionally starting from a Mermaid diagram or a GraphX document drawn as editable shapes. GraphX nodes become GraphX library components that keep their data, containers become frames and edges become bound arrows styled by kind. Returns the tab and drawing ids.",
+      "Open a new Excalidraw drawing tab, optionally starting from a Mermaid diagram or a GraphX document drawn as editable shapes. GraphX nodes become GraphX library components that keep their data, placed where GraphX's own layout puts them, containers become frames and edges become bound arrows styled by kind. Returns the tab and drawing ids and, for GraphX, which layout placed it (graphx, or layered when GraphX could not answer).",
     params: [
       {
         name: "title",
@@ -432,7 +436,7 @@ export const APP_COMMAND_SPECS = {
   },
   "sketch.edit": {
     description:
-      "Change a drawing with a list of operations applied together: one undo step when it is on screen, one save otherwise, applied in its own window when it is out. Operations (JSON objects with op): add (type rectangle, ellipse, diamond, text, arrow, line, frame, freedraw or image, with x, y, width, height, label or text, points as absolute [x, y] pairs, children for a frame, path for a local image), component (name from sketch.library such as kind:service or shape:kpi, with x, y, label, data for its GraphX fields, color, fill), update (id plus any of x, y, width, height, angle in degrees, text or label, strokeColor, backgroundColor, fillStyle, strokeWidth, strokeStyle, roughness, opacity, roundness, fontSize, fontFamily, textAlign, verticalAlign, startArrowhead, endArrowhead, locked, link, customData, name for a frame, points, data for GraphX fields), connect (from, to, label, style call, http, rpc, event, queue, async, data, dependency, render, other, hero or muted, and any arrow style field), delete (ids, children true to take a frame's contents too), group, ungroup (ids), frame (ids, frame id or null), order (ids, to front, back, forward or backward), move (ids, dx, dy) and canvas (background, grid). Colours are hex or palette names such as red, blue.1 or transparent. Any op may set ref and later ops use $ref for what it made. Returns the ids created (by ref), updated and deleted.",
+      "Change a drawing with a list of operations applied together: one undo step when it is on screen or out in its own window, one save otherwise. Off screen, an edit that deletes elements or rewrites most of the drawing first keeps a copy and tells the user, who can restore it (sketch.copies, sketch.restore). Operations (JSON objects with op): add (type rectangle, ellipse, diamond, text, arrow, line, frame, freedraw or image, with x, y, width, height, label or text, points as absolute [x, y] pairs, children for a frame, path for a local image), component (name from sketch.library such as kind:service or shape:kpi, with x, y, label, data for its GraphX fields, color, fill), update (id plus any of x, y, width, height, angle in degrees, text or label, strokeColor, backgroundColor, fillStyle, strokeWidth, strokeStyle, roughness, opacity, roundness, fontSize, fontFamily, textAlign, verticalAlign, startArrowhead, endArrowhead, locked, link, customData, name for a frame, points, data for GraphX fields), connect (from, to, label, style call, http, rpc, event, queue, async, data, dependency, render, other, hero or muted, and any arrow style field), delete (ids, children true to take a frame's contents too), group, ungroup (ids), frame (ids, frame id or null), order (ids, to front, back, forward or backward), move (ids, dx, dy) and canvas (background, grid). Colours are hex or palette names such as red, blue.1 or transparent. Any op may set ref and later ops use $ref for what it made. Returns the ids created (by ref), updated and deleted.",
     params: [
       SKETCH_ID,
       {
@@ -456,6 +460,27 @@ export const APP_COMMAND_SPECS = {
         required: false,
         description: "Only kinds, shapes or edges.",
         values: SKETCH_LIBRARY_CATEGORIES,
+      },
+    ],
+  },
+  "sketch.copies": {
+    description:
+      "List the copies of a drawing kept before agent edits Excalidraw cannot undo (an edit to a drawing that is not open that deleted elements or rewrote most of it): id, when, why, how many elements it deleted and which. The last 10 are kept for 3 days.",
+    params: [SKETCH_ID],
+  },
+  "sketch.restore": {
+    description:
+      "Put a kept copy of a drawing back, the newest by default, as the user's Restore does. On screen or in its own window it is one undo step; a drawing that is not open keeps what it replaces as a copy of its own.",
+    params: [
+      SKETCH_ID,
+      {
+        name: "copyId",
+        type: "string",
+        required: false,
+        description: "Copy id from sketch.copies; defaults to the newest.",
+        maxLength: 64,
+        nonEmpty: true,
+        typed: true,
       },
     ],
   },

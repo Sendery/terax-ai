@@ -93,6 +93,8 @@ export const TAB_KINDS: Readonly<Record<Tab["kind"], Area>> = {
       "sketch.import",
       "sketch.convert",
       "sketch.exportFile",
+      "sketch.copies",
+      "sketch.restore",
       "sketch.detach",
     ],
   },

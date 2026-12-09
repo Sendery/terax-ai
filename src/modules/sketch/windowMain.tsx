@@ -2,6 +2,7 @@ import "../../styles/globals.css";
 
 import { isSketchId } from "@/modules/sketch/lib/ids";
 import { liveSketch } from "@/modules/sketch/lib/live";
+import { findCopy, sceneOfCopy } from "@/modules/sketch/lib/sceneCopies";
 import { serveSketchRequests } from "@/modules/sketch/lib/sketchRpc";
 import {
   SKETCH_REQUEST,
@@ -51,6 +52,11 @@ function DetachedSketch() {
       if (!live) throw new Error("The drawing is still loading in its window");
       if (request.kind === "flush") return live.flush();
       if (request.kind === "edit") return live.edit(request.ops);
+      if (request.kind === "restore") {
+        const copy = await findCopy(sketchId, request.copyId);
+        if (!copy) throw new Error("That copy is no longer kept");
+        return live.replace(sceneOfCopy(copy));
+      }
       return live.addDiagram(request.text);
     });
   }, []);

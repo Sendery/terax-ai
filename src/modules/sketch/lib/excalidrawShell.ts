@@ -109,6 +109,32 @@ export async function prepareEdit(result: EditResult): Promise<SceneElement[]> {
   return finishLayout(merged, result.changed);
 }
 
+/**
+ * A kept scene ready to replace what is on a canvas: completed by Excalidraw,
+ * with versions above the elements it replaces so the change is one undo step.
+ */
+export async function prepareReplacement(
+  elements: readonly SceneElement[],
+  current: readonly SceneElement[],
+): Promise<SceneElement[]> {
+  const { restoreElements } = await loadExcalidraw();
+  const restored = restoreElements(
+    elements as unknown as RestoreInput,
+    current as unknown as Parameters<Restore>[1],
+    { repairBindings: true },
+  ) as unknown as SceneElement[];
+  const kept = new Set(restored.map((element) => element.id));
+  // What the copy does not have goes, as a deletion Excalidraw can undo.
+  const removed = current
+    .filter((element) => !element.isDeleted && !kept.has(element.id))
+    .map((element) => ({
+      ...element,
+      isDeleted: true,
+      version: (element.version ?? 1) + 1,
+    }));
+  return [...restored, ...removed];
+}
+
 export type ExportFormat = "svg" | "png" | "excalidraw";
 
 export type ExportOptions = {

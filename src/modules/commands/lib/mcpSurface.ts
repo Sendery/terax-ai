@@ -88,6 +88,10 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         command: "sketch.library",
         summary: "The GraphX components (kinds, shapes, edge styles) a drawing can place.",
       },
+      list_sketch_copies: {
+        command: "sketch.copies",
+        summary: "Copies of a drawing kept before agent edits Excalidraw cannot undo, with what each edit deleted.",
+      },
       list_themes: { command: "theme.list", summary: "Built-in and custom themes, the one in use and the appearance." },
       remote_status: {
         command: "remote.status",
@@ -235,6 +239,11 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         command: "sketch.detach",
         summary: "Move a drawing to its own window, or dock it back.",
       },
+      edit_sketch: {
+        command: "sketch.edit",
+        summary:
+          "Add shapes, text, arrows, frames, images and GraphX components, restyle, move, connect, delete, group, frame and reorder a drawing's elements in one step; returns the ids created, updated and deleted.",
+      },
       update_graphx: {
         command: "graphx.update",
         summary: "Update the same GraphX document using its expected revision.",
@@ -272,9 +281,9 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
   },
   {
     name: "terax_draw",
-    title: "Edit and export Terax drawings",
+    title: "Restore and export Terax drawings",
     purpose:
-      "Change an Excalidraw drawing and write it to files. edit_sketch adds shapes, text, arrows, frames, images and GraphX library components, restyles, moves, connects, deletes, groups, frames and reorders elements in one step (one undo step when the drawing is on screen). export_sketch_file writes a drawing as PNG, SVG, .excalidraw, Mermaid or GraphX to a path inside an authorized workspace, replacing an existing file. Read a drawing first with terax_inspect inspect_sketch, see it with export_sketch, and list its components with sketch_library.",
+      "Replace a drawing, or write it to a file. restore_sketch puts back a copy kept before an agent edit Excalidraw could not undo (list them with terax_inspect list_sketch_copies). export_sketch_file writes a drawing as PNG, SVG, .excalidraw, Mermaid or GraphX to a path inside an authorized workspace, replacing an existing file. To change a drawing use terax_open_view edit_sketch; to see it, terax_inspect export_sketch.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: true,
@@ -282,10 +291,9 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       openWorldHint: false,
     },
     actions: {
-      edit_sketch: {
-        command: "sketch.edit",
-        summary:
-          "Apply a JSON list of drawing operations together; returns the ids created, updated and deleted.",
+      restore_sketch: {
+        command: "sketch.restore",
+        summary: "Put back a kept copy of a drawing, the newest by default.",
       },
       export_sketch_file: {
         command: "sketch.exportFile",

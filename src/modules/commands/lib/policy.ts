@@ -149,6 +149,9 @@ export const COMMAND_POLICY: Record<CommandId, CommandPolicy> = {
   // On screen it is one undo step, like the other document updates.
   "sketch.edit": "act",
   "sketch.library": "read",
+  "sketch.copies": "read",
+  // Puts back a kept copy; what it replaces is one undo step or another copy.
+  "sketch.restore": "act",
   "graphx.convert": "act",
   "graphx.applyText": "act",
   "theme.list": "read",
