@@ -33,6 +33,11 @@ from .base import (
 )
 from .plan import apply_threads, load_plan, resolve_device, torch_dtype
 
+# The checkpoint's generation default. Passed explicitly, because without
+# `generation_config.json` transformers falls back to 20 new tokens and cuts
+# a window off mid-sentence; 30 s of fast speech stays well below 512.
+MAX_NEW_TOKENS = 512
+
 
 def _log(message: str) -> None:
     try:
@@ -168,7 +173,7 @@ class CohereEngine(Engine):
                 transcript_mode=mode,
             ).to(self._model.device, dtype=self._model.dtype)
             with torch.inference_mode():
-                output = self._model.generate(**inputs)
+                output = self._model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS)
             texts = self._processor.decode(
                 output,
                 skip_special_tokens=True,
