@@ -35,6 +35,8 @@ export function createDocWriter<T>(
   let pending: Job | null = null;
   let failed: Job | null = null;
   let latest: { payload: T } | null = null;
+  let inFlight: Job | null = null;
+  let written: Job | null = null;
   let running: Promise<void> | null = null;
   let outcome: WriteOutcome | null = null;
 
@@ -42,10 +44,12 @@ export function createDocWriter<T>(
     while (pending) {
       const job = pending;
       pending = null;
+      inFlight = job;
       try {
         const report = await write(job.payload, job.reason);
         outcome = { ok: true, report };
         failed = null;
+        written = job;
       } catch (error) {
         outcome = {
           ok: false,
@@ -53,6 +57,7 @@ export function createDocWriter<T>(
         };
         failed = pending ? null : job;
       }
+      inFlight = null;
     }
     running = null;
   };
@@ -70,7 +75,15 @@ export function createDocWriter<T>(
       return start();
     },
     flush(reason) {
-      if (reason && CHECKPOINT_REASONS.has(reason) && latest) {
+      // The job whose document lands last; a checkpoint it already is needs
+      // no second write.
+      const last = pending ?? inFlight ?? (failed ? null : written);
+      if (
+        reason &&
+        CHECKPOINT_REASONS.has(reason) &&
+        latest &&
+        !(last && last.payload === latest.payload && last.reason === reason)
+      ) {
         pending = { payload: latest.payload, reason };
         failed = null;
       } else if (!pending && failed) {

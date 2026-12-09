@@ -119,4 +119,20 @@ describe("createDocWriter", () => {
       ["final", "update"],
     ]);
   });
+
+  it("does not write the same checkpoint twice", async () => {
+    const write = vi
+      .fn<(payload: string, reason: VaultReason) => Promise<VaultWriteReport>>()
+      .mockResolvedValue(report(1));
+    const writer = createDocWriter(write);
+    void writer.set("final", "update");
+    await writer.flush("update");
+    await writer.flush("update");
+    expect(write.mock.calls).toEqual([["final", "update"]]);
+    await writer.flush("quit");
+    expect(write.mock.calls).toEqual([
+      ["final", "update"],
+      ["final", "quit"],
+    ]);
+  });
 });
