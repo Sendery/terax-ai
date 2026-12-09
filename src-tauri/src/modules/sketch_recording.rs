@@ -148,7 +148,7 @@ pub struct PruneEntry {
 /// the oldest beyond the count and size limits. Newest first wins.
 pub fn prune_plan(entries: &[PruneEntry], now: SystemTime) -> Vec<String> {
     let mut sorted: Vec<&PruneEntry> = entries.iter().collect();
-    sorted.sort_by(|a, b| b.started.cmp(&a.started));
+    sorted.sort_by_key(|entry| std::cmp::Reverse(entry.started));
     let age = |e: &PruneEntry| now.duration_since(e.started).unwrap_or_default();
     let mut remove = Vec::new();
     let mut kept = 0usize;
@@ -198,7 +198,7 @@ fn scan(root: &Path) -> Vec<(String, (u64, u32), PathBuf)> {
             Some((name, at, entry.path()))
         })
         .collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     out
 }
 
