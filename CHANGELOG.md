@@ -1,5 +1,12 @@
 # Changelog
 
+## Pi-Terax v0.9.0-dev.39 (2026-12-09)
+
+- Los agentes abren los vídeos en una pestaña de Terax en vez del lector de texto de Codex, y con `media.inspect` ven sus fotogramas y metadatos.
+- Companion: Enviar y Enter mandan los comandos igual, pestañas nuevas desde el móvil y dibujos y diagramas en solo lectura.
+- Companion: pantalla de Ajustes con versión y actualización, y modelos de dictado y lectura en el propio móvil, a elegir frente al escritorio.
+- [Changelog detallado](docs/releases/v0.9.0-dev.39.md).
+
 ## Pi-Terax v0.9.0-dev.38 (2026-12-09)
 
 - Dibujos: los agentes ven y editan todo el dibujo, lo exportan a SVG, PNG o Excalidraw aunque no esté en pantalla, tienen una librería con las formas de GraphX y convierten en los dos sentidos entre GraphX y Excalidraw.
