@@ -7,6 +7,7 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { useCallback, useEffect, useState } from "react";
 import { BUILD_INFO } from "@/lib/buildInfo";
 import { IS_LINUX } from "@/lib/platform";
+import { vaultSaveAll } from "@/modules/session/lib/vault";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   isNewerVersion,
@@ -133,6 +134,21 @@ export async function resolveExtensionInfo(
   }
 }
 
+/**
+ * Saves the session through the main window and fails when it could not be
+ * verified, so an update never replaces the app with unsaved tabs.
+ */
+async function saveSessionForUpdate(): Promise<void> {
+  const record = await vaultSaveAll("update");
+  if (!record.acked || !record.ok) {
+    throw new Error(
+      record.acked
+        ? "The session could not be saved before the update. Nothing was installed; try again."
+        : "The main window did not confirm the session was saved. Nothing was installed; try again.",
+    );
+  }
+}
+
 interface Options {
   /** Skip the time-based throttle on automatic startup checks. */
   manual?: boolean;
@@ -191,6 +207,9 @@ export function useUpdater({ autoCheck = true }: HookOptions = {}) {
     let downloaded = 0;
     setStatus({ kind: "downloading", downloaded: 0, contentLength: null });
     try {
+      // The open tabs and agent sessions are saved and verified before the
+      // installer replaces the app, and again right before the relaunch.
+      await saveSessionForUpdate();
       await update.downloadAndInstall((event) => {
         if (event.event === "Started") {
           total = event.data.contentLength ?? null;
@@ -206,6 +225,12 @@ export function useUpdater({ autoCheck = true }: HookOptions = {}) {
           setStatus({ kind: "ready" });
         }
       });
+      const record = await vaultSaveAll("update").catch(() => null);
+      if (!record?.acked || !record.ok) {
+        throw new Error(
+          "The update is installed, but the session could not be saved, so Terax did not restart. Quit Terax to finish the update.",
+        );
+      }
       await relaunch();
     } catch (err) {
       setStatus({ kind: "error", message: String(err) });
