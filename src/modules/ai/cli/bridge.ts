@@ -45,6 +45,12 @@ export function readPiDefaults(): Promise<PiDefaultsResult | null> {
   );
 }
 
+/** The installed build of a CLI (resolved binary, size, mtime), or null when
+ *  it is not installed. Changes when the CLI is upgraded. */
+export function readCliFingerprint(bin: string): Promise<string | null> {
+  return invoke<string | null>("agent_cli_fingerprint", { bin }).catch(() => null);
+}
+
 export function killCliAgent(id: number): Promise<void> {
   return invoke<void>("agent_cli_kill", { id }).catch(() => {});
 }

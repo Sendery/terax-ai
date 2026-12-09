@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,12 +22,14 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
+import { hydrateCatalogs, useModelCatalogStore } from "@/modules/ai/store/modelCatalogStore";
 
 import {
   agentCapabilities,
   agentLabel,
   agentModelPresets,
   DEFAULT_TASK_AGENT,
+  TASK_AGENT_CATALOG,
   TASK_AGENTS,
   type TaskAgent,
 } from "./lib/agents";
@@ -449,9 +451,13 @@ export function draftFrom(
   };
 }
 
-function isCustomModel(agent: TaskAgent, model: string): boolean {
+function isCustomModel(
+  agent: TaskAgent,
+  model: string,
+  presets = agentModelPresets(agent),
+): boolean {
   if (model.trim() === "") return false;
-  return !agentModelPresets(agent).some((preset) => preset.value === model);
+  return !presets.some((preset) => preset.value === model);
 }
 
 /** Keeps the model consistent with the agent: a preset that only means
@@ -459,11 +465,12 @@ function isCustomModel(agent: TaskAgent, model: string): boolean {
 export function retargetModel(
   draft: TaskDraft,
   agent: TaskAgent,
+  presets = agentModelPresets(agent),
 ): Pick<TaskDraft, "agent" | "model" | "customModel"> {
   if (draft.customModel || draft.model.trim() === "") {
     return { agent, model: draft.model, customModel: draft.customModel };
   }
-  const stillValid = agentModelPresets(agent).some(
+  const stillValid = presets.some(
     (preset) => preset.value === draft.model,
   );
   return {
@@ -536,6 +543,14 @@ export function TaskEditor({
     [],
   );
 
+  // The models the chat picker last listed for this CLI; reading the saved
+  // catalogue spawns nothing.
+  useEffect(() => {
+    if (open) void hydrateCatalogs();
+  }, [open]);
+  const listed = useModelCatalogStore((s) => s.catalogs[TASK_AGENT_CATALOG[draft.agent]]?.models);
+  const presets = useMemo(() => agentModelPresets(draft.agent, listed ?? []), [draft.agent, listed]);
+
   const problems = useMemo(() => {
     const list: string[] = [];
     if (draft.name.trim() === "") list.push("Give the task a name.");
@@ -596,7 +611,15 @@ export function TaskEditor({
                 onValueChange={(value) =>
                   setDraft((current) => ({
                     ...current,
-                    ...retargetModel(current, value as TaskAgent),
+                    ...retargetModel(
+                      current,
+                      value as TaskAgent,
+                      agentModelPresets(
+                        value as TaskAgent,
+                        useModelCatalogStore.getState().catalogs[TASK_AGENT_CATALOG[value as TaskAgent]]
+                          ?.models ?? [],
+                      ),
+                    ),
                   }))
                 }
               >
@@ -640,7 +663,7 @@ export function TaskEditor({
                   <SelectItem value={MODEL_INHERIT} className="text-xs">
                     Inherit default
                   </SelectItem>
-                  {agentModelPresets(draft.agent).map((preset) => (
+                  {presets.map((preset) => (
                     <SelectItem
                       key={preset.value}
                       value={preset.value}
@@ -665,7 +688,7 @@ export function TaskEditor({
               <Input
                 value={draft.model}
                 onChange={(e) => patch("model", e.target.value)}
-                placeholder="gpt-5.1-codex"
+                placeholder="gpt-6.2-sol"
                 className="h-8 font-mono text-xs"
               />
             </Field>

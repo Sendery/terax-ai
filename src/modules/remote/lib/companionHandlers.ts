@@ -94,8 +94,11 @@ export function chatHandlers(): RemoteHandlers {
     models: () => {
       const { apiKeys, selectedModelId } = useChatStore.getState();
       const selected = modelOf(selectedModelId);
+      const starred = usePreferencesStore
+        .getState()
+        .favoriteModelIds.flatMap((id) => modelOf(id) ?? []);
       return offeredModels(
-        MODELS,
+        [...starred, ...MODELS],
         PROVIDERS,
         (provider) => !providerNeedsKey(provider) || !!apiKeys[provider],
         selected

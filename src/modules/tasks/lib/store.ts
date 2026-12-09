@@ -1,5 +1,7 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
 
+import { successorWire } from "@/modules/ai/config";
+
 import { DEFAULT_TASK_AGENT } from "./agents";
 import { isTaskRun, type TaskRun } from "./runs";
 import { isScheduledTask, type ScheduledTask } from "./task";
@@ -23,10 +25,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 function migrateStoredTask(entry: unknown): unknown {
   if (!isRecord(entry)) return entry;
-  if (entry.agent !== undefined) return entry;
   // Tasks written before agents existed always drove pi. They keep no seed, so
   // their derived session id stays exactly what it was.
-  return { ...entry, agent: DEFAULT_TASK_AGENT };
+  if (entry.agent === undefined) return { ...entry, agent: DEFAULT_TASK_AGENT };
+  return migrateTaskModel(entry);
+}
+
+/** A task naming a model its vendor retired would fail on every run; it moves
+ *  to the replacement the vendor recommends (`gpt-5.1-codex` was a preset). */
+function migrateTaskModel(entry: Record<string, unknown>): Record<string, unknown> {
+  if (typeof entry.model !== "string") return entry;
+  const provider = entry.agent === "codex" ? "cli-codex" : entry.agent === "claude" ? "cli-claude" : null;
+  const successor = provider ? successorWire(provider, entry.model.trim()) : null;
+  return successor ? { ...entry, model: successor } : entry;
 }
 
 /** Stored tasks are untrusted. An invalid entry is dropped so one bad record

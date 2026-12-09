@@ -8,10 +8,12 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -225,6 +227,54 @@ pub async fn agent_cli_which(bins: Vec<String>) -> HashMap<String, Option<String
         .collect()
 }
 
+/// Identifies the installed build of a CLI without running it: the resolved
+/// binary with symlinks followed (a Homebrew upgrade changes the path), its
+/// size and its modification time. A model list cached for one build is
+/// fetched again when this changes. Only a bare binary name is accepted.
+#[tauri::command]
+pub async fn agent_cli_fingerprint(bin: String) -> Option<String> {
+    if !is_bare_bin_name(&bin) {
+        return None;
+    }
+    fingerprint_of(&resolve_bin(&bin)?)
+}
+
+fn is_bare_bin_name(bin: &str) -> bool {
+    !bin.is_empty()
+        && bin.len() <= 64
+        && !bin.starts_with('.')
+        && bin.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+fn fingerprint_of(path: &Path) -> Option<String> {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let meta = std::fs::metadata(&real).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis());
+    Some(format!("{}|{}|{}", real.display(), meta.len(), modified))
+}
+
+/// How long the exit event waits for the output readers to drain.
+const READER_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Lines a child wrote just before exiting can still be in its pipes when
+/// `wait` returns, and the exit event would then overtake them (a model list
+/// printed as one line arrives after the caller stopped listening). A
+/// grandchild that inherited a pipe can hold it open indefinitely, so the
+/// wait is bounded.
+fn wait_for_readers(done: &Receiver<()>, readers: usize, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    for _ in 0..readers {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if done.recv_timeout(left).is_err() {
+            break;
+        }
+    }
+}
+
 /// Upper bound for a prompt handed over stdin. A flattened chat transcript can
 /// be large, but nothing a chat composes comes near this.
 const MAX_STDIN_BYTES: usize = 8 * 1024 * 1024;
@@ -397,19 +447,28 @@ pub async fn agent_cli_spawn(
     let stderr_pipe = child.take_stderr();
     state.children.lock().unwrap().insert(id, Arc::clone(&child));
 
-    if let Some(pipe) = stdout_pipe {
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let mut readers = 0;
+    for (pipe, stdout) in [
+        (stdout_pipe.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), true),
+        (stderr_pipe.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), false),
+    ] {
+        let Some(pipe) = pipe else { continue };
+        readers += 1;
         let ch = on_event.clone();
-        thread::spawn(move || stream_lines(pipe, &ch, true));
+        let done = done_tx.clone();
+        thread::spawn(move || {
+            stream_lines(pipe, &ch, stdout);
+            let _ = done.send(());
+        });
     }
-    if let Some(pipe) = stderr_pipe {
-        let ch = on_event.clone();
-        thread::spawn(move || stream_lines(pipe, &ch, false));
-    }
+    drop(done_tx);
 
     let waiter = Arc::clone(&child);
     let children = Arc::clone(&state.children);
     thread::spawn(move || {
         let code = waiter.wait().ok().and_then(|s| s.code());
+        wait_for_readers(&done_rx, readers, READER_DRAIN_TIMEOUT);
         drop(attachments);
         let _ = on_event.send(AgentCliEvent::Exit { code });
         children.lock().unwrap().remove(&id);
@@ -550,6 +609,62 @@ fn stream_lines<R: std::io::Read>(pipe: R, ch: &Channel<AgentCliEvent>, stdout: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fingerprint_changes_when_the_binary_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("codex");
+        std::fs::write(&bin, b"v1").unwrap();
+        let first = fingerprint_of(&bin).unwrap();
+        assert_eq!(fingerprint_of(&bin).unwrap(), first);
+        std::fs::write(&bin, b"version two").unwrap();
+        assert_ne!(fingerprint_of(&bin).unwrap(), first);
+        assert!(fingerprint_of(&dir.path().join("missing")).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fingerprint_follows_a_symlinked_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let cellar = dir.path().join("0.175.0");
+        std::fs::create_dir(&cellar).unwrap();
+        std::fs::write(cellar.join("codex"), b"bin").unwrap();
+        let link = dir.path().join("codex");
+        std::os::unix::fs::symlink(cellar.join("codex"), &link).unwrap();
+        assert!(fingerprint_of(&link).unwrap().contains("0.175.0"));
+    }
+
+    #[test]
+    fn fingerprint_takes_only_a_bare_binary_name() {
+        assert!(is_bare_bin_name("codex"));
+        assert!(is_bare_bin_name("cursor-agent"));
+        for bad in ["", "../codex", "/usr/bin/codex", ".hidden", "a b", "c:\\x"] {
+            assert!(!is_bare_bin_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn exit_waits_for_readers_that_finish() {
+        let (tx, rx) = mpsc::channel();
+        let late = tx.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            let _ = late.send(());
+        });
+        tx.send(()).unwrap();
+        let start = Instant::now();
+        wait_for_readers(&rx, 2, Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn exit_does_not_wait_forever_for_a_pipe_held_open() {
+        let (tx, rx) = mpsc::channel::<()>();
+        let start = Instant::now();
+        wait_for_readers(&rx, 1, Duration::from_millis(100));
+        assert!(start.elapsed() >= Duration::from_millis(100));
+        drop(tx);
+    }
 
     #[test]
     fn stages_only_validated_image_bytes_in_a_scoped_directory() {

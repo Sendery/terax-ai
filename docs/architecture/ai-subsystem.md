@@ -70,6 +70,53 @@ shipping it would put the user's account at risk of suspension.
 Using any subscription outside its vendor's own apps is between the user and
 their provider's terms; the Settings panel says so before the first connection.
 
+## Model catalogues
+
+The built-in `MODELS` list in `config.ts` is the curated fallback. What each
+provider or CLI can run now is listed live and kept in
+`terax-model-catalog.json` (`store/modelCatalogStore.ts`, sources and parsers
+in `lib/modelCatalog.ts`, refresh decisions in `lib/catalogRefresh.ts`):
+
+| Provider | Source | Without it |
+| --- | --- | --- |
+| API providers | `GET /models` with the keyring key (Anthropic also with a Claude sign-in) | built-in list |
+| `chatgpt-codex` | `GET https://chatgpt.com/backend-api/codex/models?client_version=<CODEX_CLIENT_VERSION>` with the ChatGPT sign-in, the endpoint the Codex CLI's models manager uses | built-in `codex-*` entries |
+| `cli-codex` | `codex debug models`: the CLI's own catalogue (its sign-in, its `~/.codex/models_cache.json`, its backend), one JSON line | the same names as the subscription fallback |
+| `cli-claude` | Claude Code has no list command: its aliases (`opus`, `sonnet`, `haiku`, `fable`, `opusplan`) plus the Anthropic catalogue | aliases plus the built-in Anthropic names |
+| `cli-agy` | `agy models` (`<id>\t<label>` rows; a header, padded columns, bare ids and JSON are read too) | nothing beyond the bare CLI row |
+| `cli-opencode`, `cli-pi` | `opencode models`, `pi --list-models` | nothing |
+
+Codex lists show what Codex's own picker shows: models whose `visibility` is
+`list`, ordered by `priority`. Reasoning-effort levels are not split into
+separate rows; the CLI applies its own default effort per model.
+
+When a list is fetched:
+
+- when the picker shows a provider, if the list is missing, older than 24 h,
+  or was taken from a different build of the CLI (`agent_cli_fingerprint`:
+  resolved binary, size and mtime, so an upgrade invalidates it);
+- eight seconds after startup, for the catalogues in use (browsed before, the
+  selected model's, favourites, recents, agent defaults, and every connected
+  API or subscription provider; an installed CLI is not spawned just for
+  being there), one at a time (`useModelCatalogRefresh`);
+- after a key or sign-in change, anew for API and subscription providers;
+- from the picker's refresh button and from Settings > Models > Local CLI
+  agents > Refresh, anew.
+
+A listing that yields nothing is a failure, never an empty catalogue: the
+picker keeps the last good list (or the source's fallback) and says why
+(`agy` prints "Please sign in" on stderr and exits 1 when signed out). A
+failed listing is retried after five minutes, not on every picker open. Only
+live lists are saved; fallbacks always come from code, so an app update
+changes them at once.
+
+Models a vendor retires leave `MODELS` and are listed in `RETIRED_MODEL_IDS`
+(built-in ids) and the per-vendor wire tables behind `successorWire`.
+`migrateModelId` moves saved choices (default, favourites, recents,
+autocomplete, agent defaults) to the successor on load, scheduled tasks
+naming a retired Codex or Claude model are moved the same way, and
+`resolveModel` resolves a retired id that was never migrated.
+
 ## Agent run loop
 
 `runAgentStream` (`agent.ts:391`):

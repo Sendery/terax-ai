@@ -19,6 +19,7 @@ import { listOAuthAccounts, type OAuthAccount } from "../lib/oauth";
 import { useAgentsStore } from "../store/agentsStore";
 import { useChatStore } from "../store/chatStore";
 import { useSnippetsStore } from "../store/snippetsStore";
+import { useModelCatalogRefresh } from "./useModelCatalogRefresh";
 
 const PI_CHAT_MODEL_ID = "cli-pi-agent";
 
@@ -106,6 +107,8 @@ export function useAiBootstrap(): {
       void unlistenP.then((fn) => fn());
     };
   }, [setApiKeys, setCustomEndpointKeys, prefsHydrated]);
+
+  useModelCatalogRefresh(prefsHydrated && keysLoaded);
 
   // Hydrate the cross-window preference store and mirror the default model
   // into chatStore so the dropdown reflects what the user picked in Settings.

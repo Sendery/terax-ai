@@ -1,3 +1,4 @@
+import { migrateModelId } from "@/modules/ai/config";
 import { PI_TERAX_MANAGER_INSTRUCTIONS } from "@/modules/ai/lib/piTeraxManager";
 import { LazyStore } from "@tauri-apps/plugin-store";
 
@@ -41,6 +42,20 @@ export function resolveAgentModel(
   const entry = defaults[agentId];
   if (!entry || typeof entry.modelId !== "string") return null;
   return isSelectable(entry.modelId) ? entry : null;
+}
+
+/** Saved agent defaults with retired models moved to their successors, so an
+ *  agent keeps starting on a model that still exists. */
+export function migrateModelDefaults(defaults: unknown): AgentModelDefaults {
+  if (!defaults || typeof defaults !== "object" || Array.isArray(defaults)) return {};
+  const out: AgentModelDefaults = {};
+  for (const [agentId, entry] of Object.entries(defaults as Record<string, unknown>)) {
+    if (!entry || typeof entry !== "object") continue;
+    const value = entry as AgentModelDefault;
+    if (typeof value.modelId !== "string") continue;
+    out[agentId] = { ...value, modelId: migrateModelId(value.modelId) };
+  }
+  return out;
 }
 
 export const BUILTIN_AGENTS: readonly Agent[] = [
@@ -136,7 +151,7 @@ export async function loadAgents(): Promise<LoadedAgents> {
   for (const [k, v] of entries) {
     if (k === KEY_CUSTOM) custom = v as Agent[];
     else if (k === KEY_ACTIVE) activeId = v as string;
-    else if (k === KEY_MODEL_DEFAULTS) modelDefaults = v as AgentModelDefaults;
+    else if (k === KEY_MODEL_DEFAULTS) modelDefaults = migrateModelDefaults(v);
   }
   return {
     custom: custom ?? [],

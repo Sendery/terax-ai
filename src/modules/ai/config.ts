@@ -292,11 +292,47 @@ export type ModelInfo = {
 export const MODELS = [
   // ── OpenAI ────────────────────────────────────────────────────────────────
   {
+    id: "gpt-6.2-astra",
+    provider: "openai",
+    label: "GPT-6.2 Astra",
+    hint: "Flagship",
+    description: "OpenAI's most capable model for complex coding and professional work.",
+    capabilities: { intelligence: 5, speed: 3, cost: 2 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "gpt-6.2-sol",
+    provider: "openai",
+    label: "GPT-6.2 Sol",
+    hint: "Balanced",
+    description: "Go-to model for coding, agents and everyday work.",
+    capabilities: { intelligence: 5, speed: 4, cost: 3 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "gpt-6.1-terra",
+    provider: "openai",
+    label: "GPT-6.1 Terra",
+    hint: "Fast",
+    description: "Fast and efficient, strong at visual reasoning and computer use.",
+    capabilities: { intelligence: 4, speed: 4, cost: 4 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "gpt-6-luna",
+    provider: "openai",
+    label: "GPT-6 Luna",
+    hint: "Fastest",
+    description: "Most efficient model for focused, high-volume tasks.",
+    capabilities: { intelligence: 3, speed: 5, cost: 5 },
+    tags: ["vision", "reasoning", "tools"],
+  },
+  {
     id: "gpt-6-astra",
     provider: "openai",
     label: "GPT-6 Astra",
-    hint: "Flagship",
-    description: "OpenAI's frontier model for computer use, browsing and software engineering.",
+    hint: "Previous",
+    description: "Previous-generation flagship for computer use, browsing and software engineering.",
     capabilities: { intelligence: 5, speed: 3, cost: 1 },
     tags: ["vision", "reasoning", "tools", "coding"],
   },
@@ -304,8 +340,8 @@ export const MODELS = [
     id: "gpt-5.5",
     provider: "openai",
     label: "GPT-5.5",
-    hint: "Flagship",
-    description: "Frontier reasoning and code.",
+    hint: "Legacy",
+    description: "Previous-generation frontier reasoning and code.",
     capabilities: { intelligence: 5, speed: 3, cost: 1 },
     tags: ["vision", "reasoning", "tools", "coding"],
   },
@@ -327,41 +363,23 @@ export const MODELS = [
     capabilities: { intelligence: 4, speed: 4, cost: 4 },
     tags: ["vision", "tools"],
   },
-  {
-    id: "gpt-5.4-nano",
-    provider: "openai",
-    label: "GPT-5.4 nano",
-    hint: "Fastest",
-    description: "Tiny and instant — great for autocomplete.",
-    capabilities: { intelligence: 3, speed: 5, cost: 5 },
-    tags: ["tools"],
-  },
-  {
-    id: "gpt-5.3-codex",
-    provider: "openai",
-    label: "GPT-5.3 Codex",
-    hint: "Coding",
-    description: "Tuned for code and tool use.",
-    capabilities: { intelligence: 4, speed: 4, cost: 3 },
-    tags: ["tools", "coding"],
-  },
-  {
-    id: "gpt-4.1-mini",
-    provider: "openai",
-    label: "GPT-4.1 mini",
-    hint: "Cheap",
-    description: "Ultra-cheap workhorse for bulk tasks.",
-    capabilities: { intelligence: 3, speed: 4, cost: 5 },
-    tags: ["vision", "tools"],
-  },
 
   // ── Anthropic ─────────────────────────────────────────────────────────────
+  {
+    id: "claude-fable-5-2",
+    provider: "anthropic",
+    label: "Claude Fable 5.2",
+    hint: "Max",
+    description: "Anthropic's most capable model, for demanding reasoning and long-horizon agentic work.",
+    capabilities: { intelligence: 5, speed: 2, cost: 1 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
   {
     id: "claude-fable-5-1",
     provider: "anthropic",
     label: "Claude Fable 5.1",
-    hint: "Max",
-    description: "Anthropic's most capable model, for the hardest reasoning and long-horizon agentic work.",
+    hint: "Previous",
+    description: "Previous Fable, for the hardest reasoning and long-horizon agentic work.",
     capabilities: { intelligence: 5, speed: 1, cost: 1 },
     tags: ["vision", "reasoning", "tools", "coding"],
   },
@@ -370,9 +388,27 @@ export const MODELS = [
     provider: "anthropic",
     label: "Claude Opus 5.5",
     hint: "Best",
-    description: "The current Opus: frontier coding and agentic work, cheaper than Opus 5.",
+    description: "The current Opus: long-running agentic coding and knowledge work.",
     capabilities: { intelligence: 5, speed: 2, cost: 2 },
     tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "claude-sonnet-5-5",
+    provider: "anthropic",
+    label: "Claude Sonnet 5.5",
+    hint: "Balanced",
+    description: "The best combination of speed and intelligence, with a million-token window.",
+    capabilities: { intelligence: 5, speed: 4, cost: 3 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "claude-haiku-5-5",
+    provider: "anthropic",
+    label: "Claude Haiku 5.5",
+    hint: "Fast",
+    description: "Fastest Claude, for high-volume and latency-sensitive work.",
+    capabilities: { intelligence: 4, speed: 5, cost: 5 },
+    tags: ["vision", "reasoning", "tools"],
   },
   {
     id: "claude-opus-5",
@@ -387,8 +423,8 @@ export const MODELS = [
     id: "claude-sonnet-5",
     provider: "anthropic",
     label: "Claude Sonnet 5",
-    hint: "Balanced",
-    description: "Everyday workhorse with a million-token window.",
+    hint: "Previous",
+    description: "Previous Sonnet with a million-token window.",
     capabilities: { intelligence: 4, speed: 4, cost: 3 },
     tags: ["vision", "reasoning", "tools", "coding"],
   },
@@ -396,8 +432,8 @@ export const MODELS = [
     id: "claude-opus-4-8",
     provider: "anthropic",
     label: "Claude Opus 4.8",
-    hint: "Best",
-    description: "Anthropic's most capable model for complex reasoning and long-horizon agentic coding.",
+    hint: "Legacy",
+    description: "Earlier Opus for complex reasoning and long-horizon agentic coding.",
     capabilities: { intelligence: 5, speed: 2, cost: 1 },
     tags: ["vision", "reasoning", "tools", "coding"],
   },
@@ -440,22 +476,58 @@ export const MODELS = [
 
   // ── Google ────────────────────────────────────────────────────────────────
   {
+    id: "gemini-4-carbon",
+    provider: "google",
+    label: "Gemini 4 Carbon",
+    hint: "Flagship",
+    description: "Google's strongest reasoning model for complex software engineering and science.",
+    capabilities: { intelligence: 5, speed: 2, cost: 2 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "gemini-4-neon",
+    provider: "google",
+    label: "Gemini 4 Neon",
+    hint: "Best",
+    description: "Frontier intelligence with fast end-to-end task completion.",
+    capabilities: { intelligence: 5, speed: 3, cost: 3 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "gemini-4-hydrogen",
+    provider: "google",
+    label: "Gemini 4 Hydrogen",
+    hint: "Fast",
+    description: "Fast, efficient model for everyday coding and agentic workflows.",
+    capabilities: { intelligence: 4, speed: 4, cost: 4 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
     id: "gemini-3.8-flash",
     provider: "google",
     label: "Gemini 3.8 Flash",
     hint: "Fast",
-    description: "Google's current workhorse: Pro-level intelligence at Flash speed.",
+    description: "Previous-generation Flash for software engineering and agents.",
     capabilities: { intelligence: 4, speed: 5, cost: 4 },
     tags: ["vision", "tools", "coding"],
   },
   {
-    id: "gemini-3.5-flash",
+    id: "gemini-3.6-flash",
     provider: "google",
-    label: "Gemini 3.5 Flash",
+    label: "Gemini 3.6 Flash",
     hint: "Fast",
-    description: "High-intelligence, extremely fast multimodal model.",
+    description: "Balanced speed and multimodal capability.",
     capabilities: { intelligence: 4, speed: 5, cost: 4 },
     tags: ["vision", "tools", "coding"],
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    provider: "google",
+    label: "Gemini 3.5 Flash-Lite",
+    hint: "Cheap",
+    description: "Fastest, most cost-effective Gemini for high-throughput work.",
+    capabilities: { intelligence: 3, speed: 5, cost: 5 },
+    tags: ["vision", "tools"],
   },
   {
     id: "gemini-3.1-flash-lite",
@@ -470,37 +542,10 @@ export const MODELS = [
     id: "gemini-3.1-pro-preview",
     provider: "google",
     label: "Gemini 3.1 Pro",
-    hint: "Flagship",
+    hint: "Preview",
     description: "Strong reasoning, 1M context.",
     capabilities: { intelligence: 5, speed: 3, cost: 2 },
     tags: ["vision", "reasoning", "tools", "coding"],
-  },
-  {
-    id: "gemini-3-flash-preview",
-    provider: "google",
-    label: "Gemini 3 Flash",
-    hint: "Fast",
-    description: "Fast multimodal, 1M context.",
-    capabilities: { intelligence: 4, speed: 5, cost: 4 },
-    tags: ["vision", "tools"],
-  },
-  {
-    id: "gemini-2.5-pro",
-    provider: "google",
-    label: "Gemini 2.5 Pro",
-    hint: "Stable",
-    description: "Production-stable Gemini.",
-    capabilities: { intelligence: 4, speed: 3, cost: 3 },
-    tags: ["vision", "tools", "coding"],
-  },
-  {
-    id: "gemini-2.5-flash",
-    provider: "google",
-    label: "Gemini 2.5 Flash",
-    hint: "Cheap",
-    description: "Bulk throughput at low cost.",
-    capabilities: { intelligence: 3, speed: 5, cost: 5 },
-    tags: ["vision", "tools"],
   },
 
   // ── xAI ───────────────────────────────────────────────────────────────────
@@ -719,24 +764,43 @@ export const MODELS = [
   // ── ChatGPT subscription (Codex backend, browser sign-in, no API key) ─────
   // Ids carry a `codex-` prefix because the catalogue is keyed by id and these
   // reach the same OpenAI models through a different account and endpoint.
-  // `buildLanguageModel` strips the prefix to get the wire model id.
+  // `buildLanguageModel` strips the prefix to get the wire model id. These are
+  // the fallback; the live list comes from the Codex backend's own catalogue.
   {
-    id: "codex-gpt-5.3-codex",
+    id: "codex-gpt-6.2-sol",
     provider: "chatgpt-codex",
-    label: "GPT-5.3 Codex",
+    label: "GPT-6.2 Sol",
     hint: "Codex",
-    description: "Tuned for code and tool use, billed to your ChatGPT plan.",
-    capabilities: { intelligence: 4, speed: 4, cost: 5 },
-    tags: ["tools", "coding"],
+    description: "Fast, go-to model for coding and everyday work, billed to your ChatGPT plan.",
+    capabilities: { intelligence: 5, speed: 4, cost: 5 },
+    tags: ["vision", "reasoning", "tools", "coding"],
   },
   {
-    id: "codex-gpt-5.5",
+    id: "codex-gpt-6.2-astra",
     provider: "chatgpt-codex",
-    label: "GPT-5.5",
+    label: "GPT-6.2 Astra",
     hint: "Codex",
-    description: "Frontier reasoning, billed to your ChatGPT plan.",
+    description: "Most capable model for complex coding, billed to your ChatGPT plan.",
     capabilities: { intelligence: 5, speed: 3, cost: 5 },
     tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "codex-gpt-6.1-terra",
+    provider: "chatgpt-codex",
+    label: "GPT-6.1 Terra",
+    hint: "Codex",
+    description: "Efficient model for visual understanding and computer use, billed to your ChatGPT plan.",
+    capabilities: { intelligence: 4, speed: 4, cost: 5 },
+    tags: ["vision", "reasoning", "tools", "coding"],
+  },
+  {
+    id: "codex-gpt-6-luna",
+    provider: "chatgpt-codex",
+    label: "GPT-6 Luna",
+    hint: "Codex",
+    description: "Fast and affordable model for easier tasks, billed to your ChatGPT plan.",
+    capabilities: { intelligence: 3, speed: 5, cost: 5 },
+    tags: ["vision", "reasoning", "tools"],
   },
 
   // ── Local CLI agents (no API key; the installed CLI runs its own agent) ───
@@ -836,7 +900,8 @@ export function getCompatModelInfo(
 export const VARIANT_SEPARATOR = "::";
 
 /** Providers whose catalogue can be listed: API providers that take a model
- *  id per request, and the agent CLIs, which pick their own model by name. */
+ *  id per request (the ChatGPT subscription included), and the agent CLIs,
+ *  which pick their own model by name. */
 const VARIANT_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([
   "openai",
   "anthropic",
@@ -847,6 +912,7 @@ const VARIANT_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([
   "deepseek",
   "mistral",
   "openrouter",
+  "chatgpt-codex",
   "cli-claude",
   "cli-codex",
   "cli-cursor",
@@ -898,6 +964,17 @@ function variantInfo(id: string, provider: ProviderId, wire: string): ModelInfo 
       description: `${agent.label} running ${wire}.`,
     };
   }
+  // Every model the Codex backend lists is a reasoning model billed to the
+  // plan, so a listed one takes the built-in entries' traits.
+  const subscription = provider === "chatgpt-codex" ? MODELS.find((m) => m.provider === provider) : undefined;
+  if (subscription) {
+    return {
+      ...subscription,
+      id,
+      label,
+      description: `${wire}, billed to your ChatGPT plan.`,
+    };
+  }
   const vendor = PROVIDERS.find((p) => p.id === provider)?.label ?? provider;
   return {
     id,
@@ -914,7 +991,11 @@ export function resolveModel(
   endpoints: readonly CustomEndpoint[] = [],
 ): ModelInfo {
   if (isCompatModelId(modelId)) return getCompatModelInfo(modelId, endpoints);
-  const m = MODELS.find((x) => x.id === modelId);
+  // A retired id still stored somewhere resolves to its successor, so an old
+  // chat or task never fails on a lookup before its preference is migrated.
+  const m =
+    MODELS.find((x) => x.id === modelId) ??
+    MODELS.find((x) => x.id === ownValue(RETIRED_MODEL_IDS, modelId));
   if (m) return m;
   const variant = parseVariantModelId(modelId);
   if (variant) return variantInfo(modelId, variant.provider, variant.wire);
@@ -927,6 +1008,122 @@ export function getModel(id: ModelId | string): ModelInfo {
 
 export function isKnownModelId(id: string): id is ModelId {
   return MODELS.some((x) => x.id === id) || parseVariantModelId(id) !== null;
+}
+
+/**
+ * Built-in ids removed from `MODELS`, mapped to the entry that replaced them.
+ * Saved selections (default, favourites, recents, agent defaults) are moved
+ * on load, so a chat or a scheduled task never points at a model that is gone.
+ */
+export const RETIRED_MODEL_IDS: Readonly<Record<string, ModelId>> = {
+  "gpt-5.3-codex": "gpt-6.2-sol",
+  "gpt-5.4-nano": "gpt-6-luna",
+  "gpt-4.1-mini": "gpt-6-luna",
+  "gemini-3.5-flash": "gemini-3.6-flash",
+  "gemini-3-flash-preview": "gemini-3.6-flash",
+  "gemini-2.5-pro": "gemini-3.8-flash",
+  "gemini-2.5-flash": "gemini-3.5-flash-lite",
+  "codex-gpt-5.3-codex": "codex-gpt-6.2-sol",
+  "codex-gpt-5.5": "codex-gpt-6.2-astra",
+};
+
+/** A table lookup that never answers with an inherited property. */
+function ownValue<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.getOwnPropertyDescriptor(table, key)?.value as T | undefined;
+}
+
+/** Model names each vendor retired or shuts down, with the replacement the
+ *  vendor recommends. Applied to catalogue variants and CLI model names. */
+const RETIRED_OPENAI_WIRES: Readonly<Record<string, string>> = {
+  "gpt-5": "gpt-6.2-sol",
+  "gpt-5-mini": "gpt-6.1-terra",
+  "gpt-5-nano": "gpt-6-luna",
+  "gpt-5-pro": "gpt-6.2-sol",
+  "gpt-5-codex": "gpt-6.2-sol",
+  "gpt-5.1-codex": "gpt-6.2-sol",
+  "gpt-5.1-codex-max": "gpt-6.2-sol",
+  "gpt-5.1-codex-mini": "gpt-6.1-terra",
+  "gpt-5.2-codex": "gpt-6.2-sol",
+  "gpt-5.3-codex": "gpt-6.2-sol",
+  "gpt-5.4-nano": "gpt-6-luna",
+  "gpt-4.1-mini": "gpt-6-luna",
+  "gpt-4.1-nano": "gpt-6-luna",
+};
+
+/** Names the Codex backend (ChatGPT sign-in) no longer serves. */
+const RETIRED_CODEX_WIRES: Readonly<Record<string, string>> = {
+  ...RETIRED_OPENAI_WIRES,
+  "gpt-5.1": "gpt-6.2-sol",
+};
+
+const RETIRED_ANTHROPIC_WIRES: Readonly<Record<string, string>> = {
+  "claude-sonnet-4-5": "claude-sonnet-5-5",
+  "claude-sonnet-4-5-20250929": "claude-sonnet-5-5",
+  "claude-sonnet-4-0": "claude-sonnet-5-5",
+  "claude-sonnet-4-20250514": "claude-sonnet-5-5",
+  "claude-3-7-sonnet-latest": "claude-sonnet-5-5",
+  "claude-3-7-sonnet-20250219": "claude-sonnet-5-5",
+  "claude-opus-4-1": "claude-opus-4-8",
+  "claude-opus-4-1-20250805": "claude-opus-4-8",
+  "claude-opus-4-0": "claude-opus-4-8",
+  "claude-opus-4-20250514": "claude-opus-4-8",
+  "claude-3-5-haiku-latest": "claude-haiku-4-5",
+  "claude-3-5-haiku-20241022": "claude-haiku-4-5",
+};
+
+const RETIRED_GOOGLE_WIRES: Readonly<Record<string, string>> = {
+  "gemini-3.5-flash": "gemini-3.6-flash",
+  "gemini-3-flash-preview": "gemini-3.6-flash",
+  "gemini-3-pro-preview": "gemini-3.1-pro-preview",
+  "gemini-3.1-flash-lite-preview": "gemini-3.1-flash-lite",
+  "gemini-2.5-pro": "gemini-3.8-flash",
+  "gemini-2.5-flash": "gemini-3.5-flash-lite",
+  "gemini-2.0-flash": "gemini-3.6-flash",
+  "gemini-2.0-flash-lite": "gemini-3.1-flash-lite",
+};
+
+const RETIRED_WIRES_BY_PROVIDER: Partial<Record<ProviderId, Readonly<Record<string, string>>>> = {
+  openai: RETIRED_OPENAI_WIRES,
+  "chatgpt-codex": { ...RETIRED_CODEX_WIRES, "gpt-5.5": "gpt-6.2-astra" },
+  "cli-codex": RETIRED_CODEX_WIRES,
+  anthropic: RETIRED_ANTHROPIC_WIRES,
+  "cli-claude": RETIRED_ANTHROPIC_WIRES,
+  google: RETIRED_GOOGLE_WIRES,
+};
+
+/** The replacement for a retired model name a provider or CLI was given, or
+ *  null when the name is current or unknown. */
+export function successorWire(provider: ProviderId, wire: string): string | null {
+  const table = RETIRED_WIRES_BY_PROVIDER[provider];
+  return (table && ownValue(table, wire)) ?? null;
+}
+
+/** The built-in entry for a model name, when the built-in list has one. */
+export function builtInModelIdFor(provider: ProviderId, wire: string): string | null {
+  const id = provider === "chatgpt-codex" ? `codex-${wire}` : wire;
+  return MODELS.some((m) => m.id === id && m.provider === provider) ? id : null;
+}
+
+/**
+ * The id a saved selection should hold now: a retired built-in becomes its
+ * successor, a catalogue variant naming a retired model becomes the variant
+ * (or built-in entry) of the replacement, and anything else is unchanged.
+ */
+export function migrateModelId(id: string): string {
+  const retired = ownValue(RETIRED_MODEL_IDS, id);
+  if (retired) return retired;
+  const variant = parseVariantModelId(id);
+  if (!variant) return id;
+  const wire = successorWire(variant.provider, variant.wire);
+  if (!wire) return id;
+  return isCliProvider(variant.provider)
+    ? variantModelId(variant.provider, wire)
+    : (builtInModelIdFor(variant.provider, wire) ?? variantModelId(variant.provider, wire));
+}
+
+/** Migrate a list of saved ids, keeping the first occurrence of each. */
+export function migrateModelIds(ids: readonly string[]): string[] {
+  return [...new Set(ids.map(migrateModelId))];
 }
 
 /** The model a CLI should run, when a catalogue variant was picked. */
@@ -953,29 +1150,34 @@ export const DEFAULT_MODEL_ID: ModelId = "gpt-5.4-mini";
  *  context-usage indicator in the AI mini-window header. Conservative
  *  estimates — actual provider limits may shift. */
 export const MODEL_CONTEXT_LIMITS: Record<string, number> = {
+  "gpt-6.2-astra": 1_050_000,
+  "gpt-6.2-sol": 1_050_000,
+  "gpt-6.1-terra": 1_050_000,
+  "gpt-6-luna": 1_050_000,
   "gpt-6-astra": 1_000_000,
   "gpt-5.5": 1_050_000,
   "gpt-5.5-pro": 1_050_000,
   "gpt-5.4-mini": 400_000,
-  "gpt-5.4-nano": 400_000,
-  "gpt-5.3-codex": 400_000,
-  "gpt-4.1-mini": 128_000,
+  "claude-fable-5-2": 1_000_000,
   "claude-fable-5-1": 1_000_000,
   "claude-opus-5-5": 1_000_000,
+  "claude-sonnet-5-5": 1_000_000,
+  "claude-haiku-5-5": 1_000_000,
   "claude-opus-5": 1_000_000,
   "claude-sonnet-5": 1_000_000,
-  "claude-opus-4-7": 200_000,
   "claude-opus-4-8": 1_000_000,
-  "claude-sonnet-4-6": 200_000,
+  "claude-opus-4-7": 1_000_000,
+  "claude-sonnet-4-6": 1_000_000,
   "claude-haiku-4-5": 200_000,
-  "claude-opus-4-6": 200_000,
+  "claude-opus-4-6": 1_000_000,
+  "gemini-4-carbon": 1_000_000,
+  "gemini-4-neon": 1_000_000,
+  "gemini-4-hydrogen": 1_000_000,
   "gemini-3.8-flash": 1_000_000,
-  "gemini-3.5-flash": 1_000_000,
+  "gemini-3.6-flash": 1_000_000,
+  "gemini-3.5-flash-lite": 1_000_000,
   "gemini-3.1-flash-lite": 1_000_000,
   "gemini-3.1-pro-preview": 1_000_000,
-  "gemini-3-flash-preview": 1_000_000,
-  "gemini-2.5-pro": 1_000_000,
-  "gemini-2.5-flash": 1_000_000,
   "grok-4.20-reasoning": 2_000_000,
   "grok-4.20-non-reasoning": 2_000_000,
   "grok-4-fast-reasoning": 2_000_000,
@@ -990,10 +1192,12 @@ export const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   "openai/gpt-oss-20b": 128_000,
   "llama-3.3-70b-versatile": 128_000,
   "deepseek-r1-distill-llama-70b": 128_000,
-  // The subscription copies reach the same OpenAI models, so they carry the
-  // same windows; without an entry the usage indicator would understate them.
-  "codex-gpt-5.3-codex": 400_000,
-  "codex-gpt-5.5": 1_050_000,
+  // The subscription copies run with the windows the Codex catalogue gives
+  // them; without an entry the usage indicator would understate them.
+  "codex-gpt-6.2-sol": 500_000,
+  "codex-gpt-6.2-astra": 272_000,
+  "codex-gpt-6.1-terra": 500_000,
+  "codex-gpt-6-luna": 272_000,
   "openrouter-custom": 256_000,
   "openai-compatible-custom": 128_000,
   "lmstudio-local": 32_000,
@@ -1023,28 +1227,33 @@ export type ModelPricing = {
 };
 
 export const MODEL_PRICING: Record<string, ModelPricing> = {
+  "gpt-6.2-astra": { input: 8, output: 40, cacheRead: 0.4 },
+  "gpt-6.2-sol": { input: 2, output: 10, cacheRead: 0.1 },
+  "gpt-6.1-terra": { input: 1, output: 5, cacheRead: 0.05 },
+  "gpt-6-luna": { input: 0.1, output: 0.5, cacheRead: 0.01 },
   "gpt-6-astra": { input: 10, output: 50, cacheRead: 1 },
-  "gpt-5.5": { input: 5, output: 15, cacheRead: 0.5 },
+  "gpt-5.5": { input: 5, output: 30, cacheRead: 0.5 },
   "gpt-5.5-pro": { input: 30, output: 180 },
-  "gpt-5.4-mini": { input: 0.4, output: 1.6, cacheRead: 0.04 },
-  "gpt-5.4-nano": { input: 0.1, output: 0.4, cacheRead: 0.01 },
-  "gpt-5.3-codex": { input: 1.5, output: 6, cacheRead: 0.15 },
-  "gpt-4.1-mini": { input: 0.4, output: 1.6, cacheRead: 0.1 },
+  "gpt-5.4-mini": { input: 0.75, output: 4.5, cacheRead: 0.075 },
+  "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.2 },
   "claude-fable-5-1": { input: 10, output: 50, cacheRead: 0.25 },
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1 },
   "claude-opus-5": { input: 5, output: 25, cacheRead: 0.5 },
   "claude-sonnet-5": { input: 2, output: 10, cacheRead: 0.2 },
-  "claude-opus-4-7": { input: 15, output: 75, cacheRead: 1.5 },
   "claude-opus-4-8": { input: 5, output: 25, cacheRead: 0.5 },
-  "claude-opus-4-6": { input: 15, output: 75, cacheRead: 1.5 },
+  "claude-opus-4-7": { input: 5, output: 25, cacheRead: 0.5 },
+  "claude-opus-4-6": { input: 5, output: 25, cacheRead: 0.5 },
   "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3 },
   "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1 },
-  "gemini-3.5-flash": { input: 0.3, output: 2.5, cacheRead: 0.075 },
-  "gemini-3.1-flash-lite": { input: 0.075, output: 0.3, cacheRead: 0.015 },
-  "gemini-3.1-pro-preview": { input: 1.25, output: 10, cacheRead: 0.31 },
-  "gemini-3-flash-preview": { input: 0.3, output: 2.5, cacheRead: 0.075 },
-  "gemini-2.5-pro": { input: 1.25, output: 10, cacheRead: 0.31 },
-  "gemini-2.5-flash": { input: 0.3, output: 2.5, cacheRead: 0.075 },
+  "gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.2 },
+  "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15 },
+  "gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.075 },
+  "gemini-3.8-flash": { input: 0.75, output: 3.75, cacheRead: 0.075 },
+  "gemini-3.6-flash": { input: 0.75, output: 3.75, cacheRead: 0.075 },
+  "gemini-3.5-flash-lite": { input: 0.3, output: 2.5, cacheRead: 0.03 },
+  "gemini-3.1-flash-lite": { input: 0.25, output: 1.5, cacheRead: 0.025 },
+  "gemini-3.1-pro-preview": { input: 2, output: 12, cacheRead: 0.2 },
   "grok-4.20-reasoning": { input: 3, output: 15 },
   "grok-4.20-non-reasoning": { input: 1, output: 5 },
   "grok-4-fast-reasoning": { input: 0.2, output: 0.5 },
@@ -1107,9 +1316,9 @@ export const DEFAULT_AUTOCOMPLETE_MODEL: Partial<Record<ProviderId, string>> = {
   cerebras: "gpt-oss-120b",
   groq: "openai/gpt-oss-20b",
   lmstudio: "qwen2.5-coder-7b-instruct",
-  openai: "gpt-5.4-nano",
-  anthropic: "claude-haiku-4-5",
-  google: "gemini-2.5-flash",
+  openai: "gpt-6-luna",
+  anthropic: "claude-haiku-5-5",
+  google: "gemini-3.5-flash-lite",
   xai: "grok-4.3",
   deepseek: "deepseek-v4-flash",
   openrouter: "openai/gpt-5.4-mini",
@@ -1217,11 +1426,11 @@ Rules:
 - Concise. No filler, no recap of the diff.`;
 
 const LITE_SYSTEM_PROMPT_MODEL_IDS = new Set<string>([
-  "gpt-5.4-nano",
-  "gpt-4.1-mini",
+  "gpt-6-luna",
   "claude-haiku-4-5",
-  "gemini-2.5-flash",
-  "gemini-3-flash-preview",
+  "claude-haiku-5-5",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
   "deepseek-v4-flash",
   "gpt-oss-120b",
   "openai/gpt-oss-20b",

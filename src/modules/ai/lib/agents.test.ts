@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Agent, BUILTIN_AGENTS, findAgent } from "./agents";
+import { type Agent, BUILTIN_AGENTS, findAgent, migrateModelDefaults } from "./agents";
 
 const custom: Agent = {
   id: "a-1",
@@ -33,5 +33,27 @@ describe("findAgent", () => {
     expect(findAgent(all, null)).toBe(BUILTIN_AGENTS[0]);
     expect(findAgent(all, undefined)).toBe(BUILTIN_AGENTS[0]);
     expect(findAgent(all, "")).toBe(BUILTIN_AGENTS[0]);
+  });
+});
+
+describe("migrateModelDefaults", () => {
+  it("moves an agent's retired default model to its successor", () => {
+    expect(
+      migrateModelDefaults({
+        "builtin:coder": { modelId: "gpt-5.3-codex" },
+        "builtin:architect": { modelId: "cli-pi-agent", piModel: "anthropic/opus" },
+        "custom:x": { modelId: "codex-gpt-5.5" },
+      }),
+    ).toEqual({
+      "builtin:coder": { modelId: "gpt-6.2-sol" },
+      "builtin:architect": { modelId: "cli-pi-agent", piModel: "anthropic/opus" },
+      "custom:x": { modelId: "codex-gpt-6.2-astra" },
+    });
+  });
+
+  it("drops malformed entries and anything that is not a map", () => {
+    expect(migrateModelDefaults({ a: { modelId: 3 }, b: null, c: "x" })).toEqual({});
+    expect(migrateModelDefaults(["x"])).toEqual({});
+    expect(migrateModelDefaults(undefined)).toEqual({});
   });
 });

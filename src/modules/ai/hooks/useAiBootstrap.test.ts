@@ -56,6 +56,7 @@ vi.mock("react", () => ({
     });
   },
 }));
+vi.mock("./useModelCatalogRefresh", () => ({ useModelCatalogRefresh: () => {} }));
 vi.mock("@/modules/agents/lib/review", () => ({
   firePendingReviewForSession: vi.fn(),
 }));

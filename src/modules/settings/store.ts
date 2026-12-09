@@ -12,6 +12,8 @@ import {
   MLX_DEFAULT_BASE_URL,
   OLLAMA_DEFAULT_BASE_URL,
   migrateLegacyCompatEndpoint,
+  migrateModelId,
+  migrateModelIds,
   OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
   WHISPERCPP_DEFAULT_BASE_URL,
   isSttProvider,
@@ -539,12 +541,7 @@ export async function loadPreferences(): Promise<Preferences> {
     backgroundBlur: clampBlur(
       get<number>(KEY_BG_BLUR) ?? DEFAULT_PREFERENCES.backgroundBlur,
     ),
-    defaultModelId: ((): ModelId => {
-      const stored = get<string>(KEY_DEFAULT_MODEL);
-      return stored && isKnownModelId(stored)
-        ? stored
-        : DEFAULT_PREFERENCES.defaultModelId;
-    })(),
+    defaultModelId: coerceDefaultModelId(get<unknown>(KEY_DEFAULT_MODEL)),
     editorTheme: ((): EditorThemePref => {
       const stored = get<string>(KEY_EDITOR_THEME);
       if (stored === EDITOR_THEME_AUTO || isEditorThemeId(stored)) return stored;
@@ -569,9 +566,10 @@ export async function loadPreferences(): Promise<Preferences> {
     autocompleteProvider:
       get<AutocompleteProviderId>(KEY_AUTOCOMPLETE_PROVIDER) ??
       DEFAULT_PREFERENCES.autocompleteProvider,
-    autocompleteModelId:
+    autocompleteModelId: migrateModelId(
       get<string>(KEY_AUTOCOMPLETE_MODEL) ??
-      DEFAULT_PREFERENCES.autocompleteModelId,
+        DEFAULT_PREFERENCES.autocompleteModelId,
+    ),
     lmstudioBaseURL:
       get<string>(KEY_LMSTUDIO_BASE_URL) ?? DEFAULT_PREFERENCES.lmstudioBaseURL,
     lmstudioModelId:
@@ -652,13 +650,8 @@ export async function loadPreferences(): Promise<Preferences> {
       get<unknown>(KEY_TTS_IDLE_STOP_MINUTES),
     ),
     prepareChatAudio: get<unknown>(KEY_PREPARE_CHAT_AUDIO) === true,
-    favoriteModelIds: (
-      get<string[]>(KEY_FAVORITE_MODELS) ??
-      DEFAULT_PREFERENCES.favoriteModelIds
-    ).filter(isKnownModelId),
-    recentModelIds: (
-      get<string[]>(KEY_RECENT_MODELS) ?? DEFAULT_PREFERENCES.recentModelIds
-    ).filter(isKnownModelId),
+    favoriteModelIds: coerceModelIdList(get<unknown>(KEY_FAVORITE_MODELS)),
+    recentModelIds: coerceModelIdList(get<unknown>(KEY_RECENT_MODELS)),
     vimMode: get<boolean>(KEY_VIM_MODE) ?? DEFAULT_PREFERENCES.vimMode,
     editorWordWrap:
       get<boolean>(KEY_EDITOR_WORD_WRAP) ?? DEFAULT_PREFERENCES.editorWordWrap,
@@ -844,6 +837,24 @@ export async function setOllamaBaseURL(value: string): Promise<void> {
 
 export async function setOllamaModelId(value: string): Promise<void> {
   await writePref(KEY_OLLAMA_MODEL_ID, value);
+}
+
+/** The saved default model, moved to its successor when its vendor retired
+ *  it (the user's choice of family survives), else the app default. */
+export function coerceDefaultModelId(value: unknown): ModelId {
+  const migrated = typeof value === "string" ? migrateModelId(value) : null;
+  return migrated && isKnownModelId(migrated)
+    ? migrated
+    : DEFAULT_PREFERENCES.defaultModelId;
+}
+
+/** Saved favourites or recents: retired models moved to their successors,
+ *  duplicates and unknown ids dropped. */
+export function coerceModelIdList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return migrateModelIds(
+    value.filter((v): v is string => typeof v === "string"),
+  ).filter(isKnownModelId);
 }
 
 function coercePiModel(value: unknown): string {
@@ -1209,4 +1220,15 @@ export async function emitKeysChanged(): Promise<void> {
 
 export function onKeysChanged(cb: () => void): Promise<UnlistenFn> {
   return listen(KEYS_CHANGED_EVENT, () => cb());
+}
+
+// Settings asks the main window to list every model catalogue in use again.
+const MODEL_CATALOGS_REFRESH_EVENT = "terax://ai-model-catalogs-refresh";
+
+export async function emitModelCatalogsRefresh(): Promise<void> {
+  await emit(MODEL_CATALOGS_REFRESH_EVENT);
+}
+
+export function onModelCatalogsRefresh(cb: () => void): Promise<UnlistenFn> {
+  return listen(MODEL_CATALOGS_REFRESH_EVENT, () => cb());
 }

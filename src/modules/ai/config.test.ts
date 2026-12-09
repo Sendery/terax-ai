@@ -8,7 +8,12 @@ import {
   getModelContextLimit,
   isCompatModelId,
   migrateLegacyCompatEndpoint,
+  migrateModelId,
+  migrateModelIds,
   modelKeepsReasoning,
+  RETIRED_MODEL_IDS,
+  successorWire,
+  variantModelId,
   oauthProviderFor,
   providerNeedsKey,
   providerRequiresOAuth,
@@ -67,7 +72,7 @@ describe("getModelContextLimit", () => {
   });
 
   it("reads the static table for known models", () => {
-    expect(getModelContextLimit("claude-opus-4-7")).toBe(200_000);
+    expect(getModelContextLimit("claude-haiku-4-5")).toBe(200_000);
   });
 });
 
@@ -154,10 +159,31 @@ describe("model catalogue currency", () => {
     // The catalogue is hand-maintained, so a model that shipped after the last
     // edit is simply missing and nothing else notices.
     const ids = new Set(MODELS.map((m) => m.id));
-    expect(ids).toContain("gpt-6-astra");
-    expect(ids).toContain("claude-opus-5-5");
-    expect(ids).toContain("claude-fable-5-1");
-    expect(ids).toContain("gemini-3.8-flash");
+    for (const id of [
+      "gpt-6.2-astra",
+      "gpt-6.2-sol",
+      "gpt-6.1-terra",
+      "gpt-6-luna",
+      "claude-fable-5-2",
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+      "gemini-4-carbon",
+      "gemini-4-neon",
+      "gemini-4-hydrogen",
+      "codex-gpt-6.2-sol",
+      "codex-gpt-6.2-astra",
+    ]) {
+      expect(ids).toContain(id);
+    }
+  });
+
+  it("drops the models their vendors retired or replaced", () => {
+    const ids = new Set<string>(MODELS.map((m) => m.id));
+    for (const retired of Object.keys(RETIRED_MODEL_IDS)) {
+      expect(ids.has(retired)).toBe(false);
+      expect(ids.has(RETIRED_MODEL_IDS[retired])).toBe(true);
+    }
   });
 
   it("gives every model a context window except the CLI agents", () => {
@@ -173,5 +199,53 @@ describe("model catalogue currency", () => {
   it("reports the million-token windows of the newest models", () => {
     expect(getModelContextLimit("claude-opus-5-5")).toBe(1_000_000);
     expect(getModelContextLimit("gpt-6-astra")).toBe(1_000_000);
+    expect(getModelContextLimit("gpt-6.2-astra")).toBe(1_050_000);
+  });
+});
+
+describe("retired model migration", () => {
+  it("moves a retired built-in to its successor", () => {
+    expect(migrateModelId("gpt-5.3-codex")).toBe("gpt-6.2-sol");
+    expect(migrateModelId("gemini-2.5-flash")).toBe("gemini-3.5-flash-lite");
+    expect(migrateModelId("codex-gpt-5.5")).toBe("codex-gpt-6.2-astra");
+    expect(migrateModelId("codex-gpt-5.3-codex")).toBe("codex-gpt-6.2-sol");
+  });
+
+  it("leaves current ids alone", () => {
+    for (const m of MODELS) expect(migrateModelId(m.id)).toBe(m.id);
+    expect(migrateModelId("cli-agy::gemini-4-neon-high")).toBe("cli-agy::gemini-4-neon-high");
+    expect(migrateModelId("openai::gpt-7-preview")).toBe("openai::gpt-7-preview");
+    expect(migrateModelId("not a model")).toBe("not a model");
+  });
+
+  it("moves a variant of a retired model to the built-in entry that replaced it", () => {
+    expect(migrateModelId("openai::gpt-5-mini")).toBe("gpt-6.1-terra");
+    expect(migrateModelId("anthropic::claude-sonnet-4-5-20250929")).toBe("claude-sonnet-5-5");
+    expect(migrateModelId("google::gemini-2.0-flash")).toBe("gemini-3.6-flash");
+    expect(migrateModelId("chatgpt-codex::gpt-5.5")).toBe("codex-gpt-6.2-astra");
+  });
+
+  it("keeps a CLI variant a variant of the same CLI", () => {
+    expect(migrateModelId(variantModelId("cli-codex", "gpt-5.1-codex"))).toBe("cli-codex::gpt-6.2-sol");
+    expect(migrateModelId(variantModelId("cli-claude", "claude-opus-4-1"))).toBe("cli-claude::claude-opus-4-8");
+    // The API still serves gpt-5.5, so a Codex CLI on an API key keeps it.
+    expect(migrateModelId("cli-codex::gpt-5.5")).toBe("cli-codex::gpt-5.5");
+  });
+
+  it("deduplicates a list after migrating it", () => {
+    expect(migrateModelIds(["gpt-5.3-codex", "gpt-6.2-sol", "gpt-4.1-mini", "gpt-5.4-nano"])).toEqual([
+      "gpt-6.2-sol",
+      "gpt-6-luna",
+    ]);
+  });
+
+  it("resolves a retired id that was never migrated to its successor", () => {
+    expect(resolveModel("gpt-5.3-codex").id).toBe("gpt-6.2-sol");
+  });
+
+  it("knows no successor for a name nobody retired", () => {
+    expect(successorWire("openai", "gpt-6.2-sol")).toBeNull();
+    expect(successorWire("cli-agy", "gemini-2.5-flash")).toBeNull();
+    expect(successorWire("openai", "constructor")).toBeNull();
   });
 });

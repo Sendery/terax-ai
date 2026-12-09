@@ -57,6 +57,7 @@ import type { CliPermissionMode } from "@/modules/ai/cli/types";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   emitKeysChanged,
+  emitModelCatalogsRefresh,
   setAutocompleteEnabled,
   setAutocompleteModelId,
   setAutocompleteProvider,
@@ -777,9 +778,11 @@ function CliAgentsBlock({
           variant="ghost"
           className="ml-auto mr-2 h-7 text-[11px]"
           disabled={detectionStatus === "loading"}
+          title="Detect installed CLI agents and list every model in use again"
           onClick={() => {
             void refreshCliAvailability({invalidate: true})
               .then(() => emitKeysChanged())
+              .then(() => emitModelCatalogsRefresh())
               .catch(() => {});
           }}
         >
