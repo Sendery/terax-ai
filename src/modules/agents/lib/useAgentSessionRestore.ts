@@ -208,10 +208,11 @@ export function useAgentSessionRestore({
         outcome(session, "no space is open to reopen it in"),
       );
       const report = useRestoreReport.getState();
+      // A retry from the dialog adds to what the first pass reopened.
+      const before = report.agents?.restored ?? 0;
       report.patchAgents({
         queued: targets.length,
         inFlight: 0,
-        restored: 0,
         failed: failures,
         reassigned: moved,
         done: false,
@@ -226,7 +227,7 @@ export function useAgentSessionRestore({
         report.patchAgents({
           queued: targets.length - settledCount - inFlight,
           inFlight,
-          restored,
+          restored: before + restored,
           failed: [...failures],
         });
         if (targets.length > RESTORE_CONCURRENCY) {
