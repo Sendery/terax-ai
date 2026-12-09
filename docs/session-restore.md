@@ -67,7 +67,7 @@ Writes go through `session_vault_write`, which only the main window may call. No
 | `app.quit` with `relaunch`, or any relaunch | Saves first, then restarts. A restart cannot be held, so every caller saves before it. |
 | A crash, SIGKILL, a forced quit, a power loss | Nothing runs, and nothing needs to: the files already hold the last state the window sent, at most a few seconds old. A write cut short leaves only a temp file, which the next launch deletes. |
 
-A save on the way out is `flushAll` in the webview: each persistence hook registers a flusher that serializes what is on screen now, writes it and waits for the verified result. Rust records the outcome (`session.status` shows it as `lastFlush`). The webview going unresponsive only costs the wait: the exit goes on with what was last written. When the exit completes, Rust also brings the older builds' mirror up to date.
+A save on the way out is `flushAll` in the webview: each persistence hook registers a flusher that serializes what is on screen now, writes it and waits for the verified result. A save for a quit, an update or a window close always writes, even when nothing changed since the last save, so the `quit` or `update` generation it leaves is exactly the final state; a damaged primary then falls back to it rather than to an older generation. Rust records the outcome (`session.status` shows it as `lastFlush`). The webview going unresponsive only costs the wait: the exit goes on with what was last written. When the exit completes, Rust also brings the older builds' mirror up to date.
 
 ## A launch
 
@@ -95,7 +95,7 @@ A pane is claimed by one session at most, so two sessions never resume into one 
 
 Every tab is restored at once, cold: a terminal tab's shell starts when it is first shown. Agent sessions are reopened at most four at a time (`RESTORE_CONCURRENCY`); each opens its tab's shell, waits for a prompt (15 s at most), types the resume command, and frees its place for the next one. With more than four sessions a progress notice counts them; `session.status` shows how many are queued, in flight, reopened and failed. Sixty sessions therefore never spawn sixty shells and agents in the same instant, and none is dropped. A session that fails is offered again in the restore dialog.
 
-While a restore runs, the agents document on disk still holds the snapshot being restored, so a quit or crash in the middle offers it again next time. A resumed session is carried in the saved snapshot (by its pane) until its agent reports itself live, for up to two minutes, so a crash right after a resume does not lose it.
+While a restore runs, the agents document on disk still holds the snapshot being restored, so a quit or crash in the middle offers it again next time. When it ends, capture replaces that snapshot with what is live, resumed sessions included; nothing empty is written in between (an empty snapshot kept as the newest generation is what a damaged primary would fall back to). Only the `never` policy clears it. A resumed session is carried in the saved snapshot (by its pane) until its agent reports itself live, for up to two minutes, so a crash right after a resume does not lose it.
 
 ## Updates
 
