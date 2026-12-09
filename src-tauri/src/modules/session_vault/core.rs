@@ -247,7 +247,7 @@ impl Tag {
     /// The generation tag a write with this reason takes, if it always takes one.
     pub fn for_reason(reason: &str) -> Option<Tag> {
         match reason {
-            "quit" => Some(Tag::Quit),
+            "quit" | "close" => Some(Tag::Quit),
             "update" => Some(Tag::Update),
             _ => None,
         }

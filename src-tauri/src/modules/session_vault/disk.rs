@@ -127,7 +127,6 @@ pub struct Vault {
 
 struct Candidate {
     file: String,
-    bytes: Vec<u8>,
     decoded: Decoded,
     source: Source,
 }
@@ -409,6 +408,7 @@ impl Vault {
         }
         let mut rejected = Vec::new();
         let mut quarantined = None;
+        let mut launch_generation = None;
         let mut max_seq = 0u64;
 
         // A generation with the seq of a skipped file holds the same document,
@@ -426,10 +426,19 @@ impl Vault {
             match read_capped(&primary_path).and_then(|bytes| decode(kind, &bytes).map(|decoded| (bytes, decoded))) {
                 Ok((bytes, decoded)) => {
                     max_seq = max_seq.max(decoded.seq);
+                    // The state this launch found, kept before anything it
+                    // writes replaces it, whichever candidate wins below.
+                    if first {
+                        let name = GenerationName { kind, saved_at: decoded.saved_at, seq: decoded.seq, tag: Tag::Launch };
+                        if self.keep_generation(&bytes, &name).is_ok() {
+                            self.prune(kind);
+                            launch_generation = Some(Self::generation_rel(&name.file_name()));
+                        }
+                    }
                     if skip.contains(&primary_rel) {
                         skip_seqs.push(decoded.seq);
                     } else {
-                        primary = Some(Candidate { file: primary_rel.clone(), bytes, decoded, source: Source::Primary });
+                        primary = Some(Candidate { file: primary_rel.clone(), decoded, source: Source::Primary });
                     }
                 }
                 Err(reject) => {
@@ -460,9 +469,9 @@ impl Vault {
                 continue;
             }
             let path = self.generations_dir().join(name.file_name());
-            match read_capped(&path).and_then(|bytes| decode(kind, &bytes).map(|decoded| (bytes, decoded))) {
-                Ok((bytes, decoded)) => {
-                    generation = Some(Candidate { file, bytes, decoded, source: Source::Generation });
+            match read_capped(&path).and_then(|bytes| decode(kind, &bytes)) {
+                Ok(decoded) => {
+                    generation = Some(Candidate { file, decoded, source: Source::Generation });
                     break;
                 }
                 Err(reject) => rejected.push(Rejected { file, reason: reject.describe() }),
@@ -485,7 +494,6 @@ impl Vault {
         state.loaded = true;
         state.last_seq = state.last_seq.max(max_seq);
 
-        let mut launch_generation = None;
         let mut legacy_backup = None;
         let (summary, payload) = if use_legacy {
             let legacy = legacy.expect("legacy candidate");
@@ -503,19 +511,12 @@ impl Vault {
                     format: "legacy",
                     rejected,
                     quarantined,
-                    launch_generation: None,
+                    launch_generation,
                     legacy_backup,
                 },
                 Some(legacy.payload),
             )
         } else if let Some(best) = vault_best {
-            if first && best.source == Source::Primary {
-                let name = GenerationName { kind, saved_at: best.decoded.saved_at, seq: best.decoded.seq, tag: Tag::Launch };
-                if self.keep_generation(&best.bytes, &name).is_ok() {
-                    self.prune(kind);
-                    launch_generation = Some(Self::generation_rel(&name.file_name()));
-                }
-            }
             if kind == Kind::Spaces {
                 state.last_payload = Some(best.decoded.payload.clone());
                 state.mirrored_seq = state.mirrored_seq.max(legacy_mirror_seq(&legacy));
@@ -969,6 +970,8 @@ mod tests {
         let load = vault.load(&mut next, Kind::Spaces, &[], T0);
         assert_eq!(load.summary.source, Source::Legacy);
         assert_eq!(load.payload, Some(older));
+        // The vault's own state is kept as a launch generation all the same.
+        assert!(load.summary.launch_generation.is_some());
     }
 
     #[test]
