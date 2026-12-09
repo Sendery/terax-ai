@@ -29,6 +29,15 @@ class ReaderModelTest {
         .toString()
 
     @Test
+    fun theEngineIsTheDesktopUnlessThePageAsksForThePhone() {
+        assertEquals(SpeechMode.REMOTE, ReaderRequest.parse(request())!!.engine)
+        val edge = JSONObject(request()).put("engine", "edge").toString()
+        assertEquals(SpeechMode.EDGE, ReaderRequest.parse(edge)!!.engine)
+        val odd = JSONObject(request()).put("engine", "cloud").toString()
+        assertEquals(SpeechMode.REMOTE, ReaderRequest.parse(odd)!!.engine)
+    }
+
+    @Test
     fun parsesAPlayRequest() {
         val parsed = ReaderRequest.parse(request())
         assertNotNull(parsed)

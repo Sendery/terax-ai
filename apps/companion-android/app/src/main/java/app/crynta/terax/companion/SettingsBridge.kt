@@ -57,6 +57,7 @@ class SettingsBridge(private val host: Host) {
         fun checkForUpdate()
         fun installUpdate()
         fun installDesktopVersion(id: String)
+        fun saveSpeech(patch: JSONObject)
         fun installModel(id: String)
         fun cancelModel(id: String)
         fun uninstallModel(id: String)
@@ -88,6 +89,12 @@ class SettingsBridge(private val host: Host) {
     fun installDesktopVersion(id: String?) {
         if (id.isNullOrEmpty()) return
         main.post { host.installDesktopVersion(id) }
+    }
+
+    @JavascriptInterface
+    fun saveSpeech(json: String?) {
+        val patch = parse(json) ?: return
+        main.post { host.saveSpeech(patch) }
     }
 
     @JavascriptInterface

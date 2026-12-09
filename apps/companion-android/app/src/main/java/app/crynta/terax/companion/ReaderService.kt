@@ -47,6 +47,10 @@ class ReaderService : Service() {
     private var request: ReaderRequest? = null
     private var desktop: Desktop? = null
     private var desktopName = ""
+    @Volatile
+    private var plan = SpeechRoute.Plan(SpeechMode.REMOTE, null)
+    @Volatile
+    private var edgeVoice: String? = null
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -127,6 +131,10 @@ class ReaderService : Service() {
 
         player?.release()
         val token = target.token
+        val speech = EdgeSpeech.get(this)
+        val voice = HomeStore(this).speech().listeningModel
+        plan = SpeechRoute.plan(parsed.engine, speech.isReady(ModelKind.TTS, voice))
+        edgeVoice = voice
         val created = ReaderPlayer({ segment -> fetch(target.id, token, parsed, segment) }, PlayerListener())
         player = created
         session.isActive = true
@@ -134,11 +142,42 @@ class ReaderService : Service() {
         created.load(parsed, parsed.positionOf(parsed.start), true)
     }
 
+    /**
+     * One segment's audio: from the desktop, or rendered by the phone's own voice when the page
+     * asked for it, and also when the desktop cannot be reached and that voice is installed.
+     */
     private fun fetch(desktopId: String, token: String, queue: ReaderRequest, segment: ReaderSegment): SegmentCache.Result {
-        val port = pool.port(desktopId) ?: return SegmentCache.Result.Failed("The tunnel is down")
-        val result = cache.fetch(port, token, queue.docId, queue.voiceKey, segment.key)
-        pool.reportHealth(desktopId, result !is SegmentCache.Result.Failed)
+        val route = plan
+        if (route.first == SpeechMode.EDGE) {
+            val rendered = renderHere(queue, segment)
+            if (rendered !is SegmentCache.Result.Failed || route.fallback != SpeechMode.REMOTE) return rendered
+        }
+        val port = pool.port(desktopId)
+        val result = if (port == null) {
+            SegmentCache.Result.Failed("The tunnel is down")
+        } else {
+            cache.fetch(port, token, queue.docId, queue.voiceKey, segment.key).also {
+                pool.reportHealth(desktopId, it !is SegmentCache.Result.Failed)
+            }
+        }
+        if (result is SegmentCache.Result.Failed && route.first == SpeechMode.REMOTE && route.fallback == SpeechMode.EDGE) {
+            return renderHere(queue, segment)
+        }
         return result
+    }
+
+    private fun renderHere(queue: ReaderRequest, segment: ReaderSegment): SegmentCache.Result {
+        val speech = EdgeSpeech.get(this)
+        val model = speech.modelFor(ModelKind.TTS, edgeVoice) ?: return SegmentCache.Result.Failed("No reading voice on this phone")
+        val target = cache.fileFor(queue.docId, "edge-${model.id}", segment.key)
+        if (target.isFile && target.length() > 0) return SegmentCache.Result.Ready(target)
+        if (segment.text.isBlank()) return SegmentCache.Result.Failed("Nothing to read")
+        return try {
+            speech.synthesize(segment.text, target, null, edgeVoice) { player == null }
+            SegmentCache.Result.Ready(target)
+        } catch (e: Exception) {
+            SegmentCache.Result.Failed(e.message ?: "The phone could not read it")
+        }
     }
 
     private fun perform(op: ReaderOp) {
@@ -180,6 +219,8 @@ class ReaderService : Service() {
     }
 
     private fun prepareAhead(segmentIndex: Int) {
+        // The phone renders its own audio; the desktop has nothing to prepare.
+        if (plan.first == SpeechMode.EDGE) return
         val queue = request ?: return
         sendCommand(
             "remote.reader.prepare",

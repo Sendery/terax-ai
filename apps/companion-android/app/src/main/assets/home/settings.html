@@ -34,6 +34,36 @@
       <p class="footnote">Updates download from the project's GitHub releases in the browser, which hands the APK to Android's installer. The connected desktops report their Pi-Terax version each time the app reaches them.</p>
     </section>
 
+    <section class="settings-section" aria-labelledby="voice-title">
+      <h2 id="voice-title" class="section-title">Voice</h2>
+      <div class="card-row list">
+        <div class="list-row column">
+          <div class="list-line"><b>Dictation</b><span id="dictation-uses" class="muted"></span></div>
+          <div id="dictation-mode" class="segmented" role="radiogroup" aria-label="Who transcribes dictation">
+            <button type="button" role="radio" data-speech="dictation" data-value="remote">Desktop</button>
+            <button type="button" role="radio" data-speech="dictation" data-value="edge">This phone</button>
+          </div>
+          <label class="list-row bare">Language on this phone
+            <select id="dictation-language" aria-label="Dictation language on this phone"></select>
+          </label>
+          <label id="dictation-model-row" class="list-row bare" hidden>Model
+            <select id="dictation-model" aria-label="Dictation model"></select>
+          </label>
+        </div>
+        <div class="list-row column">
+          <div class="list-line"><b>Listening</b><span id="listening-uses" class="muted"></span></div>
+          <div id="listening-mode" class="segmented" role="radiogroup" aria-label="Who reads aloud">
+            <button type="button" role="radio" data-speech="listening" data-value="remote">Desktop</button>
+            <button type="button" role="radio" data-speech="listening" data-value="edge">This phone</button>
+          </div>
+          <label id="listening-model-row" class="list-row bare" hidden>Voice
+            <select id="listening-model" aria-label="Reading voice"></select>
+          </label>
+        </div>
+      </div>
+      <p class="footnote">Listening covers the Reader and reading replies aloud. "Desktop" is how it always worked. "This phone" needs its model installed below; without it the desktop does the work. With "Desktop", the phone's model takes over when the desktop cannot be reached, if it is installed.</p>
+    </section>
+
     <section class="settings-section" aria-labelledby="models-title">
       <h2 id="models-title" class="section-title">Speech models on this phone</h2>
       <div id="models" class="card-row list" aria-label="Speech models"></div>

@@ -44,7 +44,7 @@ A paired device can:
 - open the desktop's Agent Flow (canvas, nodes, timeline and replay, source filters, layout and zoom settings, the agent inspector), the same component as the detached window, and jump from an agent to its terminal;
 - see the tabs and spaces with each tab's split layout, colour and the agent in every pane;
 - read the Terax AI chat: its sessions, the newest messages, its state, the agents and the models on offer (the selected one, the models starred in the desktop picker, catalogue models included, then the built-in list);
-- have a short text rendered with the desktop's voice and play it on the phone (nothing plays on the desktop);
+- have a short text rendered with the desktop's voice and play it on the phone (nothing plays on the desktop); the companion app can do this, dictation and the Reader's audio on the phone instead, with models installed from its Settings ([Remote or edge speech](remote-companion-ui.md#remote-or-edge-speech));
 - list the Reader library and stream a document's audio that is already rendered;
 - with **Can type**: type text, press Enter, and send the keys a phone keyboard lacks (Esc, Tab, arrows, Ctrl-C and others), and start a pane that has not been started yet by focusing it on the desktop;
 - with **Can type**: write to the Terax AI chat (with photos), start a new chat, change its agent or model, stop it and answer its approvals; dictate with the desktop's local dictation; open text in the Reader, render its next segments and save the reading position and bookmarks.

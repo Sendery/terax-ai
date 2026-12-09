@@ -7,8 +7,9 @@ data class ReaderSegment(val index: Int, val key: String, val text: String)
 
 /**
  * What `TeraxCompanion.readerPlay(json)` hands over:
- * `{docId, title, voiceKey, speed, start, segments: [{index, key, text}]}`.
- * `start` is a segment index; segments keep the page's order.
+ * `{docId, title, voiceKey, speed, start, segments: [{index, key, text}], engine?}`.
+ * `start` is a segment index; segments keep the page's order. `engine` is `edge` when the page
+ * asks for the phone's own voice; anything else means the desktop's.
  */
 data class ReaderRequest(
     val docId: String,
@@ -17,6 +18,7 @@ data class ReaderRequest(
     val speed: Float,
     val start: Int,
     val segments: List<ReaderSegment>,
+    val engine: SpeechMode = SpeechMode.REMOTE,
 ) {
     /** Position in [segments] of the segment with index [segmentIndex], or the closest one after it. */
     fun positionOf(segmentIndex: Int): Int {
@@ -58,6 +60,7 @@ data class ReaderRequest(
                 speed = normalizeSpeed(json.optDouble("speed", 1.0)),
                 start = json.optInt("start", segments[0].index),
                 segments = segments,
+                engine = SpeechMode.of(json.optStringOrNull("engine")),
             )
         }
 

@@ -15,6 +15,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Settings, reachable from the connections screen and from inside a desktop. Its interface
@@ -86,6 +88,7 @@ class SettingsActivity : Activity(), SettingsBridge.Host {
         val problem = EdgeSpeech.nativeProblem(this)
         return settingsState(store, home, isSystemDark(), ClientInfo.version, UpdateCheckState.json())
             .put("models", models.json(problem == null, problem))
+            .put("speech", speechSettingsJson())
             .put("freeBytes", models.freeBytes())
             .toString()
     }
@@ -108,6 +111,21 @@ class SettingsActivity : Activity(), SettingsBridge.Host {
     override fun installDesktopVersion(id: String) {
         val version = home.stats(id)?.version?.takeIf { VersionCheck.isVersion(it) } ?: return
         openCompanionDownload(this, version)
+    }
+
+    override fun saveSpeech(patch: JSONObject) {
+        home.saveSpeech(home.speech().merge(patch, ModelCatalog.ALL))
+        pushState()
+    }
+
+    /** The voice choices with what each function would use on the phone right now. */
+    private fun speechSettingsJson(): JSONObject {
+        val prefs = home.speech()
+        val speech = EdgeSpeech.get(this)
+        return prefs.toJson()
+            .put("languages", JSONArray(SpeechPrefs.LANGUAGES))
+            .put("dictationUses", speech.modelFor(ModelKind.STT, prefs.dictationModel)?.id ?: JSONObject.NULL)
+            .put("listeningUses", speech.modelFor(ModelKind.TTS, prefs.listeningModel)?.id ?: JSONObject.NULL)
     }
 
     override fun installModel(id: String) {

@@ -682,3 +682,4 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .model-status { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: var(--muted); }
 .model-status small { font-size: 0.75rem; }
 .chip-btn.danger { color: var(--err); border-color: var(--err); background: none; }
+.list-row.bare { padding: 0; border: 0; }

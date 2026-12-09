@@ -75,8 +75,8 @@ revoked there and the app offers to remove the entry.
 ## Phone page bridge
 
 The desktop page sees `window.TeraxCompanion` (contract in `docs/remote-companion-ui.md`):
-`appearance()`, `desktop()`, `readerPlay(json)`, `readerControl(op)`, `openHome()` and
-`openSettings()`, and receives
+`appearance()`, `desktop()`, `readerPlay(json)`, `readerControl(op)`, `openHome()`,
+`openSettings()`, `speech()`, `transcribe(json)`, `speak(json)` and `cancelSpeech(id)`, and receives
 `window.teraxReaderEvent({segmentIndex, playing, positionMs, mark?})`. The shell also calls
 `window.teraxAppearanceChanged()` when the phone switches between light and dark, and adds
 `systemDark` to `appearance()` so a page in "system" mode can follow it.
@@ -117,6 +117,17 @@ Long takes are cut at their quietest moment into pieces the recognizer can take 
 tiny, which loops on a full 30 s window; 25 s for Canary). Supertonic reads the language it is
 given, or the one `LanguageGuess` finds in the text. `EdgeSpeech` loads a model on first use and
 frees it after three idle minutes or when it is uninstalled.
+
+Settings > Voice chooses, for dictation and for listening (the Reader and read-aloud), **Desktop**
+(the default, as before) or **This phone**, the language the phone's recognizer listens for, and,
+when more than one is installed, the model each one uses (`SpeechPrefs`, in `HomeStore`). A function
+set to the phone without its model installed goes to the desktop; one set to the desktop falls back
+to the phone's model when the desktop cannot do it. The page asks the shell through
+`TeraxCompanion.transcribe` / `speak` (`EdgeRequests`, one at a time off the main thread; rendered
+clips are served to the page from the cache at `/__companion/speech/<id>.wav`), and the Reader
+renders segments with the phone's voice inside `ReaderService`, so the notification, lock screen,
+headset and screen-off playback work as with the desktop's audio. Contract and rules:
+`docs/remote-companion-ui.md#remote-or-edge-speech`.
 
 `EdgeEngineHostTest` runs the real engines on a Mac: `scripts/fetch-sherpa-onnx.sh --host` fetches
 the macOS arm64 build of the same JNI library into `app/build/sherpa-host`, and with

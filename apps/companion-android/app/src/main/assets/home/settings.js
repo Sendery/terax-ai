@@ -48,6 +48,7 @@
     if (!state) return;
     ui.applyAppearance(appearance());
     renderAbout();
+    renderVoice();
     renderModels();
     renderAppearance();
   }
@@ -95,6 +96,68 @@
     var desktops = state.desktops || [];
     $("desktop-versions").hidden = desktops.length === 0;
     $("desktop-versions").innerHTML = desktops.map(desktopRow).join("");
+  }
+
+  /* ------------------------------------------------------------------- voice */
+
+  var LANGUAGE_NAMES = { "": "Detect (or the phone's language)", es: "Español", en: "English", ca: "Català", fr: "Français", de: "Deutsch", it: "Italiano", pt: "Português" };
+
+  function speech() {
+    return state.speech || { dictation: "remote", listening: "remote", language: "", languages: [""] };
+  }
+
+  function saveSpeech(patch) {
+    state.speech = Object.assign({}, speech(), patch);
+    call("saveSpeech", JSON.stringify(patch));
+    render();
+  }
+
+  function modelTitle(id) {
+    var m = (state.models || []).filter(function (x) { return x.id === id; })[0];
+    return m ? m.title : null;
+  }
+
+  function usesText(mode, usesId) {
+    var title = modelTitle(usesId);
+    if (mode === "edge") return title ? "on this phone · " + title : "no model installed · the desktop does it";
+    return title ? "on the desktop · " + title + " if it is unreachable" : "on the desktop";
+  }
+
+  function fillModelSelect(select, row, kind, current) {
+    var installed = (state.models || []).filter(function (m) { return m.kind === kind && m.installed; });
+    row.hidden = installed.length < 2;
+    select.innerHTML = installed.map(function (m) { return '<option value="' + esc(m.id) + '">' + esc(m.title) + "</option>"; }).join("");
+    if (installed.length) select.value = current && installed.some(function (m) { return m.id === current; }) ? current : installed[0].id;
+  }
+
+  function renderVoice() {
+    var v = speech();
+    document.querySelectorAll("[data-speech]").forEach(function (b) {
+      b.setAttribute("aria-checked", String(v[b.getAttribute("data-speech")] === b.getAttribute("data-value")));
+    });
+    $("dictation-uses").textContent = usesText(v.dictation, v.dictationUses);
+    $("listening-uses").textContent = usesText(v.listening, v.listeningUses);
+    var langs = v.languages || [""];
+    var select = $("dictation-language");
+    if (select.options.length !== langs.length) {
+      select.innerHTML = langs.map(function (l) { return '<option value="' + esc(l) + '">' + esc(LANGUAGE_NAMES[l] || l) + "</option>"; }).join("");
+    }
+    select.value = v.language || "";
+    fillModelSelect($("dictation-model"), $("dictation-model-row"), "stt", v.dictationUses);
+    fillModelSelect($("listening-model"), $("listening-model-row"), "tts", v.listeningUses);
+  }
+
+  function bindVoice() {
+    document.querySelectorAll("[data-speech]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var patch = {};
+        patch[b.getAttribute("data-speech")] = b.getAttribute("data-value");
+        saveSpeech(patch);
+      });
+    });
+    $("dictation-language").addEventListener("change", function (e) { saveSpeech({ language: e.target.value }); });
+    $("dictation-model").addEventListener("change", function (e) { saveSpeech({ dictationModel: e.target.value }); });
+    $("listening-model").addEventListener("change", function (e) { saveSpeech({ listeningModel: e.target.value }); });
   }
 
   /* ------------------------------------------------------------------ models */
@@ -287,10 +350,11 @@
         { id: "b", name: "MacBook M2", version: "0.9.0-dev.37", lastSeenMs: now - 3600e3, update: { side: "desktop", required: false, version: "0.9.0-dev.37" } }
       ],
       models: [
-        { id: "stt-sample", kind: "stt", title: "Whisper tiny", description: "Dictation in 99 languages", languages: ["es", "en"], license: "MIT", source: "huggingface.co", sizeBytes: 104e6, installed: true, bytesOnDisk: 104e6, state: "idle" },
-        { id: "tts-sample", kind: "tts", title: "Piper voice", description: "Reads Spanish", languages: ["es"], license: "MIT", source: "huggingface.co", sizeBytes: 77e6, installed: false, bytesOnDisk: 20e6, state: "downloading", doneBytes: 20e6 }
+        { id: "stt-sample", kind: "stt", title: "Canary 180M Flash", description: "Dictation with punctuation and capitals", languages: ["es", "en", "de", "fr"], license: "CC-BY-4.0 (NVIDIA)", source: "huggingface.co/csukuangfj/...", sizeBytes: 207e6, installed: true, bytesOnDisk: 207e6, state: "idle" },
+        { id: "tts-sample", kind: "tts", title: "Supertonic 3", description: "Reading voice for the Reader and read-aloud", languages: ["es", "en", "+29"], license: "OpenRAIL-M weights, MIT code", source: "huggingface.co/csukuangfj2/...", sizeBytes: 145e6, installed: false, bytesOnDisk: 36e6, state: "downloading", doneBytes: 36e6 }
       ],
       freeBytes: 12e9,
+      speech: { dictation: "edge", listening: "remote", language: "", languages: ["", "es", "en", "ca", "fr", "de", "it", "pt"], dictationUses: "stt-sample", listeningUses: null },
       appearance: ui.defaultAppearance(),
       themes: Object.keys(THEMES),
       uiFonts: ["Inter", "IBM Plex Sans", "Space Grotesk", "DM Sans", "Manrope", "Source Sans 3"],
@@ -299,6 +363,7 @@
   }
 
   ui.fillIcons();
+  bindVoice();
   bindModels();
   bindAppearance();
   bindActions();
