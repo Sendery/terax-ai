@@ -1,5 +1,13 @@
 # Changelog
 
+## Pi-Terax v0.9.0-dev.38 (2026-12-09)
+
+- Dibujos: los agentes ven y editan todo el dibujo, lo exportan a SVG, PNG o Excalidraw aunque no esté en pantalla, tienen una librería con las formas de GraphX y convierten en los dos sentidos entre GraphX y Excalidraw.
+- Botón de grabación en los dibujos: acciones, capturas y voz con transcripción, en GIF, para enviar a Terax AI o al portapapeles.
+- Read here en el chat de Terax AI funciona como en el Reader: barra de reproducción, palabras coloreadas y clic para saltar a una palabra.
+- Dictado local con Cohere Transcribe 2 (Nano y 2B); listas de modelos de Codex, Claude Code y Antigravity que se actualizan solas; sesiones sin límite, verificadas al cerrar y al abrir.
+- [Changelog detallado](docs/releases/v0.9.0-dev.38.md).
+
 ## Pi-Terax v0.9.0-dev.37 (2026-12-07)
 
 - Acceso remoto en Windows: el puente usa un socket AF_UNIX local con ACL de propietario y SYSTEM, Job Objects para los procesos de tailcat, y los Terax remotos también funcionan desde Windows.
