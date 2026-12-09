@@ -54,10 +54,24 @@ vi.mock("@/modules/terminal", async () => {
     }),
   };
 });
-vi.mock("@/modules/agents/lib/restoreStore", () => ({
-  clearRestoreSnapshot: controls.clear,
-  readRestoreSnapshot: () => controls.snapshot,
-}));
+vi.mock("@/modules/agents/lib/restoreStore", async () => {
+  const { readRestoreSnapshotValue } = await import(
+    "@/modules/agents/lib/restore"
+  );
+  return {
+    clearRestoreSnapshot: controls.clear,
+    readRestoreSnapshot: async () => {
+      const parsed = readRestoreSnapshotValue(await controls.snapshot);
+      return {
+        snapshot: parsed.ok ? parsed.snapshot : null,
+        report: null,
+        rejected: [],
+        invalid: 0,
+        error: null,
+      };
+    },
+  };
+});
 const { useAgentSessionRestore } = await import(
   "@/modules/agents/lib/useAgentSessionRestore"
 );

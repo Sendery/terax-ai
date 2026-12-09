@@ -49,11 +49,11 @@ export type AgentRestoreSnapshot = {
 export const RESTORE_SNAPSHOT_VERSION = 1;
 
 /**
- * Ceiling on how many sessions one snapshot carries. Each restored session
- * costs a PTY plus a renderer slot, so an unbounded list would let a stored
- * file decide how much memory the next launch spends.
+ * How many agents a restore starts at once. Every saved session is reopened
+ * (there is no cap on how many a snapshot carries); this only paces them, so
+ * sixty agents do not all spawn a PTY and a CLI in the same instant.
  */
-export const MAX_RESTORABLE_SESSIONS = 25;
+export const RESTORE_CONCURRENCY = 4;
 
 const MAX_TITLE_CHARS = 80;
 
@@ -145,7 +145,6 @@ export function buildRestoreSnapshot(
     if (seen.has(id)) continue;
     seen.add(id);
     sessions.push(normalize(candidate));
-    if (sessions.length === MAX_RESTORABLE_SESSIONS) break;
   }
   return { version: RESTORE_SNAPSHOT_VERSION, savedAt: now, sessions };
 }
@@ -154,19 +153,113 @@ export function buildRestoreSnapshot(
 export function parseRestoreSnapshot(
   value: unknown,
 ): AgentRestoreSnapshot | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const parsed = readRestoreSnapshotValue(value);
+  return parsed.ok && parsed.snapshot?.sessions.length ? parsed.snapshot : null;
+}
+
+export type ReadSnapshot =
+  | { ok: true; snapshot: AgentRestoreSnapshot | null; invalid: number }
+  | { ok: false; reason: string };
+
+/**
+ * Tells a snapshot this build cannot read (so the launch tries an older
+ * backup) from one that is readable but empty, and counts the entries that
+ * were dropped because they could not be reopened.
+ */
+export function readRestoreSnapshotValue(value: unknown): ReadSnapshot {
+  if (value === undefined || value === null) {
+    return { ok: true, snapshot: null, invalid: 0 };
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return { ok: false, reason: "the snapshot is not an object" };
+  }
   const raw = value as Record<string, unknown>;
-  if (raw.version !== RESTORE_SNAPSHOT_VERSION) return null;
-  if (!Array.isArray(raw.sessions)) return null;
+  if (raw.version !== RESTORE_SNAPSHOT_VERSION) {
+    return {
+      ok: false,
+      reason: `the snapshot has an unknown version (${String(raw.version)})`,
+    };
+  }
+  if (!Array.isArray(raw.sessions)) {
+    return { ok: false, reason: "the snapshot has no session list" };
+  }
   const savedAt =
     typeof raw.savedAt === "number" && Number.isFinite(raw.savedAt)
       ? raw.savedAt
       : 0;
-  const snapshot = buildRestoreSnapshot(
-    raw.sessions.filter(isSavedAgentSession),
-    savedAt,
+  const valid = raw.sessions.filter(isSavedAgentSession);
+  const snapshot = buildRestoreSnapshot(valid, savedAt);
+  return {
+    ok: true,
+    snapshot,
+    invalid: raw.sessions.length - valid.length,
+  };
+}
+
+export type Reassigned = { session: SavedAgentSession; from: string };
+
+/**
+ * Cross-checks saved sessions against the spaces that were restored. A session
+ * whose space is gone (the spaces came back from an older backup, or the space
+ * was removed by another build) is reopened in `fallbackSpaceId` in a tab of
+ * its own rather than dropped.
+ */
+export function reconcileSessions(
+  sessions: readonly SavedAgentSession[],
+  knownSpaceIds: readonly string[],
+  fallbackSpaceId: string | null,
+): {
+  sessions: SavedAgentSession[];
+  reassigned: Reassigned[];
+  orphaned: SavedAgentSession[];
+} {
+  const known = new Set(knownSpaceIds);
+  const out: SavedAgentSession[] = [];
+  const reassigned: Reassigned[] = [];
+  const orphaned: SavedAgentSession[] = [];
+  for (const session of sessions) {
+    if (known.has(session.spaceId)) {
+      out.push(session);
+    } else if (fallbackSpaceId && known.has(fallbackSpaceId)) {
+      const moved = { ...session, spaceId: fallbackSpaceId };
+      out.push(moved);
+      reassigned.push({ session: moved, from: session.spaceId });
+    } else {
+      orphaned.push(session);
+    }
+  }
+  return { sessions: out, reassigned, orphaned };
+}
+
+/** Identity of a saved session: what reopening it would resume. */
+export function sessionKey(session: SavedAgentSession): string {
+  return key(session);
+}
+
+/**
+ * Runs `worker` over `items` with at most `limit` in flight, in order, and
+ * settles once every item has, whatever each one returned or threw.
+ */
+export async function runPool<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const lanes = Array.from(
+    { length: Math.max(1, Math.min(limit, items.length)) },
+    async () => {
+      while (next < items.length) {
+        const index = next++;
+        try {
+          await worker(items[index], index);
+        } catch {
+          // A worker reports its own failure; one must not stop the others.
+        }
+      }
+    },
   );
-  return snapshot.sessions.length ? snapshot : null;
+  await Promise.all(lanes);
 }
 
 /**
@@ -210,11 +303,17 @@ export type RestoreTarget = {
   tabId: number | null;
   /** Pane inside that tab to resume into, or null to use its active one. */
   leafId: number | null;
+  /**
+   * How the pane was found: at its saved position, by its directory after the
+   * positions shifted, or not at all (a new tab).
+   */
+  match: "position" | "directory" | "new-tab";
 };
 
 type Candidate = {
   tab: RestoreCandidateTab;
   leaf: RestoreCandidateLeaf;
+  exact: boolean;
 };
 
 /**
@@ -234,6 +333,8 @@ type Candidate = {
 export function matchRestoreTargets(
   sessions: readonly SavedAgentSession[],
   tabs: readonly RestoreCandidateTab[],
+  /** Sessions (by `sessionKey`) that must open a tab of their own. */
+  newTab: ReadonlySet<string> = new Set(),
 ): RestoreTarget[] {
   const bySpace = new Map<string, RestoreCandidateTab[]>();
   for (const tab of tabs) {
@@ -255,10 +356,18 @@ export function matchRestoreTargets(
       leaf.cwd === session.cwd &&
       !claimed.has(leaf.id);
 
+    if (newTab.has(key(session))) {
+      return { session, tabId: null, leafId: null, match: "new-tab" };
+    }
     const match = firstMatch(inSpace, session, usable);
-    if (!match) return { session, tabId: null, leafId: null };
+    if (!match) return { session, tabId: null, leafId: null, match: "new-tab" };
     claimed.add(match.leaf.id);
-    return { session, tabId: match.tab.id, leafId: match.leaf.id };
+    return {
+      session,
+      tabId: match.tab.id,
+      leafId: match.leaf.id,
+      match: match.exact ? "position" : "directory",
+    };
   });
 }
 
@@ -280,16 +389,16 @@ function firstMatch(
   if (recordedTab) {
     const recordedLeaf = recordedTab.leaves[session.leafIndex ?? 0];
     if (usable(recordedTab, recordedLeaf)) {
-      return { tab: recordedTab, leaf: recordedLeaf };
+      return { tab: recordedTab, leaf: recordedLeaf, exact: true };
     }
     const sibling = recordedTab.leaves.find((leaf) =>
       usable(recordedTab, leaf),
     );
-    if (sibling) return { tab: recordedTab, leaf: sibling };
+    if (sibling) return { tab: recordedTab, leaf: sibling, exact: false };
   }
   for (const tab of inSpace) {
     const leaf = tab.leaves.find((candidate) => usable(tab, candidate));
-    if (leaf) return { tab, leaf };
+    if (leaf) return { tab, leaf, exact: false };
   }
   return null;
 }

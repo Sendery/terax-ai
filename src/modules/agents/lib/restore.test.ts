@@ -3,7 +3,6 @@ import {
   buildRestoreSnapshot,
   claimSessionId,
   isSavedAgentSession,
-  MAX_RESTORABLE_SESSIONS,
   matchRestoreTargets,
   parseRestoreSnapshot,
   resumeCommandLine,
@@ -73,12 +72,14 @@ describe("buildRestoreSnapshot", () => {
     expect(snapshot.sessions).toHaveLength(1);
   });
 
-  it("bounds how much a stored file can make the next launch spend", () => {
-    const many = Array.from({ length: 40 }, (_, i) =>
-      session({ cwd: `/repo/${i}` }),
+  it("keeps every session, however many there are", () => {
+    const many = Array.from({ length: 150 }, (_, i) =>
+      session({ cwd: `/repo/${i}`, tabIndex: i }),
     );
-    expect(buildRestoreSnapshot(many, 1).sessions).toHaveLength(
-      MAX_RESTORABLE_SESSIONS,
+    const snapshot = buildRestoreSnapshot(many, 1);
+    expect(snapshot.sessions).toHaveLength(150);
+    expect(parseRestoreSnapshot(JSON.parse(JSON.stringify(snapshot)))).toEqual(
+      snapshot,
     );
   });
 });

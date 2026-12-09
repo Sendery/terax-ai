@@ -9,7 +9,7 @@ export {
 } from "./lib/monitorPanelState";
 export { useAgentMonitorPanel } from "./lib/useAgentMonitorPanel";
 export {
-  MAX_RESTORABLE_SESSIONS,
+  RESTORE_CONCURRENCY,
   type SavedAgentSession,
 } from "./lib/restore";
 export { useAgentSessionCapture } from "./lib/useAgentSessionCapture";
