@@ -218,7 +218,8 @@ type Layer = keyof typeof READ_HIGHLIGHTS;
 /**
  * The Reader's tones for the highlights. Added from here rather than from
  * globals.css: the CSS optimizer in the build does not know `::highlight()`
- * and warns on every rule.
+ * and warns on every rule. WebKit paints no highlight on text with
+ * `user-select: none`, so the view read over must be selectable.
  */
 const HIGHLIGHT_CSS = `
 ::highlight(terax-read-future) { color: color-mix(in oklab, var(--muted-foreground) 80%, transparent); }
