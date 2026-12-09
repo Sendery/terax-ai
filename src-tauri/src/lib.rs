@@ -4,7 +4,7 @@ use modules::{
     agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, clipboard_image, exit_signals, fs, git, history, lsp, mcp, net, notify,
     oauth, pi,
     pisessions, privacy, profile,
-    pty, reader, remote, scheduler, secrets, shell, sketch_export, slotmonit, tts, waker, workspace,
+    pty, reader, remote, scheduler, secrets, session_vault, shell, sketch_export, slotmonit, tts, waker, workspace,
 };
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -362,6 +362,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
+        .manage(session_vault::SessionVaultState::default())
         .manage(pi::PiBridgeState::default())
         .manage(remote::RemoteState::default())
         .manage(remote::PeerState::default())
@@ -408,6 +409,7 @@ pub fn run() {
             }
             remote::autostart(_app.handle());
             exit_signals::install(_app.handle().clone());
+            session_vault::install(_app.handle());
             if pty::gterm::lab_autorun_requested() {
                 if let Err(err) = show_terminal_lab_window(_app.handle()) {
                     log::warn!("terminal lab autorun could not open its window: {err}");
@@ -442,6 +444,12 @@ pub fn run() {
         })
         .manage(LaunchDir(Mutex::new(cli_dir)))
         .invoke_handler(tauri::generate_handler![
+            session_vault::session_vault_load,
+            session_vault::session_vault_write,
+            session_vault::session_vault_status,
+            session_vault::session_vault_flush_ack,
+            session_vault::session_vault_save_all,
+            session_vault::session_vault_quit,
             capture::capture_persist,
             sketch_export::sketch_export_persist,
             sketch_export::sketch_export_copy,
@@ -650,6 +658,9 @@ pub fn run() {
         .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
+            // First, so a quit can be held for the last session save before
+            // anything below starts tearing the app down.
+            session_vault::on_run_event(app, &event);
             // A TTS sidecar is a Python process holding a loaded model; unlike a
             // PTY it has no window event of its own, so it is killed from the
             // app's own exit path as well as from `Drop for TtsState`.
