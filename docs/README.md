@@ -24,6 +24,7 @@ If a guide conflicts with `TERAX.md`, `TERAX.md` wins.
 - [Reviewing a branch locally](branch-review.md) - the Review branch button, what it compares, and the two diff view toggles.
 - [Mermaid diagrams](mermaid-diagrams.md) - the Mermaid tab, Source and Visual modes, the visual editing subset, and how positions are stored.
 - [Drawings](drawings.md) - the Excalidraw drawing tab, Mermaid and GraphX import and export, its own window, and what it costs in size.
+- [Session save and restore](session-restore.md) - how spaces, tabs, panes and agent sessions are saved, verified and kept in backups, every quit path, how a launch recovers from a damaged file, and updates.
 - [Scheduled tasks](scheduled-tasks.md) - waking Pi sessions on a schedule, run targets, accounting, and the recovery, overlap and failure policies.
 - [Reading text aloud](tts.md) - local speech output: the private directory, engines and models, voice profiles, the read-aloud surfaces, and the Pi commands.
 

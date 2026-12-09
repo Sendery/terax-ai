@@ -156,6 +156,7 @@ sending committed changes to the upstream remote.
 - Drawings: `sketch.list`, `sketch.read` (Mermaid or GraphX), `sketch.open` (optionally from Mermaid or GraphX), `sketch.import`, `sketch.convert`, `sketch.detach`, `sketch.inspect` (every element, paged), `sketch.export` (the whole scene to png, svg, excalidraw, mermaid or graphx in the app cache), `sketch.exportFile` (to a workspace path; asks first), `sketch.edit` (a JSON list of operations, one undo step) and `sketch.library` (the GraphX components it places).
 - GraphX from text: `graphx.convert` (Mermaid or PlantUML into a new GraphX tab that keeps the text) and `graphx.applyText` (revision-checked replace).
 - Themes: `theme.list`, `theme.set`. Remote access: `remote.status`, `remote.peers`, `remote.focusPeer`.
+- Session: `session.status` (how tabs and agent sessions are saved and what this launch restored), `session.save` (save and verify now), `app.quit` (quit as Cmd-Q does after saving, or relaunch with `relaunch: true`; asks first).
 - Terax AI chat: `chat.state`, `chat.new`, `chat.switch`, `chat.stop`, `chat.configure` through `terax_call`; `chat.send` through `terax_run`.
 
 See `docs/pi-terax.md` and `docs/agent-capability-audit.md` for arguments and what stays out of reach.
