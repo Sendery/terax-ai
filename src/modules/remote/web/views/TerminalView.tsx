@@ -22,7 +22,14 @@ import {
   type AskOption,
   parsePicker,
 } from "@/modules/remote/web/lib/askOptions";
-import { ctrlKeyFor, typedChar } from "@/modules/remote/web/lib/keys";
+import {
+  ctrlKeyFor,
+  draftInput,
+  draftLines,
+  insertsLineBreak,
+  submitsField,
+  typedChar,
+} from "@/modules/remote/web/lib/keys";
 import { findPane, paneLabel } from "@/modules/remote/web/lib/tabs";
 import { uploadForTerminal } from "@/modules/remote/web/lib/terminalFiles";
 import { usePolling } from "@/modules/remote/web/lib/usePolling";
@@ -36,6 +43,7 @@ import { useShell } from "@/modules/remote/web/shell";
 import {
   type CSSProperties,
   type FormEvent,
+  type KeyboardEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -77,6 +85,7 @@ export default function TerminalView({ leafId }: { leafId: number }) {
   const [attachOpen, setAttachOpen] = useState(false);
   const [attaching, setAttaching] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   const following = useRef(true);
 
   const voice = useVoice(api, (said) =>
@@ -134,7 +143,9 @@ export default function TerminalView({ leafId }: { leafId: number }) {
       FOLLOW_SLACK_PX;
   };
 
-  const send = async (input: Omit<RemoteInputPayload, "leafId">) => {
+  const send = async (
+    input: Omit<RemoteInputPayload, "leafId">,
+  ): Promise<boolean> => {
     setSending(true);
     try {
       await api.call<RemoteInputResult>("remote.terminal.input", {
@@ -144,8 +155,10 @@ export default function TerminalView({ leafId }: { leafId: number }) {
       setProblem(null);
       following.current = true;
       setTimeout(refresh, 150);
+      return true;
     } catch (error) {
       setProblem(messageOf(error, "The input was not delivered"));
+      return false;
     } finally {
       setSending(false);
     }
@@ -156,14 +169,48 @@ export default function TerminalView({ leafId }: { leafId: number }) {
     void send({ key });
   };
 
+  // The Send button, the keyboard's Enter (its action key reads "send") and a
+  // hardware Enter all land here: the text, then Enter as its own key on the
+  // desktop. Several pasted lines go as one paste.
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
+    if (sending) return;
     const value = draft;
     setDraft("");
-    void send(value ? { text: value, submit: true } : { key: "enter" });
+    void send(draftInput(value)).then((sent) => {
+      // A refused text comes back to the field instead of being lost.
+      if (!sent && value) setDraft((current) => current || value);
+    });
   };
 
+  const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!submitsField(event.nativeEvent)) return;
+    event.preventDefault();
+    submit();
+  };
+
+  // Some keyboards send their Enter only as an input of a line break.
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  useEffect(() => {
+    const element = field.current;
+    if (!element) return;
+    const onBeforeInput = (event: InputEvent) => {
+      if (!insertsLineBreak(event.inputType)) return;
+      event.preventDefault();
+      submitRef.current();
+    };
+    element.addEventListener("beforeinput", onBeforeInput);
+    return () => element.removeEventListener("beforeinput", onBeforeInput);
+  });
+  const lines = draftLines(draft);
+
   const onDraft = (next: string) => {
+    // A keyboard that commits its Enter as text: submit what was there.
+    if (typedChar(draft, next) === "\n" && next.endsWith("\n")) {
+      submit();
+      return;
+    }
     if (ctrl) {
       setCtrl(false);
       const char = typedChar(draft, next);
@@ -370,6 +417,11 @@ export default function TerminalView({ leafId }: { leafId: number }) {
               onKey={sendKey}
             />
           )}
+          {lines > 1 && voice.phase !== "locked" ? (
+            <p className="r-hint r-paste-note" id={`paste-note-${leafId}`}>
+              {lines} lines: sent as one paste, then Enter.
+            </p>
+          ) : null}
           {voice.phase === "locked" ? (
             <RecorderControls voice={voice} />
           ) : (
@@ -384,14 +436,17 @@ export default function TerminalView({ leafId }: { leafId: number }) {
               >
                 <Icon name="plus" size={20} />
               </button>
-              <input
-                type="text"
+              <textarea
+                ref={field}
+                rows={1}
                 value={draft}
                 onChange={(event) => onDraft(event.target.value)}
+                onKeyDown={onFieldKey}
                 placeholder={
                   ctrl ? "Type a letter for Ctrl" : "Type in the terminal…"
                 }
                 aria-label="Terminal input"
+                aria-describedby={lines > 1 ? `paste-note-${leafId}` : undefined}
                 autoCapitalize="off"
                 autoCorrect="off"
                 autoComplete="off"

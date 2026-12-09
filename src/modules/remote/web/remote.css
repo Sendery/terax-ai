@@ -1077,6 +1077,28 @@ h1 {
   font: 1rem var(--r-mono);
 }
 
+/* One line high, growing with a pasted block up to five lines. */
+.r-term-composer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: calc(5 * 1.35em + 22px);
+  padding: 11px 12px;
+  border: 1px solid var(--r-line);
+  border-radius: 12px;
+  background: var(--r-raised);
+  color: var(--r-text);
+  font: 1rem/1.35 var(--r-mono);
+  resize: none;
+  field-sizing: content;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.r-paste-note {
+  margin: 6px 8px 0;
+}
+
 .r-ask-reopen {
   display: block;
   width: calc(100% - 16px);

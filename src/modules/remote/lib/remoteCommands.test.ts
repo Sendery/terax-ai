@@ -1,7 +1,12 @@
 import type { AgentSession, SessionDigest } from "@/modules/agents/lib/types";
 import type { Tab } from "@/modules/tabs";
 import { describe, expect, it, vi } from "vitest";
-import { REMOTE_INPUT_MAX_CHARS, REMOTE_KEYS } from "./protocol";
+import {
+  REMOTE_INPUT_MAX_CHARS,
+  REMOTE_INPUT_PASTE_MAX_CHARS,
+  REMOTE_KEYS,
+  REMOTE_SUBMIT_DELAY_MS,
+} from "./protocol";
 import {
   createRemoteCommands,
   encodeRemoteInput,
@@ -72,6 +77,8 @@ function setup(tabs: Tab[], overrides: Partial<RemoteCommandDeps> = {}) {
     write: vi.fn(() => true),
     encodeKey: vi.fn(async () => null),
     paste: vi.fn(() => true),
+    takesPaste: vi.fn(() => true),
+    sleep: vi.fn(async () => {}),
     uploadPath: vi.fn(
       async (id: string) => `/cache/remote/files/${id}-shot.png`,
     ),
@@ -97,29 +104,38 @@ function errorOf(payload: unknown): { code: string; message: string } {
 }
 
 describe("encodeRemoteInput", () => {
-  it("types text as is and appends a carriage return on submit", () => {
-    expect(encodeRemoteInput({ leafId: 3, text: "ls -la" })).toEqual({
-      leafId: 3,
-      data: "ls -la",
-    });
+  const typed = (leafId: number, text: string, enter = false) => ({
+    leafId,
+    key: null,
+    typed: text,
+    paste: null,
+    enter,
+  });
+
+  it("types one line as is and presses Enter after it on submit", () => {
+    expect(encodeRemoteInput({ leafId: 3, text: "ls -la" })).toEqual(
+      typed(3, "ls -la"),
+    );
     expect(
       encodeRemoteInput({ leafId: 3, text: "ls -la", submit: true }),
-    ).toEqual({ leafId: 3, data: "ls -la\r" });
+    ).toEqual(typed(3, "ls -la", true));
   });
 
   it("lets an empty submit stand for a bare Enter", () => {
-    expect(encodeRemoteInput({ leafId: 3, text: "", submit: true })).toEqual({
-      leafId: 3,
-      data: "\r",
-    });
+    expect(encodeRemoteInput({ leafId: 3, text: "", submit: true })).toEqual(
+      typed(3, "", true),
+    );
     expect(errorOf({ leafId: 3, text: "" }).code).toBe("invalid_payload");
   });
 
-  it("maps every named key to its terminal bytes", () => {
-    for (const [key, bytes] of Object.entries(REMOTE_KEYS)) {
+  it("names every key the bridge knows", () => {
+    for (const key of Object.keys(REMOTE_KEYS)) {
       expect(encodeRemoteInput({ leafId: 1, key })).toEqual({
         leafId: 1,
-        data: bytes,
+        key,
+        typed: "",
+        paste: null,
+        enter: false,
       });
     }
     expect(REMOTE_KEYS.escape).toBe("\x1b");
@@ -127,8 +143,29 @@ describe("encodeRemoteInput", () => {
     expect(REMOTE_KEYS.up).toBe("\x1b[A");
   });
 
+  it("makes several lines one paste, whatever their line breaks", () => {
+    expect(
+      encodeRemoteInput({
+        leafId: 1,
+        text: "for f in *; do\r\n\techo $f\rdone\n\n",
+        submit: true,
+      }),
+    ).toEqual({
+      leafId: 1,
+      key: null,
+      typed: "",
+      paste: "for f in *; do\n\techo $f\ndone",
+      enter: true,
+    });
+    // A single line with a trailing break is just that line.
+    expect(encodeRemoteInput({ leafId: 1, text: "pwd\n" })).toEqual(
+      typed(1, "pwd"),
+    );
+    expect(errorOf({ leafId: 1, text: "\n\n" }).code).toBe("invalid_payload");
+  });
+
   it("refuses control characters smuggled in as text", () => {
-    for (const text of ["a\nb", "a\rb", "\x1b[2J", "a\tb", "a\x7f", "\x00"]) {
+    for (const text of ["\x1b[2J", "a\tb", "a\x7f", "\x00", "a\nb\x1b[201~"]) {
       expect(errorOf({ leafId: 1, text }).code, JSON.stringify(text)).toBe(
         "invalid_payload",
       );
@@ -159,8 +196,13 @@ describe("encodeRemoteInput", () => {
 
   it("caps the text length", () => {
     const atCap = "a".repeat(REMOTE_INPUT_MAX_CHARS);
-    expect(encodeRemoteInput({ leafId: 1, text: atCap }).data).toBe(atCap);
+    expect(encodeRemoteInput({ leafId: 1, text: atCap }).typed).toBe(atCap);
     expect(errorOf({ leafId: 1, text: `${atCap}a` }).code).toBe(
+      "invalid_payload",
+    );
+    const paste = `a\n${"b".repeat(REMOTE_INPUT_PASTE_MAX_CHARS - 2)}`;
+    expect(encodeRemoteInput({ leafId: 1, text: paste }).paste).toBe(paste);
+    expect(errorOf({ leafId: 1, text: `${paste}c` }).code).toBe(
       "invalid_payload",
     );
   });
@@ -201,16 +243,94 @@ describe("remote.terminal.input", () => {
     expect(deps.write).toHaveBeenCalledWith(10, "\x1b[Z");
   });
 
-  it("never encodes typed text as keys", async () => {
-    const { commands, deps } = setup([terminal(1, 10)]);
-    await commands.call("remote.terminal.input", {
+  it("types the text, waits, then presses Enter as its own key", async () => {
+    const order: string[] = [];
+    const { commands, deps } = setup([terminal(1, 10)], {
+      write: vi.fn((_leaf: number, data: string) => {
+        order.push(`write ${JSON.stringify(data)}`);
+        return true;
+      }),
+      sleep: vi.fn(async (ms: number) => {
+        order.push(`sleep ${ms}`);
+      }),
+      encodeKey: vi.fn(async () => "\x1b[13u"),
+    });
+    const result = await commands.call("remote.terminal.input", {
       leafId: 10,
       text: "ls",
       submit: true,
     });
 
-    expect(deps.encodeKey).not.toHaveBeenCalled();
-    expect(deps.write).toHaveBeenCalledWith(10, "ls\r");
+    expect(result).toEqual({ ok: true, value: { leafId: 10, tabId: 1 } });
+    expect(order).toEqual([
+      'write "ls"',
+      `sleep ${REMOTE_SUBMIT_DELAY_MS}`,
+      'write "\\u001b[13u"',
+    ]);
+    expect(deps.encodeKey).toHaveBeenCalledWith(10, "enter");
+    expect(deps.encodeKey).not.toHaveBeenCalledWith(10, "l");
+  });
+
+  it("presses a bare Enter at once", async () => {
+    const { commands, deps } = setup([terminal(1, 10)]);
+    await commands.call("remote.terminal.input", {
+      leafId: 10,
+      text: "",
+      submit: true,
+    });
+
+    expect(deps.sleep).not.toHaveBeenCalled();
+    expect(deps.write).toHaveBeenCalledTimes(1);
+    expect(deps.write).toHaveBeenCalledWith(10, "\r");
+  });
+
+  it("pastes several lines as one, then presses Enter", async () => {
+    const { commands, deps } = setup([terminal(1, 10)]);
+    await commands.call("remote.terminal.input", {
+      leafId: 10,
+      text: "echo one\necho two",
+      submit: true,
+    });
+
+    expect(deps.paste).toHaveBeenCalledWith(10, "echo one\necho two");
+    expect(deps.sleep).toHaveBeenCalledWith(REMOTE_SUBMIT_DELAY_MS);
+    expect(deps.write).toHaveBeenCalledTimes(1);
+    expect(deps.write).toHaveBeenCalledWith(10, "\r");
+  });
+
+  it("never pastes several lines into a program that would run each one", async () => {
+    const { commands, deps } = setup([terminal(1, 10)], {
+      takesPaste: vi.fn(() => false),
+    });
+    const result = await commands.call("remote.terminal.input", {
+      leafId: 10,
+      text: "rm -i a\nrm -i b",
+      submit: true,
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "command_failed" },
+    });
+    expect(deps.paste).not.toHaveBeenCalled();
+    expect(deps.write).not.toHaveBeenCalled();
+  });
+
+  it("does not press Enter in a pane that turned private meanwhile", async () => {
+    const { commands, deps, state } = setup([terminal(1, 10)], {
+      sleep: vi.fn(async () => {
+        state.tabs = [terminal(1, 10, { private: true })];
+      }),
+    });
+    const result = await commands.call("remote.terminal.input", {
+      leafId: 10,
+      text: "ls",
+      submit: true,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(deps.write).toHaveBeenCalledTimes(1);
+    expect(deps.write).toHaveBeenCalledWith(10, "ls");
   });
 
   it("never writes to a private pane", async () => {

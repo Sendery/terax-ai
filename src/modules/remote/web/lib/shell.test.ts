@@ -6,7 +6,14 @@ import {
   parseDesktop,
 } from "@/modules/remote/web/lib/companion";
 import { fitWithin } from "@/modules/remote/web/lib/images";
-import { ctrlKeyFor, typedChar } from "@/modules/remote/web/lib/keys";
+import {
+  ctrlKeyFor,
+  draftInput,
+  draftLines,
+  insertsLineBreak,
+  submitsField,
+  typedChar,
+} from "@/modules/remote/web/lib/keys";
 import { desktopFromHash } from "@/modules/remote/web/lib/view";
 import { describe, expect, it, vi } from "vitest";
 
@@ -176,5 +183,39 @@ describe("desktopFromHash", () => {
     expect(desktopFromHash("#t=abc&d=desk_1")).toBe("desk_1");
     expect(desktopFromHash("#d=../x")).toBeNull();
     expect(desktopFromHash("#t=abc")).toBeNull();
+  });
+});
+
+describe("the terminal field", () => {
+  it("sends its text with Enter, and a bare Enter when empty", () => {
+    expect(draftInput("git status")).toEqual({
+      text: "git status",
+      submit: true,
+    });
+    expect(draftInput("")).toEqual({ key: "enter" });
+    // Spaces are typed: a picker may want one.
+    expect(draftInput(" ")).toEqual({ text: " ", submit: true });
+    expect(draftInput("\n")).toEqual({ key: "enter" });
+  });
+
+  it("keeps a pasted block's lines and drops its trailing break", () => {
+    expect(draftInput("cd /tmp\r\nls\r\n")).toEqual({
+      text: "cd /tmp\nls",
+      submit: true,
+    });
+    expect(draftLines("cd /tmp\r\nls\r\n")).toBe(2);
+    expect(draftLines("ls")).toBe(1);
+    expect(draftLines("")).toBe(0);
+  });
+
+  it("submits on every Enter except inside a composition", () => {
+    expect(submitsField({ key: "Enter" })).toBe(true);
+    expect(submitsField({ key: "Enter", keyCode: 13 })).toBe(true);
+    expect(submitsField({ key: "Enter", isComposing: true })).toBe(false);
+    expect(submitsField({ key: "Enter", keyCode: 229 })).toBe(false);
+    expect(submitsField({ key: "a" })).toBe(false);
+    expect(insertsLineBreak("insertParagraph")).toBe(true);
+    expect(insertsLineBreak("insertLineBreak")).toBe(true);
+    expect(insertsLineBreak("insertFromPaste")).toBe(false);
   });
 });

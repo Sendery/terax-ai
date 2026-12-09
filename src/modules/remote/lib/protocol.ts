@@ -489,12 +489,25 @@ export const REMOTE_KEYS = {
 export type RemoteKey = keyof typeof REMOTE_KEYS;
 
 export const REMOTE_INPUT_MAX_CHARS = 4000;
+/** A text of several lines (a paste) may be longer than a typed line. */
+export const REMOTE_INPUT_PASTE_MAX_CHARS = 12_000;
+/**
+ * How long the desktop waits between the text and the Enter that submits it.
+ * Agent CLIs (Claude Code, Codex) take a carriage return that arrives in the
+ * same burst as the text as part of a paste, a new line, not a submit.
+ */
+export const REMOTE_SUBMIT_DELAY_MS = 90;
 
 export type RemoteInputPayload = {
   leafId: number;
-  /** Typed as is; one line, no control characters. */
+  /**
+   * One line is typed as is. Several lines (separated by `\n`; tabs allowed)
+   * go as one bracketed paste, and only to a program that turned bracketed
+   * paste on, so a shell never runs them one by one. No other control
+   * characters.
+   */
   text?: string;
-  /** Press Enter after the text. */
+  /** Press Enter after the text, as its own key a moment later. */
   submit?: boolean;
   key?: RemoteKey;
 };

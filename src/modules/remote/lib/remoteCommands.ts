@@ -7,6 +7,7 @@ import {
   isRemoteKey,
   REMOTE_PASTE_MAX_FILES,
   REMOTE_INPUT_MAX_CHARS,
+  REMOTE_INPUT_PASTE_MAX_CHARS,
   REMOTE_KEYS,
   type RemoteAgent,
   type RemoteAgentsResult,
@@ -17,6 +18,7 @@ import {
   REMOTE_READ_DEFAULT_LINES,
   REMOTE_READ_MAX_CHARS,
   REMOTE_READ_MAX_LINES,
+  REMOTE_SUBMIT_DELAY_MS,
   type RemoteTerminalScreen,
   remoteNotStartedMessage,
 } from "./protocol";
@@ -31,6 +33,10 @@ export type RemoteCommandDeps = {
   encodeKey: (leafId: number, key: RemoteKey) => Promise<string | null>;
   /** Bracketed paste into the pane, as a file drop does. */
   paste: (leafId: number, text: string) => boolean;
+  /** Whether the pane's program turned bracketed paste on. */
+  takesPaste: (leafId: number) => boolean;
+  /** Waits between a text and the Enter that submits it. */
+  sleep: (ms: number) => Promise<void>;
   /** Absolute path of an upload or a terminal file on this desktop. */
   uploadPath: (uploadId: string) => Promise<string>;
   getSessions: () => Record<number, AgentSession>;
@@ -79,19 +85,32 @@ function fail(code: CommandError["code"], message: string): never {
   throw { code, message } satisfies CommandError;
 }
 
-function hasControlCharacter(text: string): boolean {
+function hasControlCharacter(text: string, allowed = ""): boolean {
   for (const char of text) {
     const code = char.codePointAt(0) ?? 0;
-    if (code < 0x20 || code === 0x7f) return true;
+    if ((code < 0x20 || code === 0x7f) && !allowed.includes(char)) return true;
   }
   return false;
 }
 
-/** The bytes one input request writes, or a refusal that says why. */
-export function encodeRemoteInput(payload: unknown): {
+/** What one input request does to the pane, in order. */
+export type RemoteInputPlan = {
   leafId: number;
-  data: string;
-} {
+  /** A named key, sent through the pane's encoder. */
+  key: RemoteKey | null;
+  /** One line typed as is, or "". */
+  typed: string;
+  /** Several lines, sent as one bracketed paste, or null. */
+  paste: string | null;
+  /** Press Enter after the text, as its own key. */
+  enter: boolean;
+};
+
+const MULTILINE_REFUSAL =
+  "This terminal would run each pasted line as it arrives. Send the lines one at a time";
+
+/** Validates one input request and says what it does, or refuses it. */
+export function encodeRemoteInput(payload: unknown): RemoteInputPlan {
   if (typeof payload !== "object" || payload === null)
     fail("invalid_payload", "Expected an input payload");
   const { leafId, text, key, submit } = payload as Partial<RemoteInputPayload>;
@@ -103,12 +122,31 @@ export function encodeRemoteInput(payload: unknown): {
     if (!isRemoteKey(key)) fail("invalid_payload", "Unknown key");
     if (submit !== undefined)
       fail("invalid_payload", "submit only applies to text");
-    return { leafId, data: REMOTE_KEYS[key] };
+    return { leafId, key, typed: "", paste: null, enter: false };
   }
   if (typeof text !== "string")
     fail("invalid_payload", "text must be a string");
   if (submit !== undefined && typeof submit !== "boolean")
     fail("invalid_payload", "submit must be a boolean");
+  const enter = submit === true;
+  // Line breaks as any system writes them; trailing ones would submit early.
+  const lines = text.replace(/\r\n?/g, "\n");
+  if (lines.includes("\n")) {
+    if (lines.length > REMOTE_INPUT_PASTE_MAX_CHARS)
+      fail(
+        "invalid_payload",
+        `A paste is limited to ${REMOTE_INPUT_PASTE_MAX_CHARS} characters`,
+      );
+    if (hasControlCharacter(lines, "\n\t"))
+      fail(
+        "invalid_payload",
+        "text must not contain control characters other than line breaks and tabs",
+      );
+    const paste = lines.replace(/\n+$/, "");
+    if (paste.includes("\n")) return { leafId, key: null, typed: "", paste, enter };
+    if (paste.length === 0 && !enter) fail("invalid_payload", "text is empty");
+    return { leafId, key: null, typed: paste, paste: null, enter };
+  }
   if (text.length > REMOTE_INPUT_MAX_CHARS)
     fail(
       "invalid_payload",
@@ -119,9 +157,8 @@ export function encodeRemoteInput(payload: unknown): {
       "invalid_payload",
       "text must be a single line without control characters",
     );
-  if (text.length === 0 && submit !== true)
-    fail("invalid_payload", "text is empty");
-  return { leafId, data: submit === true ? `${text}\r` : text };
+  if (text.length === 0 && !enter) fail("invalid_payload", "text is empty");
+  return { leafId, key: null, typed: text, paste: null, enter };
 }
 
 const UPLOAD_ID = /^[0-9a-f]{32}$/;
@@ -277,17 +314,36 @@ export function createRemoteCommands(deps: RemoteCommandDeps) {
   }
 
   async function input(payload: unknown): Promise<RemoteInputResult> {
-    const { leafId, data: plain } = encodeRemoteInput(payload);
+    const plan = encodeRemoteInput(payload);
+    const { leafId } = plan;
     const tab = publicTerminalOf(deps.getTabs(), leafId);
     if (tab.cold || !deps.isMounted(leafId))
       fail("command_failed", remoteNotStartedMessage(leafId));
     await deps.whenReady(leafId);
-    const key = (payload as RemoteInputPayload).key;
-    const data = key ? (await deps.encodeKey(leafId, key)) || plain : plain;
-    // The pane can turn private or close while the session gets ready.
-    const current = publicTerminalOf(deps.getTabs(), leafId);
-    if (!deps.write(leafId, data))
+    const refused = () =>
       fail("command_failed", `Terminal pane ${leafId} is not accepting input`);
+    // The pane can turn private or close while the session gets ready.
+    let current = publicTerminalOf(deps.getTabs(), leafId);
+    if (plan.key) {
+      const data =
+        (await deps.encodeKey(leafId, plan.key)) || REMOTE_KEYS[plan.key];
+      if (!deps.write(leafId, data)) refused();
+      return { leafId, tabId: current.id };
+    }
+    if (plan.paste !== null) {
+      if (!deps.takesPaste(leafId)) fail("command_failed", MULTILINE_REFUSAL);
+      if (!deps.paste(leafId, plan.paste)) refused();
+    } else if (plan.typed && !deps.write(leafId, plan.typed)) refused();
+    if (plan.enter) {
+      // Its own key, a moment later: in the same burst as the text an agent
+      // CLI reads the carriage return as a pasted new line.
+      if (plan.typed || plan.paste !== null) {
+        await deps.sleep(REMOTE_SUBMIT_DELAY_MS);
+        current = publicTerminalOf(deps.getTabs(), leafId);
+      }
+      const enter = (await deps.encodeKey(leafId, "enter")) || REMOTE_KEYS.enter;
+      if (!deps.write(leafId, enter)) refused();
+    }
     return { leafId, tabId: current.id };
   }
 

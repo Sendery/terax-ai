@@ -57,6 +57,15 @@ menu: rename, colour and close, sent as `tab.rename`, `tab.setColor` and
 terminal field copies files to the desktop and pastes their paths
 (`remote.terminal.paste`); `⇧tab` sits in the key bar.
 
+The terminal field sends the same way from the Send button, the keyboard's
+action key (`enterkeyhint="send"`, which the WebView turns into the IME's send
+action) and a hardware Enter: the text, then Enter as its own key on the
+desktop; an empty field sends a bare Enter. The field takes line breaks only
+from a paste; a pasted block shows "N lines: sent as one paste, then Enter" and
+reaches the desktop as one bracketed paste, which a plain shell without
+bracketed paste refuses rather than running line by line. A refused text comes
+back to the field.
+
 A tapped link to anything but the tunnel (http, https or mailto) opens in the
 phone's browser; the page stays where it was.
 

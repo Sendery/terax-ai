@@ -146,6 +146,9 @@ export class NativeLeafSession implements NativeLeaf {
   get alternateScreen(): boolean {
     return this.native?.inputState?.alternateScreen ?? false;
   }
+  get bracketedPaste(): boolean {
+    return this.native?.inputState?.bracketedPaste ?? false;
+  }
   getSelection(): string | null {
     return this.id !== null ? (this.native?.getSelection() ?? null) : null;
   }

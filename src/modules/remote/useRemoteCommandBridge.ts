@@ -7,6 +7,7 @@ import {
   hasLeaf,
   leafEngine,
   leafScreen,
+  leafTakesBracketedPaste,
   pasteIntoLeaf,
   type TerminalPaneHandle,
   whenSessionReady,
@@ -60,6 +61,8 @@ export function useRemoteCommandBridge({
       write: writeToSession,
       encodeKey: (leafId, key) => encodeLeafKey(leafId, REMOTE_KEY_EVENTS[key]),
       paste: pasteIntoLeaf,
+      takesPaste: leafTakesBracketedPaste,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       uploadPath: (uploadId) =>
         invoke<string>("remote_upload_path", { uploadId }),
       getSessions: () => useAgentStore.getState().sessions,
