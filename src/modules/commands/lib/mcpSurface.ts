@@ -169,7 +169,7 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       list_voices: { command: "tts.voices", summary: "Every voice (profiles and presets), with readiness, for speak." },
       dictation_status: {
         command: "dictation.status",
-        summary: "Local dictation: provider, engine, model, install jobs, style and memory tiers.",
+        summary: "Local dictation: provider, engines, models, install jobs, style and memory tiers.",
       },
       list_reader_documents: {
         command: "reader.list",
@@ -589,10 +589,14 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       download_model: { command: "tts.download", summary: "Download a speech model." },
       install_dictation: {
         command: "dictation.install",
-        summary: "Install the local dictation engine (Rumble-2-Flash, about 1 GB) and its model.",
+        summary:
+          "Install a local dictation model (Rumble-2-Flash, Cohere Transcribe 2 Nano or Cohere Transcribe 2) with its engine.",
       },
-      start_dictation: { command: "dictation.start", summary: "Start the local dictation engine." },
-      stop_dictation: { command: "dictation.stop", summary: "Stop the local dictation engine." },
+      start_dictation: {
+        command: "dictation.start",
+        summary: "Start the engine of a dictation model and load it.",
+      },
+      stop_dictation: { command: "dictation.stop", summary: "Stop every local dictation engine." },
       transcribe_audio: {
         command: "dictation.transcribe",
         summary:

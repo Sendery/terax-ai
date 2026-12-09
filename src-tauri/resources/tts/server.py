@@ -773,7 +773,7 @@ def build_server(engine: str, device: str, samples_dir: str, token: str, host: s
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Terax local TTS sidecar")
-    parser.add_argument("--engine", required=True, choices=["kokoro", "chatterbox", "pocket", "omnivoice", "zonos3", "rumble", "isolator", "fake", "fake-stt", "fake-isolator"])
+    parser.add_argument("--engine", required=True, choices=["kokoro", "chatterbox", "pocket", "omnivoice", "zonos3", "rumble", "cohere", "isolator", "fake", "fake-stt", "fake-isolator"])
     parser.add_argument("--device", required=True, choices=["auto", "cpu", "mps", "cuda", "mlx"])
     parser.add_argument("--samples-dir", required=True)
     parser.add_argument("--host", default="127.0.0.1")

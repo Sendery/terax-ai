@@ -27,6 +27,14 @@ from engines.base import (  # noqa: E402
     split_windows,
 )
 from engines.rumble import language_tag, template_switches  # noqa: E402
+from engines.base import COHERE_LANGUAGES, COHERE_MODELS  # noqa: E402
+from engines.cohere import (  # noqa: E402
+    language_code as cohere_language_code,
+    snapshot_dir as cohere_snapshot_dir,
+    transcript_mode,
+    weights_match,
+)
+import download  # noqa: E402
 
 TOKEN = "test-token-0123456789"
 RATE = 16000
@@ -306,6 +314,99 @@ class RumbleHelperTests(unittest.TestCase):
     def test_transcribing_before_loading_fails_cleanly(self):
         with self.assertRaises(RuntimeError):
             create_engine("rumble").transcribe("rumble-2-flash", [0] * RATE, None, None, {})
+
+
+class CohereHelperTests(unittest.TestCase):
+    def test_both_sizes_are_registered_for_transcription(self):
+        engine = create_engine("cohere")
+        self.assertEqual(engine.kind, "transcription")
+        self.assertEqual(
+            [m.id for m in engine.models()],
+            ["cohere-transcribe-2-nano", "cohere-transcribe-2"],
+        )
+        for model_id, repo in (
+            ("cohere-transcribe-2-nano", "CohereLabs/cohere-transcribe-2.0-nano"),
+            ("cohere-transcribe-2", "CohereLabs/cohere-transcribe-2.0"),
+        ):
+            info = model_info(model_id)
+            self.assertEqual((info.engine, info.repo, info.sample_rate), ("cohere", repo, RATE))
+            self.assertIn("model.safetensors", info.required_files)
+            self.assertIn("alignment_tokenizer/tokenizer.json", info.required_files)
+            self.assertEqual(engine.voices(model_id), [])
+
+    def test_every_app_language_has_a_model_code(self):
+        self.assertEqual(set(COHERE_LANGUAGES), set(server.LANGUAGES))
+        self.assertEqual(cohere_language_code("es-ES"), "es")
+        self.assertEqual(cohere_language_code("pt-BR"), "pt")
+        self.assertIsNone(cohere_language_code(None))
+
+    def test_fillers_decide_between_verbatim_and_clean(self):
+        self.assertEqual(transcript_mode({}), "clean")
+        self.assertEqual(transcript_mode({"filler": False, "verbatim": True}), "clean")
+        self.assertEqual(transcript_mode({"filler": True, "verbatim": False}), "verbatim")
+
+    def test_downloads_are_pinned_and_checked(self):
+        for model_id, pinned in COHERE_MODELS.items():
+            self.assertEqual(download.REVISIONS[model_id], pinned["revision"])
+            self.assertRegex(pinned["revision"], r"^[0-9a-f]{40}$")
+            self.assertRegex(pinned["sha256"], r"^[0-9a-f]{64}$")
+            allowed = download.ALLOW_PATTERNS[model_id]
+            self.assertIn("model.safetensors", allowed)
+            self.assertNotIn("fp8_scales.safetensors", allowed)
+            self.assertFalse(any("*" in pattern for pattern in allowed), allowed)
+            self.assertEqual(download.CHECKSUMS[model_id], {"model.safetensors": pinned["sha256"]})
+
+    def test_a_weights_mismatch_removes_the_repo_and_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            repo = os.path.join(root, "models--CohereLabs--cohere-transcribe-2.0-nano")
+            snapshot = os.path.join(repo, "snapshots", "rev")
+            os.makedirs(snapshot)
+            with open(os.path.join(snapshot, "model.safetensors"), "wb") as handle:
+                handle.write(b"not the weights")
+            with self.assertRaises(RuntimeError):
+                download.verify(model_info("cohere-transcribe-2-nano"), snapshot)
+            self.assertFalse(os.path.exists(repo))
+
+    def test_only_the_pinned_blob_loads(self):
+        with tempfile.TemporaryDirectory() as root:
+            previous = os.environ.get("HF_HUB_CACHE")
+            os.environ["HF_HUB_CACHE"] = root
+            try:
+                model = "cohere-transcribe-2-nano"
+                self.assertFalse(weights_match(model))
+                snapshot = cohere_snapshot_dir(model)
+                self.assertEqual(
+                    snapshot,
+                    os.path.join(
+                        root,
+                        "models--CohereLabs--cohere-transcribe-2.0-nano",
+                        "snapshots",
+                        COHERE_MODELS[model]["revision"],
+                    ),
+                )
+                blobs = os.path.join(root, "models--CohereLabs--cohere-transcribe-2.0-nano", "blobs")
+                os.makedirs(blobs)
+                os.makedirs(snapshot)
+                wrong = os.path.join(blobs, "0" * 64)
+                open(wrong, "wb").close()
+                os.symlink(wrong, os.path.join(snapshot, "model.safetensors"))
+                self.assertFalse(weights_match(model))
+                os.remove(os.path.join(snapshot, "model.safetensors"))
+                right = os.path.join(blobs, COHERE_MODELS[model]["sha256"])
+                open(right, "wb").close()
+                os.symlink(right, os.path.join(snapshot, "model.safetensors"))
+                self.assertTrue(weights_match(model))
+            finally:
+                if previous is None:
+                    os.environ.pop("HF_HUB_CACHE", None)
+                else:
+                    os.environ["HF_HUB_CACHE"] = previous
+
+    def test_loading_another_engine_model_or_transcribing_unloaded_fails(self):
+        with self.assertRaises(ValueError):
+            create_engine("cohere").load("rumble-2-flash", "cpu")
+        with self.assertRaises(RuntimeError):
+            create_engine("cohere").transcribe("cohere-transcribe-2-nano", [0] * RATE, None, None, {})
 
 
 if __name__ == "__main__":

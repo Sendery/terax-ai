@@ -3156,9 +3156,8 @@ export default function App() {
       speakTts: (payload) => ttsSpeakCommand(payload),
       stopTtsSpeaking: () => ttsStopSpeakingCommand(),
       getDictationStatus: () => dictationStatusCommand(),
-      installDictation: (payload) =>
-        dictationInstallCommand("rumble", payload?.withModel ?? true),
-      startDictation: () => dictationStartCommand(),
+      installDictation: (payload) => dictationInstallCommand(payload ?? {}),
+      startDictation: (payload) => dictationStartCommand(payload?.dictationModel),
       stopDictation: () => dictationStopCommand(),
       transcribeDictation: (payload) => dictationTranscribeCommand(payload),
     }),

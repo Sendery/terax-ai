@@ -18,6 +18,7 @@ import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   setGroqSttModel,
   setSttDevice,
+  setSttLocalModel,
   setSttProvider,
   setWhispercppBaseURL,
 } from "@/modules/settings/store";
@@ -25,18 +26,23 @@ import {
   STT_ENGINE_APPROX_BYTES,
   STT_ENGINE_LABELS,
   STT_MODEL_APPROX_BYTES,
+  STT_MODEL_DETAILS,
   STT_MODEL_ENGINE,
   STT_MODEL_LABELS,
   STT_TIERS,
   type SttTier,
+  tierOfModel,
 } from "@/modules/stt/lib/catalog";
 import { forgetWarmTranscribers, formatSttSpeed } from "@/modules/stt/lib/client";
 import { sttDeviceChoices } from "@/modules/stt/lib/devices";
 import {
+  installActionFor,
+  installSttModel,
   sttNative,
   transcriberModelStatusOf,
   transcriberStatusOf,
 } from "@/modules/stt/lib/native";
+import { STT_LOCAL_MODELS, type SttLocalModel } from "@/modules/stt/lib/settings";
 import { useSttSpeed } from "@/modules/stt/lib/useSttSpeed";
 import {
   DEVICE_LABELS,
@@ -81,12 +87,12 @@ export function ModelsTab({ runtime }: { runtime: Runtime }) {
   return (
     <section className="flex flex-col gap-3">
       <ProviderChoiceCard runtime={runtime} />
-      {STT_TIERS.map((tier) =>
-        tier.state === "available" ? (
-          <TierCard key={tier.id} tier={tier} runtime={runtime} />
-        ) : (
-          <PlannedTierCard key={tier.id} tier={tier} />
-        ),
+      {STT_TIERS.flatMap((tier) =>
+        tier.state === "available"
+          ? tier.models.map((model) => (
+              <ModelCard key={model} tier={tier} model={model} runtime={runtime} />
+            ))
+          : [<PlannedTierCard key={tier.id} tier={tier} />],
       )}
       <CloudProvidersCard />
     </section>
@@ -96,8 +102,8 @@ export function ModelsTab({ runtime }: { runtime: Runtime }) {
 function ProviderChoiceCard({ runtime }: { runtime: Runtime }) {
   const provider = usePreferencesStore((s) => s.sttProvider);
   const model = usePreferencesStore((s) => s.sttLocalModel);
-  const installed =
-    transcriberStatusOf(runtime.status, STT_MODEL_ENGINE[model])?.installed ?? false;
+  const ready =
+    !runtime.status || installActionFor(runtime.status, model) === "none";
 
   return (
     <Card
@@ -125,47 +131,69 @@ function ProviderChoiceCard({ runtime }: { runtime: Runtime }) {
           </SelectContent>
         </Select>
       </Row>
+      {provider === "local" ? (
+        <Row label="Local model">
+          <Select
+            value={model}
+            onValueChange={(value) => void setSttLocalModel(value as SttLocalModel)}
+          >
+            <SelectTrigger
+              aria-label="Local dictation model"
+              className="h-8 w-full text-[11.5px]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {STT_LOCAL_MODELS.map((id) => (
+                <SelectItem key={id} value={id} className="text-[12px]">
+                  {`${tierOfModel(id)?.label ?? ""}: ${STT_MODEL_LABELS[id]}`}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Row>
+      ) : null}
       <p className="text-[10.5px] leading-relaxed text-muted-foreground">
         {PROVIDER_DESCRIPTIONS[provider]}
-        {provider === "local" && !installed
-          ? " Install the Light model below before dictating."
+        {provider === "local" && !ready
+          ? ` Install ${STT_MODEL_LABELS[model]} below before dictating.`
           : null}
       </p>
     </Card>
   );
 }
 
-function TierCard({ tier, runtime }: { tier: SttTier; runtime: Runtime }) {
-  const model = tier.model;
-  if (!model) return null;
-  return <AvailableTier tier={tier} model={model} runtime={runtime} />;
-}
-
-function AvailableTier({
+function ModelCard({
   tier,
   model,
   runtime,
 }: {
   tier: SttTier;
-  model: NonNullable<SttTier["model"]>;
+  model: SttLocalModel;
   runtime: Runtime;
 }) {
   const engine = STT_MODEL_ENGINE[model];
+  const details = STT_MODEL_DETAILS[model];
   const provider = usePreferencesStore((s) => s.sttProvider);
+  const activeModel = usePreferencesStore((s) => s.sttLocalModel);
   const device = usePreferencesStore((s) => s.sttDevice);
   const speed = useSttSpeed(model);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const entry = transcriberStatusOf(runtime.status, engine);
   const modelStatus = transcriberModelStatusOf(runtime.status, model);
+  // Both Cohere sizes share one engine: its install and removal show on each
+  // card, a model's download only on its own.
   const job = pickJob(
     runtime.jobs,
     (j) =>
       (j.engine as string | null) === engine &&
-      (j.kind === "engine-install" ||
-        j.kind === "engine-remove" ||
-        j.kind === "model-download"),
+      (j.kind === "engine-remove" ||
+        ((j.kind === "engine-install" || j.kind === "model-download") &&
+          (j.model === null || (j.model as string) === model))),
   );
+  const sharedEngine =
+    (Object.values(STT_MODEL_ENGINE) as string[]).filter((id) => id === engine).length > 1;
 
   const run = async (label: string, action: () => Promise<unknown>) => {
     setBusy(label);
@@ -186,8 +214,10 @@ function AvailableTier({
   const plan = entry?.plan ?? null;
   const unsupported = plan ? !plan.supported : false;
   const choices = sttDeviceChoices(plan, runtime.status?.hardware);
+  const downloaded = modelStatus?.downloaded ?? false;
   const installBytes = STT_ENGINE_APPROX_BYTES[engine] + STT_MODEL_APPROX_BYTES[model];
   const working = !!busy || isRunning(job);
+  const inUse = provider === "local" && activeModel === model;
   const measured = formatSttSpeed(speed);
   const fit = unsupported
     ? { tone: "bad", label: "Not available here" }
@@ -201,7 +231,7 @@ function AvailableTier({
     <Card
       title={`${tier.label}: ${STT_MODEL_LABELS[model]}`}
       icon={HardDriveIcon}
-      subtitle={tier.summary}
+      subtitle={details.summary}
       action={
         <div className="flex items-center gap-1.5">
           {fit ? (
@@ -252,6 +282,11 @@ function AvailableTier({
                 variant="ghost"
                 className="h-7 gap-1.5 px-2 text-[11px] text-muted-foreground hover:text-destructive"
                 disabled={working}
+                title={
+                  sharedEngine
+                    ? `Removes the ${STT_ENGINE_LABELS[engine]} engine, which every size of this model uses. Downloaded weights stay until you remove them.`
+                    : undefined
+                }
                 onClick={() =>
                   void run("remove", async () => {
                     await sttNative.removeEngine(engine);
@@ -276,7 +311,7 @@ function AvailableTier({
                     ? "This build of Terax does not include the dictation engine."
                     : undefined
               }
-              onClick={() => void run("install", () => sttNative.installEngine(engine))}
+              onClick={() => void run("install", () => installSttModel(runtime.status, model))}
             >
               {busy === "install" ||
               (isRunning(job) && job?.kind === "engine-install") ? (
@@ -293,18 +328,20 @@ function AvailableTier({
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[10.5px] sm:grid-cols-4">
         <div className="flex min-w-0 flex-col">
           <dt className="text-muted-foreground">Memory</dt>
-          <dd>{tier.memory}</dd>
+          <dd>{details.memory}</dd>
         </div>
         <div className="flex min-w-0 flex-col">
           <dt className="text-muted-foreground">Languages</dt>
-          <dd>45, Spanish and English included</dd>
+          <dd>{details.languages}</dd>
         </div>
         <div className="flex min-w-0 flex-col">
           <dt className="text-muted-foreground">Disk</dt>
           <dd>
-            {installed
+            {installed && downloaded
               ? `${formatBytes((entry?.sizeBytes ?? 0) + (modelStatus?.sizeBytes ?? 0))} installed`
-              : `About ${formatApproxBytes(installBytes)}`}
+              : installed
+                ? `About ${formatApproxBytes(STT_MODEL_APPROX_BYTES[model])} to download`
+                : `About ${formatApproxBytes(installBytes)}`}
           </dd>
         </div>
         <div className="flex min-w-0 flex-col">
@@ -314,12 +351,12 @@ function AvailableTier({
       </dl>
       <div className="flex flex-col gap-0.5 text-[10.5px] text-muted-foreground">
         <span>
-          <span className="text-foreground">Recogniser:</span> {tier.asr}
+          <span className="text-foreground">Recogniser:</span> {details.asr}
         </span>
         <span>
           <span className="text-foreground">Clean-up:</span> {tier.refiner}
         </span>
-        <span>{tier.facts.join(". ")}.</span>
+        <span>{details.facts.join(". ")}.</span>
         {speed?.selfTest ? (
           <span>
             Self-test at start-up:{" "}
@@ -380,7 +417,7 @@ function AvailableTier({
               {STT_MODEL_LABELS[model]}
             </span>
             <span className="truncate text-[10.5px] text-muted-foreground">
-              Reson8/Rumble-2-Flash, bf16 weights, Apache 2.0
+              {details.source}
             </span>
           </span>
           <span className="shrink-0 text-[10.5px] text-muted-foreground">
@@ -412,16 +449,27 @@ function AvailableTier({
           )}
         </div>
       ) : null}
-      {installed && provider !== "local" ? (
+      {installed && downloaded && inUse ? (
+        <div className="flex items-center gap-2">
+          <StateBadge ok label="In use for dictation" />
+        </div>
+      ) : installed && downloaded ? (
         <div className="flex items-center gap-2">
           <span className="text-[10.5px] text-muted-foreground">
-            Dictation still goes to {STT_PROVIDER_LABELS[provider]}.
+            {provider !== "local"
+              ? `Dictation still goes to ${STT_PROVIDER_LABELS[provider]}.`
+              : `Dictation uses ${STT_MODEL_LABELS[activeModel]}.`}
           </span>
           <Button
             size="sm"
             variant="outline"
             className="h-6 px-2 text-[10.5px]"
-            onClick={() => void setSttProvider("local")}
+            onClick={() =>
+              void (async () => {
+                await setSttLocalModel(model);
+                await setSttProvider("local");
+              })()
+            }
           >
             Use for dictation
           </Button>

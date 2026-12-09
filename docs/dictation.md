@@ -10,30 +10,47 @@ Settings, Dictation, Models, "Who transcribes" picks one:
 
 | Provider | Where the audio goes | Needs |
 |----------|----------------------|-------|
-| Terax, on this machine | Nowhere. A model Terax installs transcribes it locally. | The Light model installed |
+| Terax, on this machine | Nowhere. A model Terax installs transcribes it locally. | A local model installed |
 | OpenAI Whisper | OpenAI | An OpenAI API key |
 | Groq Whisper | Groq | A Groq API key |
 | Whisper.cpp | A Whisper.cpp server you run on `127.0.0.1` | The server running |
 
 ## Tiers for the local engine
 
-The local engine comes in memory tiers, so it can fit the machine:
+The local models come in memory tiers, so one fits the machine. Settings,
+Dictation, Models shows a card per model; **Local model** under "Who
+transcribes" picks the one that dictates, and so does **Use for dictation** on
+an installed card.
 
 | Tier | Recogniser | Clean-up | Memory | State |
 |------|------------|----------|--------|-------|
 | Light | Rumble-2-Flash, 0.5B, bf16 (fp32 on CPU) | Rules: fillers, repeats, dictionary, style | About 1 GB of weights | Available |
-| Medium | Qwen3-ASR-1.7B, bf16 | A small language model that rewrites what you meant | About 4 to 5 GB | Planned |
-| High | Qwen3-ASR-1.7B, bf16 | A larger language model, longer context | 6 to 12 GB | Planned |
+| Light | Cohere Transcribe 2 Nano, 450M, bf16 (fp32 on CPU) | Rules, as above | About 0.9 GB of weights | Available |
+| Medium | Cohere Transcribe 2, 2B, bf16 (fp32 on CPU) | Rules, as above; a language model that rewrites what you meant is planned | About 4.3 GB of weights | Available |
+| High | Cohere Transcribe 2, bf16 | A larger language model, longer context | 6 to 12 GB | Planned |
 
-The Light weights are not quantized. Rumble-2-Flash understands 45 languages,
-drops fillers such as "eh", writes numbers as digits and returns nothing for
-silence instead of inventing text.
+No weights are quantized. Rumble-2-Flash understands 45 languages, drops
+fillers such as "eh", writes numbers as digits and returns nothing for silence
+instead of inventing text.
 
-Install puts about 1.8 GB on disk: PyTorch and transformers in a private
-Python environment, plus the model. It uses the same runtime and folder as the
-reading voices (Settings, Voice). Terax picks the device from the machine:
-the Apple GPU on Apple Silicon, CUDA with an NVIDIA card, otherwise the CPU.
-You can override it under Device.
+Cohere Transcribe 2 ([Cohere Labs](https://huggingface.co/CohereLabs/cohere-transcribe-2.0),
+Apache 2.0) understands 14 languages, the six app languages among them. Cohere
+reports 2.1% word errors in Spanish and 3.0% in English on FLEURS for the 2B
+model, 2.7% and 4.0% for Nano. It has no context prompt, so the dictionary
+only acts on the text after transcription (see Dictionary). Its language
+detection needs about 4 seconds of speech: set the language when you dictate
+short phrases. Dropping fillers also collapses repeated words with this model,
+so Minimal behaves like Prompt there.
+
+Installing Rumble puts about 1.8 GB on disk: PyTorch and transformers in a
+private Python environment, plus the model. Cohere needs a newer transformers,
+so it has a private environment of its own (about 745 MB) shared by both sizes:
+about 1.7 GB with Nano, 5 GB with the 2B model, 5.9 GB with both. Everything
+uses the same runtime and folder as the reading voices (Settings, Voice).
+Terax picks the device from the machine: the Apple GPU on Apple Silicon, CUDA
+with an NVIDIA card, otherwise the CPU. You can override it under Device. On a
+machine with less than 16 GB of memory, or a GPU with less than 6 GB, the
+Cohere card warns that the 2B size is tight.
 
 The engine starts with the first dictation and runs a self-test (one second of
 silence must stay silent). It stops after the idle minutes set in Settings,
@@ -77,8 +94,9 @@ Add names, products and jargon under Dictionary. Each term has:
 - **Heard as** (optional): how the transcript spells it when it gets it wrong,
   for example `piterax`.
 
-The local engine receives the written terms as context, which makes it more
-likely to hear them right. After transcription, every "heard as" form and
+Rumble receives the written terms as context, which makes it more likely to
+hear them right; Cohere Transcribe 2 takes no context, so for it the terms
+only act through the corrections below. After transcription, every "heard as" form and
 every term written with other casing or accents is replaced by the written
 form. Matching ignores case and accents and only replaces whole words. The
 engine receives the terms that fit in 2000 characters; corrections apply to

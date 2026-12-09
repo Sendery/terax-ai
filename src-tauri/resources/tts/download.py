@@ -8,13 +8,18 @@ sets them. Progress lines go to stdout as one JSON object per line.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from engines.base import (  # noqa: E402
+    COHERE_MODELS,
+    COHERE_REQUIRED_FILES,
+    COHERE_WEIGHTS,
     ISOLATOR_REVISION,
     ISOLATOR_WEIGHTS,
     MODELS,
@@ -64,8 +69,12 @@ ALLOW_PATTERNS = {
     # The offline checkpoint only; the realtime one is a separate 230 MB.
     "voice-isolator-v1": (ISOLATOR_WEIGHTS, "LICENSE", "NOTICE"),
 }
+ALLOW_PATTERNS.update({model: COHERE_REQUIRED_FILES for model in COHERE_MODELS})
 # Models fetched at one commit, so the engine finds them without the network.
 REVISIONS = {"voice-isolator-v1": ISOLATOR_REVISION}
+REVISIONS.update({model: pinned["revision"] for model, pinned in COHERE_MODELS.items()})
+# Files whose content is checked after the download, by sha256.
+CHECKSUMS = {model: {COHERE_WEIGHTS: pinned["sha256"]} for model, pinned in COHERE_MODELS.items()}
 IGNORE_PATTERNS = ("*.md", ".gitattributes")
 
 
@@ -112,18 +121,41 @@ def emit_detail(message: str) -> None:
     sys.stderr.flush()
 
 
+def sha256_of(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 24), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def verify(info, root: str) -> None:
+    """Checks the pinned files; a mismatch removes the repo from the cache so
+    nothing reports it as downloaded, and fails the download."""
+    for rel, expected in CHECKSUMS.get(info.id, {}).items():
+        emit_detail("checking {}".format(rel))
+        actual = sha256_of(os.path.join(root, rel))
+        if actual != expected:
+            repo_dir = os.path.dirname(os.path.dirname(os.path.realpath(root)))
+            if os.path.basename(repo_dir).startswith("models--"):
+                shutil.rmtree(repo_dir, ignore_errors=True)
+            raise RuntimeError("{} of {} has sha256 {}, expected {}".format(rel, info.id, actual, expected))
+
+
 def download(info) -> str:
     if info.id == "pocket-tts":
         return download_pocket()
     from huggingface_hub import snapshot_download
 
     allow = ALLOW_PATTERNS.get(info.id)
-    return snapshot_download(
+    root = snapshot_download(
         repo_id=info.repo,
         revision=REVISIONS.get(info.id),
         allow_patterns=list(allow) if allow else None,
         ignore_patterns=None if allow else list(IGNORE_PATTERNS),
     )
+    verify(info, root)
+    return root
 
 
 def main(argv=None) -> int:

@@ -1512,7 +1512,7 @@ describe("local dictation commands", () => {
 
     expect(h.getDictationStatus).toHaveBeenCalledTimes(1);
     expect(h.installDictation).toHaveBeenCalledWith({});
-    expect(h.startDictation).toHaveBeenCalledTimes(1);
+    expect(h.startDictation).toHaveBeenCalledWith({});
     expect(h.stopDictation).toHaveBeenCalledTimes(1);
     expect(h.transcribeDictation).toHaveBeenCalledWith({
       path: "/tmp/clip.wav",
@@ -1538,6 +1538,56 @@ describe("local dictation commands", () => {
     expect(
       validateCommandRequest({ id: "dictation.start", payload: { engine: "rumble" } })
         .ok,
+    ).toBe(false);
+    expect(
+      validateCommandRequest({
+        id: "dictation.start",
+        payload: { dictationModel: "cohere-transcribe-2" },
+      }),
+    ).toEqual({
+      ok: true,
+      value: { id: "dictation.start", payload: { dictationModel: "cohere-transcribe-2" } },
+    });
+    expect(
+      validateCommandRequest({
+        id: "dictation.install",
+        payload: { dictationModel: "cohere-transcribe-2-nano" },
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        id: "dictation.install",
+        payload: { dictationModel: "cohere-transcribe-2-nano" },
+      },
+    });
+    for (const payload of [
+      { dictationModel: "whisper-large" },
+      { dictationModel: "cohere-transcribe-2", withModel: false },
+      { engine: "cohere" },
+    ]) {
+      expect(validateCommandRequest({ id: "dictation.install", payload }).ok).toBe(false);
+    }
+    expect(
+      validateCommandRequest({ id: "dictation.stop", payload: { dictationModel: "rumble-2-flash" } })
+        .ok,
+    ).toBe(false);
+    expect(
+      validateCommandRequest({
+        id: "dictation.transcribe",
+        payload: { path: "/a.wav", dictationModel: "cohere-transcribe-2-nano" },
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        id: "dictation.transcribe",
+        payload: { path: "/a.wav", dictationModel: "cohere-transcribe-2-nano" },
+      },
+    });
+    expect(
+      validateCommandRequest({
+        id: "dictation.transcribe",
+        payload: { path: "/a.wav", dictationModel: "cohere" },
+      }).ok,
     ).toBe(false);
     expect(validateCommandRequest({ id: "dictation.transcribe", payload: {} }).ok).toBe(
       false,

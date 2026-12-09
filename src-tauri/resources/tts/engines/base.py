@@ -86,6 +86,51 @@ RUMBLE_REQUIRED_FILES = (
     "preprocessor_config.json",
     "processor_config.json",
 )
+
+# Cohere Transcribe 2 (Cohere Labs, Apache 2.0) in its two sizes, each pinned
+# to the commit it was verified at. `sha256` is the LFS object id of the bf16
+# weights: the download checks the file against it, and since the hub cache
+# names each blob after it, a load can confirm the file cheaply.
+COHERE_ENGINE = "cohere"
+COHERE_NANO_MODEL_ID = "cohere-transcribe-2-nano"
+COHERE_MODEL_ID = "cohere-transcribe-2"
+COHERE_MODELS = {
+    COHERE_NANO_MODEL_ID: {
+        "repo": "CohereLabs/cohere-transcribe-2.0-nano",
+        "revision": "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8",
+        "sha256": "4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14",
+    },
+    COHERE_MODEL_ID: {
+        "repo": "CohereLabs/cohere-transcribe-2.0",
+        "revision": "48365bd792a8542f8a833ee468c261106a9dc80d",
+        "sha256": "fa297096a0ca09110b7d21c89a8987ed5e8bfbd377809221dd45f0da11319e30",
+    },
+}
+COHERE_WEIGHTS = "model.safetensors"
+# What `AutoProcessor` and the model read; the alignment tokenizer is part of
+# the processor even though dictation never asks for word timestamps. The
+# fp8 scales, the benchmark images and the test clips stay out.
+COHERE_REQUIRED_FILES = (
+    COHERE_WEIGHTS,
+    "config.json",
+    "generation_config.json",
+    "processor_config.json",
+    "special_tokens_map.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "chat_template.jinja",
+    "alignment_tokenizer/tokenizer.json",
+    "alignment_tokenizer/tokenizer_config.json",
+)
+# The codes the model's prompt takes; None lets it detect the language.
+COHERE_LANGUAGES = {
+    "es-ES": "es",
+    "en-US": "en",
+    "fr-FR": "fr",
+    "de-DE": "de",
+    "it-IT": "it",
+    "pt-BR": "pt",
+}
 # Long dictation is transcribed in windows of at most this many seconds, cut at
 # the quietest stretch near the end of each window so no word is split.
 WINDOW_SECONDS = 30.0
@@ -257,6 +302,24 @@ MODELS = (
         voice_source="none",
         sample_rate=TRANSCRIPTION_SAMPLE_RATE,
         required_files=RUMBLE_REQUIRED_FILES,
+    ),
+    ModelInfo(
+        id=COHERE_NANO_MODEL_ID,
+        engine=COHERE_ENGINE,
+        repo=COHERE_MODELS[COHERE_NANO_MODEL_ID]["repo"],
+        languages=LANGUAGES,
+        voice_source="none",
+        sample_rate=TRANSCRIPTION_SAMPLE_RATE,
+        required_files=COHERE_REQUIRED_FILES,
+    ),
+    ModelInfo(
+        id=COHERE_MODEL_ID,
+        engine=COHERE_ENGINE,
+        repo=COHERE_MODELS[COHERE_MODEL_ID]["repo"],
+        languages=LANGUAGES,
+        voice_source="none",
+        sample_rate=TRANSCRIPTION_SAMPLE_RATE,
+        required_files=COHERE_REQUIRED_FILES,
     ),
     ModelInfo(
         id=ISOLATOR_MODEL_ID,

@@ -45,7 +45,7 @@ An agent can read the same information live: `app.guide` (MCP `terax_inspect gui
 | Terax AI chat: send, sessions, stop, agent and model | chat input bar, agent and model pickers | `chat.state`, `chat.send`, `chat.new`, `chat.switch`, `chat.stop`, `chat.configure` | `terax_inspect.chat_state`, `terax_chat` (new tool) | `terax_call`, `terax_run` (`chat.send`) | added |
 | Speech (TTS), voices, engines | status bar, Cmd/Ctrl+Shift+R | `tts.*` | `terax_speak`, `terax_inspect` | `terax_speak`, `terax_call` | covered |
 | Reader (panel and tab) | palette Read here, shortcuts | `reader.*`, `palette.run reader.*` | `terax_speak`, `terax_inspect` | `terax_speak`, `terax_call` | covered |
-| Dictation (local speech to text) | input bar microphone | `dictation.*` | `terax_speak`, `terax_inspect` | `terax_speak`, `terax_call` | covered (microphone capture itself stays with the user) |
+| Dictation (local speech to text) | input bar microphone, Settings > Dictation model cards | `dictation.*` (`dictationModel` picks Rumble-2-Flash or a Cohere Transcribe 2 size per call) | `terax_speak`, `terax_inspect` | `terax_speak`, `terax_call` | covered (microphone capture itself stays with the user; the Settings model choice is a preference) |
 | Themes and appearance | palette Change theme, Settings > Themes | `theme.list`, `theme.set` | `terax_inspect.list_themes`, `terax_manage_panels.set_theme` | `terax_call` | added |
 | Settings window | Cmd/Ctrl+, | `settings.open` | `terax_manage_panels.open_settings` | `terax_call` | covered (values excluded) |
 | Remote access status and paired devices | Settings > Remote | `remote.status` | `terax_inspect.remote_status` | `terax_call` | added (changes excluded) |

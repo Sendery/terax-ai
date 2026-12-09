@@ -254,11 +254,43 @@ tiers: `docs/plans/2026-11-21-local-dictation.md`.
 | Engine | Model | Languages | Weights | How it runs |
 | --- | --- | --- | --- | --- |
 | Rumble | `rumble-2-flash` (Reson8, 0.5B, Apache 2.0) | 45 detected; the six app languages can be forced | ~1.0 GB, bf16 | `mps` or `cuda` in bfloat16 (float16 on GPUs without it), `cpu` in float32 |
+| Cohere | `cohere-transcribe-2-nano` (Cohere Labs, 450M, Apache 2.0) and `cohere-transcribe-2` (2B) | 14 detected (no label returned); the six app languages can be forced | ~0.9 GB and ~4.3 GB, bf16 | `mps` or `cuda` in bfloat16 (float32 on GPUs without it: float16 zeroes the RMSNorm epsilon), `cpu` in float32 |
 
 Measured on an M4 Pro through the sidecar: 11.3 s of Spanish in 0.33 s on MPS
 and 1.05 s on the CPU; 88 s in 2.5 s on MPS (three 30 s windows); four seconds
 of silence come back empty. The process footprint is about 2.0 GB on MPS
 (weights, PyTorch and the Metal allocations) and 2.4 GB on the CPU in float32.
+
+Cohere needs `transformers==5.27.0` (the first release with `cohere_asr_v2`,
+no remote code), so it has its own venv (`requirements-cohere.txt`) and the
+Rumble pins stay at 5.24.0. Both sizes are pinned to a commit in
+`engines/base.py`; `download.py` fetches only the files the processor and the
+model read (no fp8 scales, images or test clips) and checks the weights'
+sha256, deleting the repo from the cache on a mismatch. A load reads the
+pinned snapshot offline and refuses it unless `model.safetensors` resolves to
+the blob named after that sha256. torchaudio is left out: transformers only
+needs it for word timestamps, which dictation does not request. The prompt has
+no free text, so the `X-Terax-Context` terms are ignored and `filler` picks
+the transcript mode: `clean` (fillers and repetitions dropped) unless fillers
+are wanted, then `verbatim`. `digits` has no switch; the model writes numbers
+as digits by itself. With `language=auto` the model does not report what it
+detected, so the response carries `language: null`.
+
+Measured on an 8 GB M2 through the sidecar's `Host` and engine, with the
+pinned venv, while other builds kept the machine busy (load average about 10),
+on clips spoken by macOS `say` (Mónica, Samantha):
+
+| Model | Device | Load | 14 s Spanish | 15.6 s English | 2.9 s Spanish | Memory | Word errors |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Cohere Transcribe 2 Nano | MPS bf16 | 1.7 s from memory, self-test 2.9 s | 0.56 s (25x) | 0.49 s (32x) | 0.15 s (19x) | 1.7 GB MPS, 2.7 GB peak | 0 on all four clips |
+| Cohere Transcribe 2 Nano | CPU fp32, 4 threads | self-test 1.1 s | 1.30 s (11x) | 1.16 s (13x) | 0.59 s (5x) | 2.1 GB | 0 |
+| Rumble-2-Flash | MPS bf16 | 2.2 s from memory, self-test 4.9 s | 1.20 s (12x) | 0.96 s (16x) | 0.30 s (10x) | 1.4 GB MPS, 2.2 GB peak | 0 |
+
+Nano also ran at 53x on the Spanish clip in a quieter moment. Both were exact
+on these clean synthetic clips; real microphones and accents are where the
+published FLEURS numbers (Nano 2.7% Spanish, 4.0% English) apply. The 2B model
+was not run: 4.3 GB of weights on that 8 GB machine, with under 8 GB of free
+disk, would have swapped. Rumble's CPU run swapped and is not reported.
 
 `POST /transcribe` takes a 16 kHz mono 16-bit WAV body (up to 20 MB) with
 `model`, `language` (`auto` or an app tag) and the `filler`, `verbatim` and

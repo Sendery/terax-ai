@@ -15,6 +15,7 @@ import {
   transcribePcm,
 } from "./client";
 import {
+  installActionFor,
   type SttEngineStatus,
   type SttModelStatus,
   sttNative,
@@ -59,6 +60,7 @@ export type DictationStatusReport = {
     asr: string;
     refiner: string;
     model: string | null;
+    models: string[];
   }[];
 };
 
@@ -66,6 +68,14 @@ export type DictationTranscribeRequest = {
   path: string;
   spokenLanguage?: SttLanguage;
   writingStyle?: SttMode;
+  /** Default: the model chosen in Settings, Dictation. */
+  dictationModel?: SttLocalModel;
+};
+
+export type DictationInstallRequest = {
+  withModel?: boolean;
+  /** Default: the model chosen in Settings, Dictation. */
+  dictationModel?: SttLocalModel;
 };
 
 export type DictationTranscribeReport = {
@@ -122,9 +132,19 @@ async function whileLoading<T>(run: () => Promise<T>, waitMs = LOADING_WAIT_MS):
   }
 }
 
-function reportOf(entry: SttEngineStatus, model: SttLocalModel): DictationEngineReport {
+/** The model an engine report is ready for: the active one when the engine
+ *  runs it, else whichever of the engine's models this launch loaded. */
+function reportOf(entry: SttEngineStatus, active: SttLocalModel): DictationEngineReport {
   const { token: _token, ...rest } = entry;
-  const ready = entry.running && entry.port !== null && isTranscriberWarm(entry.port, model);
+  const port = entry.port;
+  const candidates =
+    STT_MODEL_ENGINE[active] === entry.id
+      ? [active]
+      : (Object.keys(STT_MODEL_ENGINE) as SttLocalModel[]).filter(
+          (model) => STT_MODEL_ENGINE[model] === entry.id,
+        );
+  const ready =
+    entry.running && port !== null && candidates.some((model) => isTranscriberWarm(port, model));
   return { ...rest, ready };
 }
 
@@ -150,45 +170,66 @@ export async function dictationStatusCommand(): Promise<DictationStatusReport> {
       asr: tier.asr,
       refiner: tier.refiner,
       model: tier.model,
+      models: [...tier.models],
     })),
   };
 }
 
+/**
+ * Installs a dictation model. The runtime comes first when it is missing,
+ * then the model's engine and the model, all in one job; with the engine
+ * already installed only the model downloads. `jobId` is null when nothing
+ * was missing.
+ */
 export async function dictationInstallCommand(
-  engine: SttEngineId = "rumble",
-  withModel = true,
-): Promise<{ jobId: number }> {
-  // The runtime comes first when it is missing, then the engine and, unless
-  // told otherwise, its model, all in one job.
-  const jobId = await guarded(() => sttNative.installEngine(engine, withModel));
-  return { jobId };
+  request: DictationInstallRequest = {},
+): Promise<{ jobId: number | null; engine: SttEngineId; model: SttLocalModel | null }> {
+  const model = request.dictationModel ?? usePreferencesStore.getState().sttLocalModel;
+  const engine = STT_MODEL_ENGINE[model];
+  if (request.withModel === false) {
+    const jobId = await guarded(() => sttNative.installEngine(engine, false));
+    return { jobId, engine, model: null };
+  }
+  const status = await guarded(() => sttNative.status());
+  const action = installActionFor(status, model);
+  const jobId = await guarded(async () =>
+    action === "install"
+      ? sttNative.installEngine(engine, true, model)
+      : action === "download"
+        ? sttNative.downloadModel(model)
+        : null,
+  );
+  return { jobId, engine, model };
 }
 
 /**
  * Fire and forget, like `tts.start`: loading the model outlasts the bridge's
  * timeout, so the caller polls `dictation.status` until the engine is ready.
  */
-export function dictationStartCommand(engine: SttEngineId = "rumble"): {
+export function dictationStartCommand(model?: SttLocalModel): {
   engine: SttEngineId;
+  model: SttLocalModel;
   starting: true;
 } {
   const { sttDevice, sttLocalModel } = usePreferencesStore.getState();
+  const chosen = model ?? sttLocalModel;
   // Starts the sidecar when needed, loads the model and runs the self-test;
   // the engine reports ready once that is done.
-  void resolveTranscriber(sttLocalModel, sttDevice).catch((error) =>
+  void resolveTranscriber(chosen, sttDevice).catch((error) =>
     console.warn("dictation.start", messageOf(error)),
   );
-  return { engine, starting: true };
+  return { engine: STT_MODEL_ENGINE[chosen], model: chosen, starting: true };
 }
 
-export async function dictationStopCommand(
-  engine: SttEngineId = "rumble",
-): Promise<{ stopped: SttEngineId[] }> {
+/** Stops every running dictation engine. */
+export async function dictationStopCommand(): Promise<{ stopped: SttEngineId[] }> {
   const status = await guarded(() => sttNative.status());
-  if (!transcriberStatusOf(status, engine)?.running) return { stopped: [] };
-  await guarded(() => sttNative.stop(engine));
-  forgetWarmTranscribers();
-  return { stopped: [engine] };
+  const running = STT_ENGINES.filter((engine) => transcriberStatusOf(status, engine)?.running);
+  for (const engine of running) {
+    await guarded(() => sttNative.stop(engine));
+  }
+  if (running.length > 0) forgetWarmTranscribers();
+  return { stopped: running };
 }
 
 /** Mono 16 kHz samples of any audio the webview can decode. */
@@ -212,19 +253,23 @@ export async function dictationTranscribeCommand(
 ): Promise<DictationTranscribeReport> {
   return guarded(async () => {
     const prefs = usePreferencesStore.getState();
-    const model = prefs.sttLocalModel;
+    const model = request.dictationModel ?? prefs.sttLocalModel;
     const engine = STT_MODEL_ENGINE[model];
     const status = await sttNative.status();
     const entry = transcriberStatusOf(status, engine);
     if (!entry?.installed) {
-      throw new Error("The dictation engine is not installed. Run dictation.install first.");
+      throw new Error(
+        `The ${engine} dictation engine is not installed. Run dictation.install with dictationModel ${model} first.`,
+      );
     }
     if (!transcriberModelStatusOf(status, model)?.downloaded) {
-      throw new Error(`The ${model} model is not downloaded. Run dictation.install first.`);
+      throw new Error(
+        `The ${model} model is not downloaded. Run dictation.install with dictationModel ${model} first.`,
+      );
     }
     if (!entry.running || entry.port === null || !entry.token) {
       throw new Error(
-        "The dictation engine is not running. Run dictation.start and poll dictation.status until the engine is ready.",
+        `The ${engine} dictation engine is not running. Run dictation.start and poll dictation.status until the engine is ready.`,
       );
     }
     const bytes = await invoke<ArrayBuffer>("stt_read_audio_file", { path: request.path });

@@ -11,7 +11,11 @@ import {
  * imports so the store can use the coercers without a cycle.
  */
 
-export const STT_LOCAL_MODELS = ["rumble-2-flash"] as const;
+export const STT_LOCAL_MODELS = [
+  "rumble-2-flash",
+  "cohere-transcribe-2-nano",
+  "cohere-transcribe-2",
+] as const;
 export type SttLocalModel = (typeof STT_LOCAL_MODELS)[number];
 export const DEFAULT_STT_LOCAL_MODEL: SttLocalModel = "rumble-2-flash";
 
