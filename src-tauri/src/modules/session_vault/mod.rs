@@ -259,10 +259,8 @@ fn request_flush(app: &AppHandle, reason: &str, timeout: Duration) -> FlushRecor
         }
         Err(_) => 0,
     };
-    let sent = match app.get_webview_window("main") {
-        Some(main) => main.emit(FLUSH_EVENT, serde_json::json!({ "id": id, "reason": reason })).is_ok(),
-        None => false,
-    };
+    let sent = app.get_webview_window("main").is_some()
+        && app.emit_to("main", FLUSH_EVENT, serde_json::json!({ "id": id, "reason": reason })).is_ok();
     let mut record = FlushRecord {
         reason: reason.to_string(),
         at: now_ms(),
@@ -352,11 +350,11 @@ pub fn on_run_event(app: &AppHandle, event: &tauri::RunEvent) {
             // Older builds read the legacy spaces store; bring it up to date.
             let Some(state) = app.try_state::<SessionVaultState>() else { return };
             let Ok(vault) = vault(app) else { return };
-            if let Ok(mut kinds) = state.kinds.lock() {
-                if let Some(spaces) = kinds.get_mut(&Kind::Spaces) {
-                    if let Err(err) = vault.write_legacy_mirror(spaces) {
-                        log::warn!("session vault: the legacy spaces mirror was not written: {err}");
-                    }
+            let kinds = state.kinds.clone();
+            let Ok(mut kinds) = kinds.lock() else { return };
+            if let Some(spaces) = kinds.get_mut(&Kind::Spaces) {
+                if let Err(err) = vault.write_legacy_mirror(spaces) {
+                    log::warn!("session vault: the legacy spaces mirror was not written: {err}");
                 }
             }
         }
