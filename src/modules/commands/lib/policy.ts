@@ -167,6 +167,8 @@ export const COMMAND_POLICY: Record<CommandId, CommandPolicy> = {
   "chat.switch": "act",
   "chat.stop": "act",
   "chat.configure": "act",
+  // Writes frames only to Terax's private cache, like sketch.export.
+  "media.inspect": "read",
   "session.status": "read",
   "session.save": "act",
   "app.quit": "approve",

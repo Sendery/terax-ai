@@ -251,6 +251,7 @@ sending committed changes to the upstream remote.
 | `chat.new`, `chat.stop` | `terax_chat` | `new_chat`, `stop_chat` | none |
 | `chat.switch` | `terax_chat` | `switch_chat` | `sessionId` |
 | `chat.configure` | `terax_chat` | `configure_chat` | `agentId` and/or `modelId` |
+| `media.inspect` | `terax_inspect` | `inspect_media` | `path` (absolute video or audio file), optional `frames` (1 to 16, default 6), `inline` |
 | `session.status` | `terax_inspect` | `session_status` | none |
 | `session.save` | `terax_manage_tabs` | `save_session` | none |
 | `app.quit` | `terax_manage_tabs` | `quit_app` | optional `relaunch` |

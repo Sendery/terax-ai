@@ -56,6 +56,7 @@ import type { GraphTab, SketchTab, Tab } from "@/modules/tabs";
 import { labelFor } from "@/modules/tabs/lib/tabLabel";
 import { listBuiltinThemes } from "@/modules/theme";
 import { listCustomThemes } from "@/modules/theme/customThemes";
+import { inspectMedia } from "@/modules/media";
 import type {
   AppCommandHandlers,
   AppCommandPayloads,
@@ -649,5 +650,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
     "chat.stop": () => chat()["remote.chat.stop"]({}),
     "chat.configure": ({ agentId, modelId }) =>
       chat()["remote.chat.configure"]({ agentId, modelId }),
+
+    "media.inspect": (payload) => inspectMedia(payload),
   };
 }

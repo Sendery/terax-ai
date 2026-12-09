@@ -313,6 +313,7 @@ fn is_allowed_command(command: &str) -> bool {
             | "chat.switch"
             | "chat.stop"
             | "chat.configure"
+            | "media.inspect"
             | "session.status"
             | "session.save"
             | "app.quit"

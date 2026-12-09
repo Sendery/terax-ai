@@ -523,7 +523,8 @@ const COMMAND_SCHEMAS: Record<CommandId, CommandSchema> = {
   },
   "tab.openFile": {
     id: "tab.openFile",
-    description: "Open a file in an editor tab.",
+    description:
+      "Open a file in an editor tab. Video, audio, images and PDF open in a viewer the user can play; media.inspect lets an agent see a video's frames.",
     params: [
       {
         name: "path",
