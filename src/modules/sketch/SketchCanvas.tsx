@@ -42,6 +42,7 @@ import {
   saveScene,
   sceneToStore,
 } from "@/modules/sketch/lib/store";
+import SketchRecorder from "@/modules/sketch/recording/SketchRecorder";
 import {
   CaptureUpdateAction,
   Excalidraw,
@@ -263,6 +264,8 @@ export default function SketchCanvas({
     };
   }, [flush]);
 
+  const getApi = useCallback(() => api.current, []);
+
   const diagram = useCallback(() => {
     const elements = (api.current?.getSceneElements() ??
       []) as readonly SketchElement[];
@@ -457,6 +460,12 @@ export default function SketchCanvas({
           <MainMenu.DefaultItems.Help />
         </MainMenu>
       </Excalidraw>
+      <SketchRecorder
+        sketchId={sketchId}
+        title={title}
+        getApi={getApi}
+        onMessage={onMessage}
+      />
       <ImportDialog
         open={importOpen}
         onOpenChange={setImportOpen}

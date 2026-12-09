@@ -19,6 +19,7 @@ import { currentWorkspaceEnv } from "@/modules/workspace";
 import { toast } from "sonner";
 import { chatAttachmentMime, cliAcceptsImages, IMAGE_TYPES, MAX_IMAGE_BYTES, readChatAttachment, type FileAttachment } from "@/modules/ai/lib/attachments";
 import { CLI_PROVIDERS, getModel } from "@/modules/ai/config";
+import { receiveChatFiles } from "@/modules/ai/lib/chatOutbox";
 import { readTerminalClipboard } from "@/modules/terminal/lib/terminalClipboard";
 
 export type { FileAttachment } from "@/modules/ai/lib/attachments";
@@ -164,6 +165,8 @@ export function AiComposerProvider({ children, registerAttachment }: ProviderPro
       if (--pendingFiles.current === 0) setReadingFiles(false);
     }
   }, []);
+
+  useEffect(() => receiveChatFiles((list) => void addFiles(list)), [addFiles]);
 
   const pasteFromClipboard = useCallback(async () => {
     try {
