@@ -1,0 +1,234 @@
+/*
+ * Settings of the Terax companion. Data and actions come from the Android shell through
+ * window.TeraxSettings; state updates arrive through window.teraxSettingsEvent. Without the
+ * shell (a desktop browser) it renders sample data so the page can be worked on directly.
+ */
+(function () {
+  "use strict";
+
+  var bridge = window.TeraxSettings || null;
+  var ui = window.TeraxUi;
+  var THEMES = ui.THEMES;
+  var esc = ui.esc;
+  var ACCENTS = ["#3b82f6", "#6366f1", "#a855f7", "#ec4899", "#f97316", "#22c55e", "#14b8a6"];
+
+  function $(id) { return document.getElementById(id); }
+
+  var state = null;
+
+  function readState() {
+    if (!bridge) return sampleState();
+    try {
+      return JSON.parse(bridge.state());
+    } catch (e) {
+      return state || { appVersion: "", desktops: [], update: { state: "idle" }, appearance: ui.defaultAppearance() };
+    }
+  }
+
+  function call(method) {
+    if (!bridge || typeof bridge[method] !== "function") return;
+    var args = Array.prototype.slice.call(arguments, 1);
+    try {
+      bridge[method].apply(bridge, args);
+    } catch (e) {
+      /* The shell rejected the call; the next state event shows the truth. */
+    }
+  }
+
+  window.teraxSettingsEvent = function (event) {
+    if (!event || event.type !== "state" || !event.state) return;
+    state = event.state;
+    render();
+  };
+
+  /** Back closes Settings: there is nothing layered on top of it. */
+  window.teraxBack = function () { return false; };
+
+  function render() {
+    if (!state) return;
+    ui.applyAppearance(appearance());
+    renderAbout();
+    renderAppearance();
+  }
+
+  /* ------------------------------------------------------------------- about */
+
+  function updateText(u) {
+    switch (u && u.state) {
+      case "checking": return "Checking GitHub for a newer Pi-Terax Companion...";
+      case "available": return "Pi-Terax Companion " + esc(u.version) + " is available" + (u.prerelease ? " (pre-release)" : "") + ".";
+      case "current": return "This is the latest version" + (u.version ? " (newest published: " + esc(u.version) + ")" : "") + ".";
+      case "none": return "No release carries a companion APK yet.";
+      case "failed": return "The check failed: " + esc(u.message || "unknown error") + ".";
+      default: return "";
+    }
+  }
+
+  function desktopRow(d) {
+    var u = d.update;
+    var meta = d.version ? "Pi-Terax " + esc(d.version) : "Version not known yet";
+    if (d.lastSeenMs) meta += " · seen " + esc(ui.timeLabel(d.lastSeenMs));
+    var note = "";
+    if (u && u.side === "companion") {
+      note = '<span class="row-note' + (u.required ? " err" : "") + '">' +
+        (u.required ? "This app must update to talk to it" : "This app is older than this desktop") + "</span>" +
+        '<button type="button" class="chip-btn" data-desktop-update="' + esc(d.id) + '"><span>' +
+        ui.icon("download", 16) + "</span>Install " + esc(u.version) + "</button>";
+    } else if (u && u.side === "desktop") {
+      note = '<span class="row-note' + (u.required ? " err" : "") + '">Update Pi-Terax on this desktop</span>';
+    }
+    return '<div class="list-row column"><div class="list-line"><b>' + esc(d.name || "Terax desktop") + '</b><span class="muted mono">' +
+      meta + "</span></div>" + (note ? '<div class="row-actions">' + note + "</div>" : "") + "</div>";
+  }
+
+  function renderAbout() {
+    $("app-version").textContent = state.appVersion || "unknown";
+    var u = state.update || { state: "idle" };
+    var text = updateText(u);
+    $("update-row").hidden = !text;
+    $("update-text").innerHTML = text;
+    $("check-update").disabled = u.state === "checking";
+    var available = u.state === "available";
+    $("install-update").hidden = !available;
+    if (available) $("install-label").textContent = "Download and install " + u.version;
+    var desktops = state.desktops || [];
+    $("desktop-versions").hidden = desktops.length === 0;
+    $("desktop-versions").innerHTML = desktops.map(desktopRow).join("");
+  }
+
+  /* -------------------------------------------------------------- appearance */
+
+  function appearance() {
+    return state.appearance || ui.defaultAppearance();
+  }
+
+  function saveAppearance(patch) {
+    var next = Object.assign({}, appearance(), patch);
+    state.appearance = next;
+    var payload = Object.assign({}, next);
+    delete payload.systemDark;
+    call("saveAppearance", JSON.stringify(payload));
+    render();
+  }
+
+  function fillSelect(select, fonts, current) {
+    if (select.options.length !== fonts.length) {
+      select.innerHTML = fonts.map(function (f) { return '<option value="' + esc(f) + '">' + esc(f) + "</option>"; }).join("");
+    }
+    select.value = current;
+  }
+
+  function renderAppearance() {
+    var a = appearance();
+    document.querySelectorAll("#mode [data-mode]").forEach(function (b) {
+      b.setAttribute("aria-checked", String(b.getAttribute("data-mode") === a.mode));
+    });
+    document.querySelector('[data-toggle="followDesktop"]').setAttribute("aria-checked", String(!!a.followDesktop));
+
+    var ids = state.themes && state.themes.length ? state.themes : Object.keys(THEMES);
+    $("theme-label").textContent = (a.followDesktop ? "Theme here and for desktops that do not send theirs · " : "Fixed theme · ") + ui.themeName(a.theme);
+    $("themes").innerHTML = ids.filter(function (id) { return THEMES[id]; }).map(function (id) {
+      var p = THEMES[id];
+      return '<button type="button" class="theme" aria-label="' + esc(ui.themeName(id)) + '" aria-pressed="' + (id === a.theme) +
+        '" data-theme="' + esc(id) + '" style="background:' + p[0] + ";border-color:" + p[4] + '40">' +
+        '<span class="dots"><i style="background:' + p[5] + '"></i><i style="background:' + p[6] + '"></i><i style="background:' + p[7] + '"></i></span>' +
+        '<span class="name" style="color:' + p[3] + '">' + esc(ui.themeName(id)) + "</span></button>";
+    }).join("");
+
+    var themeAccent = (THEMES[ui.resolveTheme(a)] || THEMES["tokyo-night"])[5];
+    $("accent-label").textContent = "Accent colour · " + (a.accent ? a.accent : "from the theme");
+    $("accents").innerHTML = '<button type="button" class="swatch" role="radio" aria-checked="' + !a.accent +
+      '" aria-label="Theme accent" data-accent="" style="background:' + themeAccent + '"></button>' +
+      ACCENTS.map(function (c) {
+        return '<button type="button" class="swatch" role="radio" aria-checked="' + (a.accent === c) + '" aria-label="Accent ' + c +
+          '" data-accent="' + c + '" style="background:' + c + '"></button>';
+      }).join("");
+
+    fillSelect($("ui-font"), state.uiFonts || ["Inter"], a.uiFont);
+    fillSelect($("mono-font"), state.monoFonts || ["JetBrains Mono"], a.monoFont);
+    $("ui-font").style.fontFamily = "'" + a.uiFont + "', system-ui, sans-serif";
+    var percent = Math.round((a.textScale || 1) * 100);
+    $("scale").value = String(percent);
+    $("scale-value").textContent = percent + " %";
+  }
+
+  function bindAppearance() {
+    $("mode").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-mode]");
+      if (b) saveAppearance({ mode: b.getAttribute("data-mode") });
+    });
+    var follow = document.querySelector('[data-toggle="followDesktop"]');
+    follow.addEventListener("click", function () { saveAppearance({ followDesktop: !appearance().followDesktop }); });
+    follow.addEventListener("keydown", function (e) {
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); saveAppearance({ followDesktop: !appearance().followDesktop }); }
+    });
+    $("themes").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-theme]");
+      if (!b) return;
+      var id = b.getAttribute("data-theme");
+      // Picking a light theme in dark mode (or the reverse) also switches the mode.
+      var light = /-light$/.test(id);
+      var patch = { theme: id };
+      if (light !== ui.isLight(appearance())) patch.mode = light ? "light" : "dark";
+      saveAppearance(patch);
+    });
+    $("accents").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-accent]");
+      if (b) saveAppearance({ accent: b.getAttribute("data-accent") || null });
+    });
+    $("ui-font").addEventListener("change", function (e) { saveAppearance({ uiFont: e.target.value }); });
+    $("mono-font").addEventListener("change", function (e) { saveAppearance({ monoFont: e.target.value }); });
+    $("scale").addEventListener("input", function (e) {
+      var percent = Number(e.target.value);
+      $("scale-value").textContent = percent + " %";
+      document.documentElement.style.fontSize = Math.round(16 * percent) / 100 + "px";
+    });
+    $("scale").addEventListener("change", function (e) { saveAppearance({ textScale: Number(e.target.value) / 100 }); });
+  }
+
+  /* ------------------------------------------------------------------ wiring */
+
+  function bindActions() {
+    document.body.addEventListener("click", function (e) {
+      var target = e.target.closest("[data-action]");
+      if (target && target.getAttribute("data-action") === "close") {
+        call("close");
+        return;
+      }
+      var desktop = e.target.closest("[data-desktop-update]");
+      if (desktop) call("installDesktopVersion", desktop.getAttribute("data-desktop-update"));
+    });
+    $("check-update").addEventListener("click", function () {
+      call("checkUpdate");
+      if (!bridge) { state.update = { state: "checking" }; render(); }
+    });
+    $("install-update").addEventListener("click", function () { call("installUpdate"); });
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) { state = readState(); render(); }
+    });
+  }
+
+  /* --------------------------------------------------- sample data (browser) */
+
+  function sampleState() {
+    var now = Date.now();
+    return {
+      appVersion: "0.9.0-dev.38",
+      update: { state: "available", version: "0.9.0-dev.39", prerelease: true },
+      desktops: [
+        { id: "a", name: "Mac Studio", version: "0.9.0-dev.40", lastSeenMs: now, update: { side: "companion", required: false, version: "0.9.0-dev.40" } },
+        { id: "b", name: "MacBook M2", version: "0.9.0-dev.37", lastSeenMs: now - 3600e3, update: { side: "desktop", required: false, version: "0.9.0-dev.37" } }
+      ],
+      appearance: ui.defaultAppearance(),
+      themes: Object.keys(THEMES),
+      uiFonts: ["Inter", "IBM Plex Sans", "Space Grotesk", "DM Sans", "Manrope", "Source Sans 3"],
+      monoFonts: ["JetBrains Mono", "IBM Plex Mono", "Fira Code", "Source Code Pro", "Roboto Mono", "Ubuntu Mono"]
+    };
+  }
+
+  ui.fillIcons();
+  bindAppearance();
+  bindActions();
+  state = readState();
+  render();
+})();

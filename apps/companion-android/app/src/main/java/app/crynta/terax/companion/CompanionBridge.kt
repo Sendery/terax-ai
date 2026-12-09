@@ -17,6 +17,7 @@ class CompanionBridge(private val host: Host) {
         fun readerPlay(request: ReaderRequest, json: String)
         fun readerControl(op: String)
         fun openHome()
+        fun openSettings()
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -47,5 +48,10 @@ class CompanionBridge(private val host: Host) {
     @JavascriptInterface
     fun openHome() {
         main.post { host.openHome() }
+    }
+
+    @JavascriptInterface
+    fun openSettings() {
+        main.post { host.openSettings() }
     }
 }

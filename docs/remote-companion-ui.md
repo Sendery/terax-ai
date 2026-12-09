@@ -8,7 +8,8 @@ its behaviour; this file records how the pieces talk to each other.
 
 | Screen | Drawn by |
 | --- | --- |
-| Conexiones, Personalizar conexión, Apariencia | Android app, local page `assets/home/` |
+| Conexiones, Personalizar conexión | Android app, local page `assets/home/index.html` |
+| Settings (version and updates, appearance) | Android app, local page `assets/home/settings.html` (`SettingsActivity`), opened from the gear on Conexiones and from the gear in a desktop's Flow and Tabs headers |
 | Everything inside one desktop (Pi-Terax, Flow, Pestañas, terminals, Reader) | `remote.html`, served by that desktop |
 | Reader with the screen off | Android foreground service (MediaSession) |
 
@@ -39,6 +40,7 @@ method is optional for the page, which must keep working in a plain browser.
 | `readerPlay(json)` | Hands a reading to the native player: `{docId, title, voiceKey, speed, start, segments: [{index, key, text}]}`. URLs are built by the shell from its forward port and token. |
 | `readerControl(op)` | `"pause"`, `"resume"`, `"next"`, `"previous"`, `"stop"`, `"speed:<percent>"`, or `"forget:<docId>"` (the reading was deleted: stop it if it is the one playing) |
 | `openHome()` | Back to the connections screen |
+| `openSettings()` | Opens the app's Settings over the desktop page; back returns to the page, which re-reads `appearance()` |
 | `appVersion(): string` | The companion's own version (`BuildConfig.VERSION_NAME`), for example `0.9.0-dev.33` |
 
 The shell calls back into the page with
@@ -79,3 +81,10 @@ when the desktop opens, both linking to the APK of the desktop's version on its
 release, opened in the browser (no in-app installer, so no
 `REQUEST_INSTALL_PACKAGES`). A desktop older than the companion shows
 **Update Pi-Terax on <desktop>** on the card and as a short note.
+
+Settings shows the companion's version and each paired desktop's last reported
+version with the same offers, and **Check for updates** asks GitHub's releases
+API for the newest release (pre-releases included) that carries a
+`Pi-Terax-Companion_<version>.apk` on this repository's download path. When it
+is newer than the app, **Download and install** opens that asset in the
+browser, which hands it to Android's installer, as the card does.

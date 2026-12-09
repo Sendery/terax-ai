@@ -172,10 +172,7 @@ class MainActivity : Activity(), Pairing.Listener, HomeBridge.Host {
             .show()
     }
 
-    override fun saveAppearance(appearance: Appearance) {
-        home.saveAppearance(appearance)
-        pushState()
-    }
+    override fun openSettings() = SettingsActivity.open(this)
 
     // ----- Pairing.Listener -----
 

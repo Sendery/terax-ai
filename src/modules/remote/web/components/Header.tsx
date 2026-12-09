@@ -162,7 +162,18 @@ export function DesktopHeader({ actions }: { actions?: ReactNode }) {
           ? { label: "Back to connections", run: shell.goHome }
           : null
       }
-      actions={actions}
+      actions={
+        <>
+          {actions}
+          {shell.openSettings ? (
+            <IconButton
+              icon="settings"
+              label="Phone app settings"
+              onClick={shell.openSettings}
+            />
+          ) : null}
+        </>
+      }
     />
   );
 }

@@ -222,6 +222,9 @@ function DesktopShell({
       closeTerminal: (leafId) => dispatch({ type: "close", leafId }),
       openReader: (docId) => setReader({ docId: docId ?? null }),
       goHome: companion.canGoHome() ? () => companion.openHome() : null,
+      openSettings: companion.canOpenSettings()
+        ? () => companion.openSettings()
+        : null,
     };
   }, [
     api,

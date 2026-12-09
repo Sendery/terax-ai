@@ -91,8 +91,8 @@ class HomeBridge(private val host: Host) {
         fun saveLook(id: String, look: DesktopLook)
         fun saveOrder(ids: List<String>)
         fun removeDesktop(id: String)
-        fun saveAppearance(appearance: Appearance)
         fun updateCompanion(id: String)
+        fun openSettings()
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -147,9 +147,8 @@ class HomeBridge(private val host: Host) {
     }
 
     @JavascriptInterface
-    fun saveAppearance(json: String?) {
-        val appearance = Appearance.fromJson(parse(json) ?: return)
-        main.post { host.saveAppearance(appearance) }
+    fun openSettings() {
+        main.post { host.openSettings() }
     }
 
     private fun parse(json: String?): JSONObject? = try {

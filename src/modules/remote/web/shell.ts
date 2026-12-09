@@ -25,6 +25,8 @@ export type Shell = {
   closeTerminal: (leafId: number) => void;
   openReader: (docId?: string) => void;
   goHome: (() => void) | null;
+  /** The companion app's Settings, when the page runs inside it. */
+  openSettings: (() => void) | null;
 };
 
 export const ShellContext = createContext<Shell | null>(null);

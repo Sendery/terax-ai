@@ -96,6 +96,8 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
         resumed = true
         webView?.onResume()
         ReaderEvents.attach(desktop.id, readerListener)
+        // Settings may have changed the appearance while this page was hidden.
+        webView?.evaluateJavascript("window.teraxAppearanceChanged && window.teraxAppearanceChanged()", null)
         if (state == State.CONNECTED && !pool.isAlive(desktop.id)) {
             connect(restart = false)
         } else if (state == State.CONNECTED) {
@@ -209,6 +211,8 @@ class DesktopActivity : Activity(), CompanionBridge.Host {
         )
         finish()
     }
+
+    override fun openSettings() = SettingsActivity.open(this)
 
     // ----- Connection -----
 

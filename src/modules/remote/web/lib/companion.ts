@@ -47,6 +47,7 @@ type Bridge = {
   readerPlay?: (json: string) => void;
   readerControl?: (op: string) => void;
   openHome?: () => void;
+  openSettings?: () => void;
 };
 
 type CompanionWindow = Window & {
@@ -132,6 +133,11 @@ export const companion = {
   canGoHome: (): boolean => typeof bridge()?.openHome === "function",
   openHome: (): void => {
     call((b) => b.openHome?.());
+  },
+  canOpenSettings: (): boolean => typeof bridge()?.openSettings === "function",
+  /** The shell's Settings: app version and updates, voice, appearance. */
+  openSettings: (): void => {
+    call((b) => b.openSettings?.());
   },
   hasNativeReader: (): boolean => typeof bridge()?.readerPlay === "function",
   readerPlay: (request: ReaderPlayRequest): void => {
