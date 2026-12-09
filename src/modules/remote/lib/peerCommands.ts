@@ -184,7 +184,8 @@ export function createPeerHandlers(deps: PeerCommandDeps): RemoteHandlers {
       return forward("tab.rename", { tabId, title: body.title });
     },
 
-    // A new, empty drawing: a title at most, never a source to draw.
+    // A new, empty drawing: a title at most, never a source to draw. It opens
+    // as its own tab, since the phone shows one tab and opens it right away.
     "sketch.open": (payload) => {
       const body = payloadObject(payload);
       only(body, ["title"]);
@@ -198,7 +199,9 @@ export function createPeerHandlers(deps: PeerCommandDeps): RemoteHandlers {
         invalid(`title must be 1 to ${TITLE_MAX_CHARS} characters`);
       return forward(
         "sketch.open",
-        title !== undefined ? { title: title.trim() } : {},
+        title !== undefined
+          ? { title: title.trim(), open: "tab" }
+          : { open: "tab" },
       );
     },
 

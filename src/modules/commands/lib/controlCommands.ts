@@ -648,7 +648,7 @@ const CONTROL_SPECS: Record<ControlCommandId, ControlSpec> = {
         type: "integer",
         required: false,
         description:
-          "Set by terax-read: the terminal that ran it, so the panel opens under that terminal's tab while it is open. Ignored when tabId is given or that terminal is gone.",
+          "Set by terax-read, the MCP server and the Pi extension from TERAX_PTY_ID: the terminal the call comes from, so the panel opens under that terminal's tab while it is open. Ignored when tabId is given or that terminal is gone.",
         min: 0,
       },
     ],

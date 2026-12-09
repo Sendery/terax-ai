@@ -31,6 +31,7 @@ import type {
   AgentSessionRestorePolicy,
   ThemePref,
 } from "@/modules/settings/store";
+import type { OpenLayout } from "@/modules/tabs/lib/openBeside";
 import {
   TERMINAL_FONT_SIZES,
   TERMINAL_SCROLLBACK_PRESETS,
@@ -40,6 +41,7 @@ import {
   setEditorAutoSave,
   setEditorAutoSaveDelay,
   setExplorerGitDecorations,
+  setOpenViewLayout,
   setRestoreAgentSessions,
   setRestoreWindowState,
   setShowHidden,
@@ -122,6 +124,7 @@ export function GeneralSection() {
   const restoreAgentSessions = usePreferencesStore(
     (s) => s.restoreAgentSessions,
   );
+  const openViewLayout = usePreferencesStore((s) => s.openViewLayout);
   const [waker, setWaker] = useState<WakerStatus>(WAKER_UNAVAILABLE);
   const [wakerBusy, setWakerBusy] = useState(false);
 
@@ -476,6 +479,30 @@ export function GeneralSection() {
               </SelectItem>
               <SelectItem value="never" className="text-[12px]">
                 Never
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </SettingRow>
+        <SettingRow
+          title="Media and diagrams from agents"
+          description="Where a video, audio file, diagram or drawing opens when an agent shows it to you without saying where. Beside puts it next to the agent's tab (or the tab on screen); Ask opens a tab and offers to move it beside."
+        >
+          <Select
+            value={openViewLayout}
+            onValueChange={(v) => void setOpenViewLayout(v as OpenLayout)}
+          >
+            <SelectTrigger size="sm" className="h-8 w-36 text-[12px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="beside" className="text-[12px]">
+                Beside
+              </SelectItem>
+              <SelectItem value="tab" className="text-[12px]">
+                New tab
+              </SelectItem>
+              <SelectItem value="ask" className="text-[12px]">
+                Ask
               </SelectItem>
             </SelectContent>
           </Select>

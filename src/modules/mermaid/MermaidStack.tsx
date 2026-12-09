@@ -4,6 +4,7 @@ import { resolveViewMode, type ViewMode } from "@/modules/renderable/viewMode";
 import { useEditorThemeExt } from "@/modules/editor/lib/useEditorThemeExt";
 import { MermaidPreview } from "@/modules/graphx/MermaidPreview";
 import type { MermaidTab } from "@/modules/tabs";
+import { LinkedTabPane, useLinkedTabs } from "@/modules/tabs/LinkedTabPane";
 import { useTheme } from "@/modules/theme";
 import CodeMirror from "@uiw/react-codemirror";
 import {
@@ -295,26 +296,24 @@ export function MermaidStack({
   onSourceChange,
   onVisualLayoutChange,
 }: MermaidStackProps) {
-  const mermaids = selectMountedMermaidTabs(tabs, activeId);
+  const link = useLinkedTabs()?.link;
+  const beside =
+    link && (link.leftId === activeId ? link.rightId : link.rightId === activeId ? link.leftId : undefined);
+  const mermaids = selectMountedMermaidTabs(tabs, activeId, beside);
   if (mermaids.length === 0) return null;
   return (
-    <>
+    <div className="relative h-full w-full">
       {mermaids.map((tab) => (
-        <div
-          key={tab.id}
-          className="h-full"
-          data-capture-target="pane"
-          data-capture-tab-id={tab.id}
-        >
+        <LinkedTabPane key={tab.id} tabId={tab.id} active={tab.id === activeId}>
           <MermaidPane
-            active={tab.id === activeId}
+            active
             onSetView={onSetView}
             tab={tab}
             onSourceChange={onSourceChange}
             onVisualLayoutChange={onVisualLayoutChange}
           />
-        </div>
+        </LinkedTabPane>
       ))}
-    </>
+    </div>
   );
 }

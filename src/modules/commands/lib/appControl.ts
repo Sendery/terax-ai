@@ -53,6 +53,11 @@ import {
 } from "@/modules/sketch/recording/lib/files";
 import { readTexts } from "@/modules/sketch/recording/lib/load";
 import type { GraphTab, SketchTab, Tab } from "@/modules/tabs";
+import type {
+  OpenedView,
+  OpenPlacement,
+  ViewPlacer,
+} from "@/modules/tabs/lib/openBeside";
 import { labelFor } from "@/modules/tabs/lib/tabLabel";
 import { listBuiltinThemes } from "@/modules/theme";
 import { listCustomThemes } from "@/modules/theme/customThemes";
@@ -63,6 +68,7 @@ import type {
   SketchExportArgs,
 } from "./appCommands";
 import { buildGuide } from "./guide";
+import type { OpenPlacementArgs } from "./registry";
 import {
   type BindingLookup,
   listPaletteEntries,
@@ -84,12 +90,15 @@ export type AppHost = {
   focusTab: (tabId: number) => void;
   openSketchTab: (input: { sketchId: string; title?: string }) => number;
   openMermaid: (source: string, title: string) => number;
-  /** Opens or focuses a GraphX tab and brings it to the front. */
+  /** Where a view opens: decide before opening it, show it once open. */
+  placeView: (view: OpenedView, args: OpenPlacementArgs) => ViewPlacer;
+  /** Opens or focuses a GraphX tab and shows it in its tab or docked beside. */
   openGraph: (
     source: string,
     graphId?: string,
     origin?: GraphOrigin,
-  ) => { tab: GraphTab; created: boolean };
+    args?: OpenPlacementArgs,
+  ) => { tab: GraphTab; created: boolean; display: OpenPlacement };
   updateGraph: (
     graphId: string,
     documentId: string,
@@ -290,7 +299,8 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
       return { ...base, format, source };
     },
 
-    "sketch.open": async ({ title, source }) => {
+    "sketch.open": async ({ title, source, open, callerPtyId }) => {
+      const placer = host.placeView("diagram", { open, callerPtyId });
       const sketchId = newSketchId();
       let shapes = 0;
       let warnings: string[] = [];
@@ -320,6 +330,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
         shapes,
         ...(layout ? { layout } : {}),
         ...(warnings.length ? { warnings } : {}),
+        display: placer.show(tabId, title ?? "Drawing"),
       };
     },
 
@@ -477,28 +488,34 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
       return recordingDetail(entry, texts);
     },
 
-    "graphx.convert": async ({ format, text, title, graphId }) => {
-      const open = host
+    "graphx.convert": async ({ format, text, title, graphId, open, callerPtyId }) => {
+      const existing = host
         .tabs()
         .find(
           (t): t is GraphTab => t.kind === "graphx" && t.graphId === graphId,
         );
-      if (open) {
-        host.focusTab(open.id);
+      if (existing) {
+        const shown = host.openGraph(existing.source, existing.graphId, undefined, {
+          open,
+          callerPtyId,
+        });
         return {
-          tabId: open.id,
-          graphId: open.graphId,
-          documentId: open.documentId,
-          revision: open.revision,
+          tabId: existing.id,
+          graphId: existing.graphId,
+          documentId: existing.documentId,
+          revision: existing.revision,
           created: false,
           note: "That graphId is already open and was left as it is; use graphx.applyText to replace it.",
+          display: shown.display,
         };
       }
       const result = await convertText(format, text, title);
-      const { tab, created } = host.openGraph(result.source, graphId, {
-        format,
-        text,
-      });
+      const { tab, created, display } = host.openGraph(
+        result.source,
+        graphId,
+        { format, text },
+        { open, callerPtyId },
+      );
       return {
         tabId: tab.id,
         graphId: tab.graphId,
@@ -509,6 +526,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
         edges: result.edges,
         warnings: result.warnings,
         dropped: result.dropped,
+        display,
       };
     },
 

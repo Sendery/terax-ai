@@ -9,8 +9,8 @@ export type SceneData = {
 };
 
 /**
- * The drawing on screen, reachable by its id. Only the drawing in front is
- * mounted, so at most one is registered per window; the others are read and
+ * The drawing on screen, reachable by its id. Only the drawing in front (and
+ * the one beside it in a linked pair) is mounted; the others are read and
  * written through their store files, or through the window they are out in.
  */
 export type LiveSketch = {

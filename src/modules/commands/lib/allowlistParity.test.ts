@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { COMMAND_IDS, PI_ALLOWED_COMMAND_IDS } from "./registry";
+import { COMMAND_IDS, describeCommands, PI_ALLOWED_COMMAND_IDS } from "./registry";
 
 const repoRoot = new URL("../../../../", import.meta.url);
 
@@ -42,5 +42,22 @@ describe("Pi command allowlist parity", () => {
 
   it("offers every registry command to Pi", () => {
     expect(PI_ALLOWED_COMMAND_IDS).toEqual([...COMMAND_IDS]);
+  });
+
+  // The extension names the terminal Pi runs in (callerPtyId) for exactly the
+  // commands that take it, so a view Pi opens goes beside Pi's own tab.
+  it("fills callerPtyId for exactly the commands that take it", () => {
+    const extension = idsBetween(
+      "packages/pi-terax/src/commands.ts",
+      "export const TERAX_CALLER_PTY_COMMAND_IDS",
+      "] as const",
+    );
+    const takesIt = describeCommands()
+      .commands.filter((command) =>
+        command.params.some((param) => param.name === "callerPtyId"),
+      )
+      .map((command) => command.id);
+
+    expect([...extension].sort()).toEqual([...takesIt].sort());
   });
 });

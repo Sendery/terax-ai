@@ -148,7 +148,8 @@ export function WorkspaceSurface({
   const isPreviewTab = kind === "preview" || partner?.kind === "preview";
   const linkedContext = useMemo(() => tabPair ? { link: tabPair, activate: onActivateTab } : null,
     [tabPair, onActivateTab]);
-  const isMermaidTab = kind === "mermaid";
+  const isMermaidTab = kind === "mermaid" || partner?.kind === "mermaid";
+  const isSketchTab = kind === "sketch" || partner?.kind === "sketch";
   const isAiDiffTab = kind === "ai-diff";
   const isGitDiffTab = kind === "git-diff" || kind === "git-commit-file";
   const isGitHistoryTab = kind === "git-history";
@@ -236,6 +237,7 @@ export function WorkspaceSurface({
           <div
             className={cn(
               "absolute inset-0 px-3 pt-2 pb-2",
+              tabPair && "pointer-events-none",
               !isMermaidTab && "invisible pointer-events-none",
             )}
             aria-hidden={!isMermaidTab}
@@ -332,7 +334,13 @@ export function WorkspaceSurface({
               </Suspense>
             </div>
           ) : null}
-          <div className={cn("absolute inset-0", kind !== "sketch" && "hidden")}>
+          <div
+            className={cn(
+              "absolute inset-0",
+              tabPair && "pointer-events-none",
+              !isSketchTab && "hidden",
+            )}
+          >
             <SketchStack tabs={tabs} activeId={activeId} host={sketchHost} />
           </div>
           {tabPair ? (

@@ -2,6 +2,7 @@ import type { GraphTab, Tab, TerminalTab } from "@/modules/tabs";
 import { describe, expect, it } from "vitest";
 import {
   graphPlacementTarget,
+  planGraphBeside,
   rememberGraphTerminalFocus,
 } from "./placementFocus";
 
@@ -183,5 +184,44 @@ describe("GraphX terminal focus memory", () => {
       ...rememberGraphTerminalFocus(current, graph.id, previous),
     ]).toEqual([["other", 50]]);
     expect(previous.size).toBe(5);
+  });
+});
+
+describe("GraphX beside a terminal", () => {
+  it("docks the graph on the right of the anchor terminal's space", () => {
+    expect(planGraphBeside(tabs, 7, graph)).toEqual({
+      dock: true,
+      anchorTabId: 7,
+      placement: "right",
+      reused: false,
+    });
+  });
+
+  it("reuses a graph that is already docked and keeps its side", () => {
+    const docked: GraphTab = { ...graph, placement: "left" };
+    expect(planGraphBeside([...tabs.slice(0, 4), docked], 35, docked)).toMatchObject({
+      dock: true,
+      placement: "left",
+      reused: true,
+    });
+  });
+
+  it("names the docked graph it replaces and moves a graph from another space", () => {
+    const other: GraphTab = { ...graph, id: 91, graphId: "old", placement: "right", spaceId: "other" };
+    expect(planGraphBeside([...tabs, other], 50, graph)).toEqual({
+      dock: true,
+      anchorTabId: 50,
+      placement: "right",
+      reused: false,
+      replacedGraphId: "old",
+      moveToSpace: "other",
+    });
+  });
+
+  it("opens a tab when the anchor is not a public terminal", () => {
+    const plan = planGraphBeside(tabs, 60, graph);
+    expect(plan.dock).toBe(false);
+    expect(!plan.dock && plan.note).toContain("private terminal");
+    expect(planGraphBeside(tabs, 999, graph).dock).toBe(false);
   });
 });

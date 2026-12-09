@@ -20,4 +20,14 @@ describe("selectMountedMermaidTabs", () => {
     );
     expect(selectMountedMermaidTabs([tab(1, true), tab(2)], 1)).toEqual([]);
   });
+
+  it("also mounts the Mermaid tab shown beside the active tab", () => {
+    expect(selectMountedMermaidTabs([tab(1), tab(2), tab(3)], 7, 3)).toEqual([
+      tab(3),
+    ]);
+    expect(selectMountedMermaidTabs([tab(1), tab(2), tab(3)], 1, 2)).toEqual([
+      tab(1),
+      tab(2),
+    ]);
+  });
 });

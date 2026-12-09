@@ -104,7 +104,7 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       inspect_media: {
         command: "media.inspect",
         summary:
-          "Look at a video or audio file you cannot read as text: duration, codecs, size and frame rate, plus evenly spaced frames and a contact sheet image (needs ffmpeg). To show the file to the user, use terax_open_view open_file.",
+          "Look at a video or audio file you cannot read as text: duration, codecs, size and frame rate, plus evenly spaced frames and a contact sheet image (needs ffmpeg). To show the file to the user, use terax_open_view open_file, which plays it beside your terminal by default.",
       },
       list_themes: { command: "theme.list", summary: "Built-in and custom themes, the one in use and the appearance." },
       remote_status: {
@@ -209,7 +209,7 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
     name: "terax_open_view",
     title: "Open views in Terax",
     purpose:
-      "Put something in front of the user in a Terax tab: a file in the editor (video, audio, images and PDF in a viewer), a local web preview, a Mermaid diagram, a GraphX document (from JSON, Mermaid or PlantUML), an Excalidraw drawing, a git diff, the commit graph or a file at a commit. An existing tab for the same target is focused instead of duplicated where the command supports it.",
+      "Put something in front of the user in a Terax tab: a file in the editor (video, audio, images and PDF in a viewer), a local web preview, a Mermaid diagram, a GraphX document (from JSON, Mermaid or PlantUML), an Excalidraw drawing, a git diff, the commit graph or a file at a commit. An existing tab for the same target is focused instead of duplicated where the command supports it. Where it goes (open): videos, audio, diagrams and drawings open beside your own terminal by default (the user's setting), so the user watches them next to the conversation; pass open tab when the user asked for it on its own or for a full-size view, and ask the user first when it is genuinely unclear (open ask opens a tab and lets them move it beside with one click). The result's display says where it went and why when it could not go beside.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -687,7 +687,7 @@ export const EXTENSION_TOOL_ALIGNMENT: Record<
 };
 
 const MCP_SERVER_INSTRUCTIONS =
-  "Controls the running Terax terminal app. Read terax_inspect action guide (topic overview, then commands, palette, shortcuts, recipes or limits) to learn the whole app: its features, tab kinds, panels, every command and how common tasks are done. Then call terax_inspect action snapshot to learn tab ids and what is open, and act with the other tools; every tool takes an `action` plus flat arguments listed in its description. Every command palette entry and keyboard shortcut is listed by terax_inspect list_palette and run by terax_manage_panels run_palette_command. Terminal panes are listed and read through terax_inspect and driven through terax_terminals; private terminals are never exposed. An agent's own file preview (such as the Codex sidebar) and text reads cannot show video: to show the user a video, audio file, image or PDF, open it with terax_open_view open_file, which plays it in a Terax viewer tab; to look at a video yourself, terax_inspect inspect_media returns its metadata and a contact sheet of its frames. When a call fails to connect, call terax_inspect with action status: Terax must be running for this server to reach it.";
+  "Controls the running Terax terminal app. Read terax_inspect action guide (topic overview, then commands, palette, shortcuts, recipes or limits) to learn the whole app: its features, tab kinds, panels, every command and how common tasks are done. Then call terax_inspect action snapshot to learn tab ids and what is open, and act with the other tools; every tool takes an `action` plus flat arguments listed in its description. Every command palette entry and keyboard shortcut is listed by terax_inspect list_palette and run by terax_manage_panels run_palette_command. Terminal panes are listed and read through terax_inspect and driven through terax_terminals; private terminals are never exposed. An agent's own file preview (such as the Codex sidebar) and text reads cannot show video: to show the user a video, audio file, image or PDF, open it with terax_open_view open_file, which plays it in a Terax viewer. Videos, audio, diagrams and drawings open beside your own terminal by default; pass open tab when the user wants them separate, and ask the user (or pass open ask) when it is genuinely unclear. To look at a video yourself, terax_inspect inspect_media returns its metadata and a contact sheet of its frames. When a call fails to connect, call terax_inspect with action status: Terax must be running for this server to reach it.";
 
 type JsonSchema = Record<string, unknown>;
 

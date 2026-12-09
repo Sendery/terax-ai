@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import extension, { createExtension, type ExtensionDependencies } from "../src/extension.js";
 import type { VisualQaResult, WindowDescriptor } from "../src/visual.js";
-import { isTeraxCommandId, TERAX_COMMAND_IDS } from "../src/commands.js";
+import { isTeraxCommandId, TERAX_COMMAND_IDS, withCallerPty } from "../src/commands.js";
 
 type RegisteredTool = {
   name: string;
@@ -49,7 +49,7 @@ describe("Pi extension", () => {
     return { visual: tools.find((tool) => tool.name === "terax_visual_qa"), dependencies, call, discover, runVisual };
   }
 
-  function speakHarness() {
+  function speakHarness(hostEnv: Record<string, string> = { TERAX_TERMINAL: "1" }) {
     const tools: RegisteredTool[] = [];
     const call = vi.fn(async () => ({
       voiceId: "builtin-es-dora",
@@ -63,7 +63,7 @@ describe("Pi extension", () => {
     createExtension({
       discover,
       createClient: () => ({ call }),
-      hostEnv: { TERAX_TERMINAL: "1" },
+      hostEnv,
     } as unknown as ExtensionDependencies)({
       registerTool: (tool: RegisteredTool) => tools.push(tool),
       on: () => {},
@@ -439,6 +439,36 @@ describe("Pi extension", () => {
         (tool) => tool.name,
       ),
     ).not.toContain("terax_speak");
+  });
+
+  it("names the Terax terminal Pi runs in for commands that open a view", () => {
+    const env = { TERAX_PTY_ID: "12" };
+    expect(withCallerPty("tab.openFile", { path: "/a.mp4" }, env)).toEqual({
+      path: "/a.mp4",
+      callerPtyId: 12,
+    });
+    expect(withCallerPty("sketch.open", undefined, env)).toEqual({ callerPtyId: 12 });
+    expect(withCallerPty("mermaid.open", { source: "x", callerPtyId: 3 }, env)).toEqual({
+      source: "x",
+      callerPtyId: 3,
+    });
+    expect(withCallerPty("tab.rename", { tabId: 1 }, env)).toEqual({ tabId: 1 });
+    expect(withCallerPty("tab.openFile", { path: "/a" }, {})).toEqual({ path: "/a" });
+    expect(withCallerPty("tab.openFile", { path: "/a" }, { TERAX_PTY_ID: "7; rm" })).toEqual({
+      path: "/a",
+    });
+  });
+
+  it("opens a reading under the terminal Pi runs in", async () => {
+    const harness = speakHarness({ TERAX_TERMINAL: "1", TERAX_PTY_ID: "9" });
+    await harness.speak?.execute("speak-pty", {
+      action: "open_reader",
+      text: "A long article.",
+    });
+    expect(harness.call).toHaveBeenCalledWith("reader.open", {
+      text: "A long article.",
+      callerPtyId: 9,
+    });
   });
 
   it("forwards the speech payload to tts.speak", async () => {

@@ -156,8 +156,8 @@ describe("registry writes from a desktop peer", () => {
       ["tab.rename", { tabId: 1, title: "api" }],
       ["tab.setColor", { tabId: 1, color: null }],
       ["tab.close", { tabId: 1 }],
-      ["sketch.open", { title: "plan" }],
-      ["sketch.open", {}],
+      ["sketch.open", { title: "plan", open: "tab" }],
+      ["sketch.open", { open: "tab" }],
     ]);
   });
 
@@ -168,6 +168,7 @@ describe("registry writes from a desktop peer", () => {
       { title: "" },
       { title: "x".repeat(81) },
       { title: 3 },
+      { open: "beside" },
     ])
       expect(await call("sketch.open", payload)).toMatchObject({
         ok: false,
