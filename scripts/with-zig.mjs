@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, chmodSync, readdirSync, lstatSync } from "node:fs";
 import { dirname, join, resolve, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
-import { archiveName, hostTriple, nativeCoreHosts, parseArgs, prebuiltEnv, selectedTarget, verifyChecksum } from "./libghostty/core.mjs";
+import { archiveName, hostTriple, nativeCoreHosts, parseArgs, prebuiltEnv, selectedTarget, systemTar, verifyChecksum } from "./libghostty/core.mjs";
 import { provisionalPin } from "./libghostty/provisional.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,7 +41,7 @@ async function prepareArchive({ pin, triple, target, localArchive, archiveRoot, 
   const staging = `${final}.tmp-${randomBytes(8).toString("hex")}`;
   try {
     mkdirSync(staging);
-    run("tar", ["-xzf", archive, "-C", staging, ...(archiveRoot ? ["--strip-components", "1"] : [])]);
+    run(systemTar(), ["-xzf", archive, "-C", staging, ...(archiveRoot ? ["--strip-components", "1"] : [])]);
     const libName = triple.endsWith("-windows") ? "ghostty-vt-static.lib" : "libghostty-vt.a";
     for (const file of [`lib/${libName}`, "include/ghostty/vt.h", "share/pkgconfig/libghostty-vt-static.pc"]) {
       if (!existsSync(join(staging, file))) throw new Error(`invalid prebuilt archive: missing ${file}`);

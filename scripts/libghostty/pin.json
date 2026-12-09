@@ -24,9 +24,9 @@
     "x86_64-windows": {
       "rustTarget": "x86_64-pc-windows-msvc",
       "producerTarget": "x86_64-windows-msvc",
-      "sha256": null,
-      "publication": "blocked",
-      "validation": "Zig on Apple Silicon requires matching Windows SDK and MSVC CRT headers to compile simdutf and highway"
+      "sha256": "6a29f4da9ef8552b4414d5122464e33670b39bfed4073fefaa0d0a34854be0a3",
+      "publication": "published",
+      "validation": "built natively on windows-2022 (MSVC, Windows SDK) by libghostty-native-core-windows.yml run 48184036588; both patched exports and the smoke consumer verified; build provenance attested"
     }
   },
   "targets": {

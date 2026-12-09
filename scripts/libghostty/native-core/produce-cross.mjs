@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { archiveName, assertVendoredPkgConfig, hostTriple } from "../core.mjs";
+import { archiveName, assertVendoredPkgConfig, hostTriple, systemTar } from "../core.mjs";
 import { loadLicenseBundle, writeLicenseBundle } from "../licenses.mjs";
+import { ensureZig } from "../source.mjs";
 import {
   canonicalProducerPaths,
   digest,
@@ -34,18 +36,34 @@ function run(executable, args, options = {}) {
 }
 
 const [input, destination, triple] = process.argv.slice(2);
+const host = hostTriple();
+// Apple Silicon cross-builds every target but MSVC, whose SDK and CRT headers
+// only exist on Windows; a Windows host builds its own target natively.
+const hostAllowed = host === "aarch64-macos" || (host === "x86_64-windows" && triple === "x86_64-windows");
 if (
   process.argv.length !== 5 || !Object.hasOwn(targets, triple) ||
-  hostTriple() !== "aarch64-macos" || process.env.TERAX_EXPLICIT_SOURCE_PRODUCER !== "1"
+  !hostAllowed || process.env.TERAX_EXPLICIT_SOURCE_PRODUCER !== "1"
 ) {
-  throw new Error("usage on Apple Silicon: TERAX_EXPLICIT_SOURCE_PRODUCER=1 node scripts/libghostty/native-core/produce-cross.mjs <clean pinned checkout> <new output directory> <target>");
+  throw new Error("usage on Apple Silicon (any target) or Windows x64 (x86_64-windows): TERAX_EXPLICIT_SOURCE_PRODUCER=1 node scripts/libghostty/native-core/produce-cross.mjs <clean pinned checkout> <new output directory> <target>");
+}
+
+/** llvm-nm: Xcode's on macOS, else rustup's `llvm-tools` component. */
+function findNm() {
+  if (process.env.TERAX_GHOSTTY_NM) return process.env.TERAX_GHOSTTY_NM;
+  if (host.endsWith("-macos")) return run("xcrun", ["-f", "llvm-nm"], pipe);
+  const sysroot = run("rustc", ["--print", "sysroot"], pipe);
+  const hostRust = run("rustc", ["-vV"], pipe).match(/^host: (.+)$/m)?.[1];
+  const nm = join(sysroot, "lib", "rustlib", hostRust ?? "", "bin", process.platform === "win32" ? "llvm-nm.exe" : "llvm-nm");
+  if (!existsSync(nm)) throw new Error("llvm-nm not found: run `rustup component add llvm-tools` or set TERAX_GHOSTTY_NM");
+  return nm;
 }
 
 const { source, output } = canonicalProducerPaths(input, destination);
 const manifest = loadBundle();
 const [zigTarget, rustTarget] = targets[triple];
 const pipe = { stdio: ["ignore", "pipe", "inherit"] };
-const zig = process.env.TERAX_GHOSTTY_ZIG || "/opt/homebrew/bin/zig";
+const zig = process.env.TERAX_GHOSTTY_ZIG ||
+  (host === "aarch64-macos" ? "/opt/homebrew/bin/zig" : await ensureZig(host));
 if (run(zig, ["version"], pipe) !== manifest.zigVersion) throw new Error("Zig version mismatch");
 if (
   run("git", ["-C", source, "rev-parse", "HEAD"], pipe) !== manifest.upstreamCommit ||
@@ -60,7 +78,7 @@ if (
 const licenses = loadLicenseBundle({ commit: manifest.upstreamCommit, zigVersion: manifest.zigVersion }, source);
 mkdirSync(output);
 const checkout = join(output, "source");
-run("git", ["clone", "--quiet", "--shared", "--no-checkout", source, checkout]);
+run("git", ["-c", "core.autocrlf=false", "clone", "--quiet", "--shared", "--no-checkout", source, checkout]);
 run("git", ["-C", checkout, "checkout", "--quiet", "--detach", manifest.upstreamCommit]);
 run("git", ["-C", checkout, "apply", join(directory, manifest.patch.path)]);
 verifySource(manifest, (path) => readFileSync(join(checkout, path)), "after");
@@ -70,12 +88,15 @@ run(zig, [
   "build", "-j2", `-Dtarget=${zigTarget}`, "-Dcpu=baseline", "-Doptimize=ReleaseFast",
   "-Demit-exe=false", "-Demit-bench=false", "-Demit-macos-app=false", "-Demit-lib-vt=true",
   "-Demit-xcframework=false", "-Dapp-runtime=none", "--prefix", prefix,
+  // Zig 0.15 on Windows asserts when its global cache and the checkout sit on
+  // different drives (no relative path between them); keep both together.
+  ...(process.platform === "win32" ? ["--global-cache-dir", join(output, "zig-global-cache")] : []),
 ], { cwd: checkout });
 const windows = triple.endsWith("-windows");
 const macOS = triple.endsWith("-macos");
 const libName = windows ? "ghostty-vt-static.lib" : "libghostty-vt.a";
 const lib = join(prefix, "lib", libName);
-const nm = run("xcrun", ["-f", "llvm-nm"], pipe);
+const nm = findNm();
 const symbols = run(nm, ["--extern-only", "--defined-only", lib], pipe);
 for (const symbol of manifest.abi) {
   const label = macOS ? `_${symbol}` : symbol;
@@ -126,7 +147,7 @@ writeFileSync(join(stage, "build.json"), JSON.stringify({
 }, null, 2) + "\n");
 const name = archiveName({ crateVersion: manifest.crateVersion, commit: manifest.upstreamCommit }, triple);
 const archive = join(output, name);
-run("tar", ["-czf", archive, "-C", stage, "."]);
+run(systemTar(), ["-czf", archive, "-C", stage, "."]);
 const sha256 = digest(readFileSync(archive));
 writeFileSync(archive + ".sha256", `${sha256}  ${name}\n`);
 console.log(`${sha256}  ${archive}`);

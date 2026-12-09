@@ -13,6 +13,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { systemTar } from "./core.mjs";
 
 const ZIG_VERSION = "0.15.2";
 
@@ -128,7 +129,8 @@ export async function ensureZig(triple) {
     await download(url, archive, ZIG_SHA256[triple]);
     mkdirSync(staging);
     // -m: fresh mtimes, so cleaners that prune by age never eat the toolchain.
-    const tar = spawnSync("tar", ["-xmf", archive, "-C", staging], { stdio: "inherit" });
+    // bsdtar also reads the Windows .zip.
+    const tar = spawnSync(systemTar(), ["-xmf", archive, "-C", staging], { stdio: "inherit" });
     if (tar.status !== 0) fail(`could not extract ${name}`);
     const extracted = join(staging, zigDirName(triple));
     if (!existsSync(extracted)) fail(`${name} did not contain ${zigDirName(triple)}`);

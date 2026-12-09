@@ -1,0 +1,124 @@
+name: Build libghostty-vt native core (Windows)
+# Builds the patched terminal core (terax-native-core-v1) for x86_64-windows on
+# a Windows runner, where the MSVC CRT and Windows SDK headers exist, signs it
+# with a build provenance attestation and, on request, publishes it to the
+# terax-native-core-v1 release. See scripts/libghostty/native-core/PUBLISHING.md.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload to the terax-native-core-v1 release (an existing asset is never replaced)
+        type: boolean
+        default: false
+  push:
+    paths:
+      - scripts/libghostty/native-core/**
+      - scripts/libghostty/source.mjs
+      - scripts/libghostty/core.mjs
+      - .github/workflows/libghostty-native-core-windows.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      name: ${{ steps.produce.outputs.name }}
+      sha256: ${{ steps.produce.outputs.sha256 }}
+    steps:
+      # The patch, manifest and license files are verified byte for byte, so
+      # Windows must not turn their LF line endings into CRLF.
+      - name: Keep line endings exact
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - name: Test prebuilt helpers
+        run: node --test scripts/libghostty/core.node-test.mjs scripts/libghostty/native-core/consumer.node-test.mjs
+      - name: Checkout pinned upstream source
+        shell: bash
+        run: |
+          commit=$(node -p "JSON.parse(require('fs').readFileSync('scripts/libghostty/native-core/manifest.json')).upstreamCommit")
+          git clone --config core.autocrlf=false --filter=blob:none --no-checkout https://github.com/ghostty-org/ghostty.git "$RUNNER_TEMP/ghostty-source"
+          git -C "$RUNNER_TEMP/ghostty-source" checkout "$commit"
+      - name: Produce patched static archive
+        id: produce
+        shell: bash
+        env:
+          TERAX_EXPLICIT_SOURCE_PRODUCER: "1"
+        run: |
+          out="$RUNNER_TEMP/native-core-out"
+          node scripts/libghostty/native-core/produce-cross.mjs "$RUNNER_TEMP/ghostty-source" "$out" x86_64-windows
+          read -r sha name < "$out"/*.tar.gz.sha256
+          mkdir -p dist
+          cp "$out/$name" "$out/$name.sha256" dist/
+          cp "$out/exports.log" "$out/package/build.json" dist/
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "### $name" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install pkg-config
+        run: choco install pkgconfiglite --yes --no-progress
+      - name: Pin the built bytes for the consumer smoke test (workspace only)
+        shell: bash
+        env:
+          SHA: ${{ steps.produce.outputs.sha256 }}
+        run: |
+          node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            const path = "scripts/libghostty/pin.json";
+            const pins = JSON.parse(readFileSync(path));
+            pins.nativeCoreTargets["x86_64-windows"].sha256 = process.env.SHA;
+            writeFileSync(path, JSON.stringify(pins, null, 2) + "\n");
+          '
+      - name: Link and execute static consumer
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: target/ghostty-smoke
+        run: |
+          export TERAX_GHOSTTY_ARCHIVE="$PWD/dist/${{ steps.produce.outputs.name }}"
+          node scripts/with-zig.mjs --native-core -- cargo run --manifest-path scripts/libghostty/smoke/Cargo.toml --features native-core
+      - name: Sign with build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/${{ steps.produce.outputs.name }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libghostty-native-core-x86_64-windows
+          path: dist/
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: libghostty-native-core-x86_64-windows
+          path: dist
+      - name: Publish without overwriting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NAME: ${{ needs.build.outputs.name }}
+        run: |
+          tag=terax-native-core-v1
+          (cd dist && sha256sum -c "$NAME.sha256")
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --title "$tag" \
+              --notes "Patched static terminal core (terax-native-core-v1). Consumers pin each archive's SHA-256 in scripts/libghostty/pin.json."
+          fi
+          if gh release view "$tag" --json assets -q '.assets[].name' | grep -qxF "$NAME"; then
+            echo "$NAME is already published. Pinned artifacts are never replaced." >&2
+            exit 1
+          fi
+          gh release upload "$tag" "dist/$NAME" "dist/$NAME.sha256"
