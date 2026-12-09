@@ -407,7 +407,10 @@ export class RecordingSession {
     this.schedule = markCaptured(this.schedule, now);
     const { api, container } = this.target;
     const appState = api.getAppState();
-    const dark = !!container.querySelector(".excalidraw.theme--dark");
+    // The container is Excalidraw's root, which carries the theme class itself.
+    const dark =
+      container.classList.contains("theme--dark") ||
+      !!container.querySelector(".excalidraw.theme--dark");
     const trail = this.trail.filter((point) => now - point.t <= TRAIL_MS);
     let frame: ImageData | null;
     try {
