@@ -1,0 +1,128 @@
+{
+  "spaces": [
+    {
+      "id": "default",
+      "name": "Default",
+      "root": "/Users/ana/code",
+      "env": { "kind": "local" },
+      "createdAt": 1764000000000,
+      "updatedAt": 1764000000000
+    },
+    {
+      "id": "sp-mf3k2a-x7q2pd",
+      "name": "Platform",
+      "root": "/Users/ana/code/platform",
+      "env": { "kind": "local" },
+      "color": 3,
+      "createdAt": 1764100000000,
+      "updatedAt": 1764200000000
+    }
+  ],
+  "activeId": "sp-mf3k2a-x7q2pd",
+  "state:default": {
+    "tabs": [
+      {
+        "kind": "terminal",
+        "tree": {
+          "kind": "split",
+          "dir": "row",
+          "children": [
+            { "kind": "leaf", "cwd": "/Users/ana/code/web" },
+            { "kind": "leaf", "cwd": "/Users/ana/code/api", "active": true }
+          ]
+        },
+        "customTitle": "agents",
+        "color": "blue",
+        "notes": [
+          {
+            "kind": "text",
+            "id": "note-1",
+            "body": "Ship the restore fix",
+            "createdAt": 1764000000001,
+            "updatedAt": 1764000000002
+          }
+        ],
+        "linkedView": {
+          "key": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "side": "left",
+          "percent": 60
+        }
+      },
+      {
+        "kind": "editor",
+        "path": "/Users/ana/code/web/src/main.ts",
+        "linkedView": {
+          "key": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "side": "right"
+        }
+      },
+      {
+        "kind": "markdown",
+        "path": "/Users/ana/code/web/README.md",
+        "viewMode": "side-by-side",
+        "color": "green"
+      },
+      { "kind": "preview", "url": "http://localhost:5173/" },
+      {
+        "kind": "mermaid",
+        "title": "Flow",
+        "source": "flowchart LR\n  A --> B"
+      },
+      {
+        "kind": "pr-review",
+        "repoRoot": "/Users/ana/code/web",
+        "head": "feat/restore",
+        "base": "main",
+        "compareMode": "merge-base"
+      }
+    ],
+    "activeTabIndex": 0
+  },
+  "state:sp-mf3k2a-x7q2pd": {
+    "tabs": [
+      {
+        "kind": "terminal",
+        "tree": {
+          "kind": "split",
+          "dir": "col",
+          "children": [
+            { "kind": "leaf", "cwd": "/Users/ana/code/platform" },
+            {
+              "kind": "split",
+              "dir": "row",
+              "children": [
+                { "kind": "leaf", "cwd": "/Users/ana/code/platform/infra", "active": true },
+                { "kind": "leaf", "cwd": "/Users/ana/code/platform/docs" }
+              ]
+            }
+          ]
+        },
+        "color": "purple"
+      },
+      {
+        "kind": "graphx",
+        "title": "System",
+        "customTitle": "Architecture",
+        "graphId": "system",
+        "documentId": "00000000-0000-4000-8000-000000000001",
+        "source": "{\"title\":\"System\",\"nodes\":[{\"id\":\"a\",\"label\":\"A\"}],\"edges\":[]}",
+        "revision": 3,
+        "placement": "floating",
+        "panel": { "x": 40, "y": 60, "width": 480, "height": 320 }
+      },
+      {
+        "kind": "sketch",
+        "title": "Drawing",
+        "customTitle": "Whiteboard",
+        "sketchId": "0f8fad5b-d9cb-469f-a165-70867728950f"
+      },
+      {
+        "kind": "reader",
+        "docId": "a1b2c3d4e5f6",
+        "title": "Release notes"
+      },
+      { "kind": "terminal", "tree": { "kind": "leaf", "cwd": "/Users/ana", "active": true }, "blocks": true }
+    ],
+    "activeTabIndex": 1
+  }
+}
