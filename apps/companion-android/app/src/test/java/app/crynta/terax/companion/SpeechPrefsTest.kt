@@ -17,7 +17,7 @@ class SpeechPrefsTest {
 
     @Test
     fun roundTrips() {
-        val prefs = SpeechPrefs(SpeechMode.EDGE, SpeechMode.REMOTE, ModelCatalog.CANARY.id, ModelCatalog.SUPERTONIC.id, "es")
+        val prefs = SpeechPrefs(SpeechMode.EDGE, SpeechMode.REMOTE, ModelCatalog.COHERE_NANO.id, ModelCatalog.KITTEN_NANO.id, "es")
         assertEquals(prefs, SpeechPrefs.fromJson(JSONObject(prefs.toJson().toString())))
     }
 
@@ -27,16 +27,18 @@ class SpeechPrefsTest {
         val merged = start.merge(
             JSONObject()
                 .put("dictation", "edge")
-                .put("dictationModel", ModelCatalog.SUPERTONIC.id) // a voice is not a dictation model
-                .put("listeningModel", ModelCatalog.SUPERTONIC.id)
+                .put("dictationModel", ModelCatalog.KITTEN_NANO.id) // a voice is not a dictation model
+                .put("listeningModel", ModelCatalog.KITTEN_NANO.id)
                 .put("language", "EN"),
             ModelCatalog.ALL,
         )
         assertEquals(SpeechMode.EDGE, merged.dictation)
         assertEquals(SpeechMode.REMOTE, merged.listening)
         assertNull(merged.dictationModel)
-        assertEquals(ModelCatalog.SUPERTONIC.id, merged.listeningModel)
+        assertEquals(ModelCatalog.KITTEN_NANO.id, merged.listeningModel)
         assertEquals("en", merged.language)
+        // Catalan was offered with the old models; Cohere Transcribe 2 does not take it.
+        assertEquals("", merged.merge(JSONObject().put("language", "ca"), ModelCatalog.ALL).language)
         assertEquals(merged, merged.merge(JSONObject(), ModelCatalog.ALL))
         assertNull(merged.merge(JSONObject().put("listeningModel", JSONObject.NULL), ModelCatalog.ALL).listeningModel)
     }

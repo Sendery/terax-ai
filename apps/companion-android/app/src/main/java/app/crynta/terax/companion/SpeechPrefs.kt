@@ -48,8 +48,8 @@ data class SpeechPrefs(
     }
 
     companion object {
-        /** Languages offered for the phone's dictation; empty means detect. */
-        val LANGUAGES = listOf("", "es", "en", "ca", "fr", "de", "it", "pt")
+        /** Languages offered for the phone's dictation (Cohere Transcribe 2's); empty means detect. */
+        val LANGUAGES = listOf("") + ModelCatalog.COHERE_LANGUAGES
 
         fun cleanLanguage(value: String?): String = value?.trim()?.lowercase()?.takeIf { it in LANGUAGES } ?: ""
 

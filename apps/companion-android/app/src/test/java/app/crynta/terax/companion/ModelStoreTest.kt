@@ -20,7 +20,7 @@ class ModelStoreTest {
         languages = listOf("es"),
         license = "MIT",
         source = "example",
-        engine = ModelEngine.Whisper("e.onnx", "d.onnx", "t.txt"),
+        engine = ModelEngine.Cohere("e.onnx", "d.onnx", "t.txt", listOf("es")),
         files = listOf(
             ModelFile("e.onnx", "https://x/e", "0".repeat(64), 3),
             ModelFile("t.txt", "https://x/t", "1".repeat(64), 2),

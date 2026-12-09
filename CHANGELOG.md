@@ -5,7 +5,7 @@
 - Los agentes abren los vídeos en una pestaña de Terax en vez del lector de texto de Codex, y con `media.inspect` ven sus fotogramas y metadatos.
 - Vídeos, audio, diagramas y dibujos que abre un agente aparecen al lado de su terminal (o de la pestaña en pantalla), con `open: beside | tab | ask` y un ajuste en Ajustes > General > Agents para elegir el comportamiento por defecto.
 - Companion: Enviar y Enter mandan los comandos igual, pestañas nuevas desde el móvil y dibujos y diagramas en solo lectura.
-- Companion: pantalla de Ajustes con versión y actualización, y modelos de dictado y lectura en el propio móvil, a elegir frente al escritorio.
+- Companion: pantalla de Ajustes con versión y actualización, y dictado (Cohere Transcribe 2 Nano) y voces de lectura (Kitten TTS 2 Nano, Kokoro 82M) en el propio móvil, a elegir frente al escritorio.
 - [Changelog detallado](docs/releases/v0.9.0-dev.39.md).
 
 ## Pi-Terax v0.9.0-dev.38 (2026-12-09)

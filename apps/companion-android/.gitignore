@@ -3,5 +3,4 @@ build/
 .kotlin/
 local.properties
 app/src/main/jniLibs/arm64-v8a/libtailcat.so
-app/src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so
 *.apk

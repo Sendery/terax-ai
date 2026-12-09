@@ -47,14 +47,12 @@ android {
 
     testOptions {
         unitTests.all { test ->
-            // EdgeEngineHostTest: the desktop build of the sherpa-onnx library and a folder of
-            // installed models; both optional, the test skips without them.
-            val hostLib = System.getenv("TERAX_SHERPA_HOST_LIB").orEmpty()
+            // EdgeEngineHostTest: a folder for the catalog's models; optional, the test skips
+            // without it.
             val models = System.getenv("TERAX_EDGE_MODELS").orEmpty()
-            if (hostLib.isNotEmpty()) test.systemProperty("java.library.path", hostLib)
-            test.environment("TERAX_SHERPA_HOST_LIB", hostLib)
             test.environment("TERAX_EDGE_MODELS", models)
-            test.inputs.property("edgeHostTest", "$hostLib|$models")
+            test.inputs.property("edgeHostTest", models)
+            test.maxHeapSize = "2g"
         }
     }
 
@@ -78,29 +76,28 @@ val checkTailcatBinary = tasks.register("checkTailcatBinary") {
     }
 }
 
-val checkSherpaOnnxLibrary = tasks.register("checkSherpaOnnxLibrary") {
-    val library = layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so").asFile
-    doLast {
-        if (!library.isFile) {
-            throw GradleException(
-                "The sherpa-onnx library (on-device speech) is missing: $library\n" +
-                    "Run scripts/fetch-sherpa-onnx.sh from the project root (apps/companion-android), then build again."
-            )
-        }
-    }
+tasks.named("preBuild") {
+    dependsOn(checkTailcatBinary)
 }
 
-tasks.named("preBuild") {
-    dependsOn(checkTailcatBinary, checkSherpaOnnxLibrary)
-}
+val onnxRuntime = "1.32.0"
 
 dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     // FileProvider for camera captures. The scanner also calls androidx.core at runtime without
     // declaring it in its POM; this version is backward compatible with what it was built against.
     implementation("androidx.core:core:1.13.1")
+    // The on-device speech models (Cohere Transcribe 2, Kitten TTS 2, Kokoro) run on it.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:$onnxRuntime")
 
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is a stub in local unit tests; the real implementation runs the JSON logic.
     testImplementation("org.json:json:20240303")
+    // The desktop build of the same ONNX Runtime, for EdgeEngineHostTest on a Mac.
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:$onnxRuntime")
+}
+
+// Unit tests run on the JVM: they take ONNX Runtime's desktop artifact, not the Android one.
+configurations.matching { it.name.contains("UnitTest") }.configureEach {
+    exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
 }

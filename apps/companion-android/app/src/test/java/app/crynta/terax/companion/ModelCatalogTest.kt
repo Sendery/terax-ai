@@ -30,29 +30,30 @@ class ModelCatalogTest {
         for (model in ModelCatalog.ALL) {
             val paths = model.files.map { it.path }.toSet()
             val named = when (val engine = model.engine) {
-                is ModelEngine.Canary -> listOf(engine.encoder, engine.decoder, engine.tokens)
-                is ModelEngine.Whisper -> listOf(engine.encoder, engine.decoder, engine.tokens)
-                is ModelEngine.Supertonic -> listOf(
-                    engine.durationPredictor, engine.textEncoder, engine.vectorEstimator, engine.vocoder,
-                    engine.ttsJson, engine.unicodeIndexer, engine.voiceStyle,
-                )
+                is ModelEngine.Cohere -> listOf(engine.encoder, engine.decoder, engine.tokenizer, engine.encoder + "_data", engine.decoder + "_data")
+                is ModelEngine.StyleTts -> engine.voices.values.flatMap { listOf(it.model, it.pack) } + engine.lexicon
             }
             for (name in named) assertTrue("${model.id} lacks $name", name in paths)
-            val kind = if (model.engine is ModelEngine.Supertonic) ModelKind.TTS else ModelKind.STT
+            val kind = if (model.engine is ModelEngine.StyleTts) ModelKind.TTS else ModelKind.STT
             assertEquals(kind, model.kind)
         }
     }
 
     @Test
-    fun offersDictationAndReading() {
-        assertTrue(ModelCatalog.ofKind(ModelKind.STT).isNotEmpty())
-        assertTrue(ModelCatalog.ofKind(ModelKind.TTS).isNotEmpty())
-        assertEquals(ModelCatalog.CANARY, ModelCatalog.find(ModelCatalog.CANARY.id))
+    fun offersCohereForDictationAndKokoroStyleVoicesForReading() {
+        assertEquals(listOf(ModelCatalog.COHERE_NANO), ModelCatalog.ofKind(ModelKind.STT))
+        assertEquals(listOf(ModelCatalog.KITTEN_NANO, ModelCatalog.KOKORO), ModelCatalog.ofKind(ModelKind.TTS))
+        assertEquals(ModelCatalog.COHERE_NANO, ModelCatalog.find(ModelCatalog.COHERE_NANO.id))
+        for (voice in ModelCatalog.ofKind(ModelKind.TTS)) {
+            assertEquals(setOf("es", "en"), (voice.engine as ModelEngine.StyleTts).voices.keys)
+        }
+        // A model shares no file with another, so uninstalling one never touches the other.
+        for (model in ModelCatalog.ALL) assertEquals(model.files.size, model.files.map { it.path }.toSet().size)
     }
 
     @Test
     fun theFingerprintFollowsThePinnedFiles() {
-        val model = ModelCatalog.WHISPER_TINY
+        val model = ModelCatalog.KITTEN_NANO
         assertEquals(model.fingerprint, model.copy().fingerprint)
         val moved = model.copy(files = model.files.map { it.copy(sha256 = "f".repeat(64)) })
         assertNotEquals(model.fingerprint, moved.fingerprint)
@@ -60,12 +61,20 @@ class ModelCatalogTest {
 
     @Test
     fun picksTheDecodingLanguage() {
-        val canary = ModelCatalog.CANARY.engine
-        assertEquals("en", SttEngine.resolveLanguage(canary, "en", "es"))
-        assertEquals("es", SttEngine.resolveLanguage(canary, "", "es"))
-        assertEquals("es", SttEngine.resolveLanguage(canary, "it", "ja"))
-        assertEquals("", SttEngine.resolveLanguage(ModelCatalog.WHISPER_TINY.engine, "", "es"))
-        assertEquals("it", SttEngine.resolveLanguage(ModelCatalog.WHISPER_TINY.engine, "it", "es"))
+        val cohere = ModelCatalog.COHERE_NANO.engine as ModelEngine.Cohere
+        assertEquals("en", SttEngine.resolveLanguage(cohere, "en"))
+        assertEquals("", SttEngine.resolveLanguage(cohere, ""))
+        assertEquals("", SttEngine.resolveLanguage(cohere, "ca"))
+        assertEquals("ja", SttEngine.resolveLanguage(cohere, "ja"))
+    }
+
+    @Test
+    fun picksTheReadingLanguage() {
+        val kitten = ModelCatalog.KITTEN_NANO.engine as ModelEngine.StyleTts
+        assertEquals("en", TtsEngine.pickLanguage(kitten, "Hola a todos", "en", "es"))
+        assertEquals("es", TtsEngine.pickLanguage(kitten, "El lector lee los documentos.", null, "en"))
+        assertEquals("en", TtsEngine.pickLanguage(kitten, "The reader plays the documents.", "fr", "es"))
+        assertEquals("es", TtsEngine.pickLanguage(kitten, "Le lecteur lit les documents.", null, "de"))
     }
 
     @Test
