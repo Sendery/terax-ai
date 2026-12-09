@@ -10,6 +10,13 @@ import { checkReadableCanonical } from "@/modules/ai/lib/security";
 import { randomId } from "@/modules/sketch/lib/elements";
 import { prepareEdit } from "@/modules/sketch/lib/excalidrawShell";
 import {
+  type CopyInfo,
+  copyInfo,
+  describeDeleted,
+  keepCopy,
+  needsCopy,
+} from "@/modules/sketch/lib/sceneCopies";
+import {
   applyEdit,
   type EditOp,
   type EditResult,
@@ -35,6 +42,8 @@ export type EditOutcome = {
   updated: string[];
   deleted: string[];
   summary: string;
+  /** The copy kept before an edit Excalidraw cannot undo (`sketch.restore`). */
+  keptCopy?: CopyInfo;
 };
 
 export type EditImage = {
@@ -156,6 +165,21 @@ export async function editStoredScene(
     ops,
     images,
   );
+  const previous = scene.elements as SceneElement[];
+  let keptCopy: CopyInfo | undefined;
+  // Excalidraw cannot undo a change to a drawing that is not open: keep the scene first.
+  if (needsCopy(result, previous.filter((e) => !e.isDeleted).length)) {
+    const deleted = describeDeleted(previous, result.deleted);
+    keptCopy = copyInfo(
+      await keepCopy(sketchId, scene, {
+        reason: deleted.count
+          ? "Before an agent deleted elements"
+          : "Before an agent changed most of the drawing",
+        deleted: deleted.count,
+        summary: deleted.summary,
+      }),
+    );
+  }
   const files: Record<string, unknown> = { ...scene.files };
   for (const image of images.values()) files[image.fileId] = image.file;
   await saveScene(
@@ -166,5 +190,5 @@ export async function editStoredScene(
       files,
     }),
   );
-  return outcomeOf(result);
+  return { ...outcomeOf(result), ...(keptCopy ? { keptCopy } : {}) };
 }

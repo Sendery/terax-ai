@@ -50,6 +50,8 @@ type GraphxEdge = Record<string, unknown> & { from: string; to: string };
 
 export type GraphxScene = {
   elements: SceneElement[];
+  /** Whose layout placed the nodes. */
+  layout: "graphx" | "layered";
   nodes: number;
   groups: number;
   edges: number;
@@ -144,6 +146,61 @@ function sizeOf(node: GraphxNode): Size {
   return { w: 180, h: 64 };
 }
 
+/** A node box from GraphX's own layout (`GraphConverter.layout`). */
+export type EngineBox = {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+};
+
+/**
+ * Positions from GraphX's layout, kept centre for centre. Library components
+ * are larger than GraphX's cards, so the layout is spread by how much larger
+ * they are on each axis; then it starts at `start`. Null unless every leaf
+ * has a box.
+ */
+export function engineRects(
+  leafIds: readonly string[],
+  sizes: ReadonlyMap<string, { w: number; h: number }>,
+  boxes: readonly EngineBox[] | undefined,
+  start: { x: number; y: number },
+): Map<string, Rect> | null {
+  if (!boxes?.length || !leafIds.length) return null;
+  const byId = new Map(boxes.map((box) => [box.id, box]));
+  if (!leafIds.every((id) => byId.has(id) && sizes.has(id))) return null;
+  let sx = 1;
+  let sy = 1;
+  for (const id of leafIds) {
+    const box = byId.get(id) as EngineBox;
+    const size = sizes.get(id) as { w: number; h: number };
+    sx = Math.max(sx, size.w / Math.max(box.w, 1));
+    sy = Math.max(sy, size.h / Math.max(box.h, 1));
+  }
+  sx = Math.min(sx, 3);
+  sy = Math.min(sy, 3);
+  const placed = leafIds.map((id) => {
+    const box = byId.get(id) as EngineBox;
+    const size = sizes.get(id) as { w: number; h: number };
+    return {
+      id,
+      x: (box.x + box.w / 2) * sx - size.w / 2,
+      y: (box.y + box.h / 2) * sy - size.h / 2,
+      width: size.w,
+      height: size.h,
+    };
+  });
+  const minX = Math.min(...placed.map((r) => r.x));
+  const minY = Math.min(...placed.map((r) => r.y));
+  return new Map(
+    placed.map(({ id, ...rect }) => [
+      id,
+      { ...rect, x: rect.x - minX + start.x, y: rect.y - minY + start.y },
+    ]),
+  );
+}
+
 /** Longest-path layers, cycles broken where a depth-first walk meets them. */
 function layersOf(
   ids: string[],
@@ -195,7 +252,12 @@ function layersOf(
  */
 export function graphxToScene(
   source: string,
-  options: { newId?: () => string; origin?: { x: number; y: number } } = {},
+  options: {
+    newId?: () => string;
+    origin?: { x: number; y: number };
+    /** Boxes from GraphX's own layout; the layered layout is used without them. */
+    layout?: readonly EngineBox[];
+  } = {},
 ): GraphxScene {
   const newId = options.newId ?? randomId;
   const origin = options.origin ?? { x: 0, y: 0 };
@@ -310,6 +372,12 @@ export function graphxToScene(
       height: size.h,
     });
   }
+
+  const engine = engineRects(leafIds, sizes, options.layout, {
+    x: left,
+    y: top,
+  });
+  if (engine) for (const [id, rect] of engine) rects.set(id, rect);
 
   // Containers become frames: deepest first, each around what it holds.
   const frameIds = new Map<string, string>();
@@ -532,6 +600,7 @@ export function graphxToScene(
 
   return {
     elements,
+    layout: engine ? "graphx" : "layered",
     nodes: leaves.length,
     groups: frameRects.size,
     edges: drawnEdges,

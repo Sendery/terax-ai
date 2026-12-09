@@ -17,6 +17,7 @@ import {
   extractDiagram,
   type SketchElement,
 } from "@/modules/sketch/lib/diagram";
+import { prepareReplacement } from "@/modules/sketch/lib/excalidrawShell";
 import {
   diagramShapes,
   placeRightOf,
@@ -27,9 +28,11 @@ import {
   loadUserLibrary,
   saveUserLibrary,
 } from "@/modules/sketch/lib/library";
-import { registerLiveSketch } from "@/modules/sketch/lib/live";
+import { registerLiveSketch, type SceneData } from "@/modules/sketch/lib/live";
+import { pickCanvas } from "@/modules/sketch/lib/sceneCopies";
 import { parseEditOps } from "@/modules/sketch/lib/sceneEdit";
 import type { SceneElement } from "@/modules/sketch/lib/sceneTypes";
+import { restoreSketch } from "@/modules/sketch/lib/sketchAccess";
 import {
   computeEdit,
   type EditOutcome,
@@ -339,6 +342,24 @@ export default function SketchCanvas({
     throw new Error("The drawing kept changing; try the edit again.");
   }, []);
 
+  const replaceScene = useCallback(async (scene: SceneData) => {
+    const excalidraw = api.current;
+    if (!excalidraw) throw new Error("The drawing is still loading.");
+    const elements = await prepareReplacement(
+      scene.elements,
+      excalidraw.getSceneElementsIncludingDeleted() as unknown as SceneElement[],
+    );
+    const files = Object.values(scene.files) as BinaryFileData[];
+    if (files.length) excalidraw.addFiles(files);
+    excalidraw.updateScene({
+      elements: elements as unknown as Parameters<
+        ExcalidrawImperativeAPI["updateScene"]
+      >[0]["elements"],
+      appState: { ...excalidraw.getAppState(), ...pickCanvas(scene.appState) },
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+  }, []);
+
   // Agents reach the drawing on screen through its id (sketch.* commands).
   useEffect(
     () =>
@@ -362,9 +383,10 @@ export default function SketchCanvas({
         },
         addDiagram: importDiagram,
         edit: applyEdit,
+        replace: replaceScene,
         flush,
       }),
-    [sketchId, importDiagram, applyEdit, flush],
+    [sketchId, importDiagram, applyEdit, replaceScene, flush],
   );
 
   if (loadError)
@@ -442,6 +464,18 @@ export default function SketchCanvas({
             }
           >
             Open as GraphX tab
+          </MainMenu.Item>
+          <MainMenu.Item
+            onSelect={() =>
+              report(async () => {
+                await restoreSketch(sketchId);
+                onMessage?.(
+                  "The copy kept before the agent edit is back. Undo returns this version.",
+                );
+              })
+            }
+          >
+            Restore copy from before an agent edit
           </MainMenu.Item>
           {windowAction ? (
             <>

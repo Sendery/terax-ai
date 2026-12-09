@@ -20,6 +20,8 @@ export type LiveSketch = {
   addDiagram: (text: string) => Promise<number>;
   /** Applies `sketch.edit` operations as one undo step. */
   edit: (ops: string) => Promise<EditOutcome>;
+  /** Puts a kept copy of the scene in place of what is there, as one undo step. */
+  replace: (scene: SceneData) => Promise<void>;
   /** Saves pending changes. */
   flush: () => Promise<void>;
 };

@@ -6,6 +6,47 @@ export type ConvertResult =
   | { ok: false; message: string };
 
 const TIMEOUT_MS = 15000;
+export const LAYOUT_TIMEOUT_MS = 10000;
+
+/** A node or group box from GraphX's own layout, in its coordinates. */
+export type LayoutBox = {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+};
+
+export type LayoutResult =
+  | { ok: true; boxes: LayoutBox[]; direction: "right" | "down" }
+  | { ok: false; message: string };
+
+const MAX_BOXES = 400;
+
+/** Only well-formed boxes: an id and four finite numbers. */
+export function parseLayoutBoxes(value: unknown): LayoutBox[] {
+  if (!Array.isArray(value)) return [];
+  const boxes: LayoutBox[] = [];
+  for (const item of value.slice(0, MAX_BOXES)) {
+    if (typeof item !== "object" || item === null) continue;
+    const { id, x, y, w, h } = item as Record<string, unknown>;
+    if (
+      typeof id === "string" &&
+      id.length <= 64 &&
+      [x, y, w, h].every((n) => typeof n === "number" && Number.isFinite(n)) &&
+      (w as number) > 0 &&
+      (h as number) > 0
+    )
+      boxes.push({
+        id,
+        x: x as number,
+        y: y as number,
+        w: w as number,
+        h: h as number,
+      });
+  }
+  return boxes;
+}
 
 /**
  * Converts Mermaid or PlantUML text to a GraphX spec with the engine's own
@@ -17,6 +58,7 @@ export class GraphConverter {
   private readonly token = crypto.randomUUID();
   private ready: Promise<void> | null = null;
   private readonly pending = new Map<string, (result: ConvertResult) => void>();
+  private readonly layouts = new Map<string, (result: LayoutResult) => void>();
   private readonly receive = (event: MessageEvent) => {
     if (
       event.source !== this.frame?.contentWindow ||
@@ -24,6 +66,20 @@ export class GraphConverter {
     )
       return;
     const { type, requestId } = event.data;
+    const laid =
+      typeof requestId === "string" ? this.layouts.get(requestId) : undefined;
+    if (laid && type === "terax:graphx:laid-out") {
+      laid({
+        ok: true,
+        boxes: parseLayoutBoxes(event.data.boxes),
+        direction: event.data.direction === "down" ? "down" : "right",
+      });
+      return;
+    }
+    if (laid && type === "terax:graphx:layout-error") {
+      laid({ ok: false, message: "GraphX could not lay out the document." });
+      return;
+    }
     const settle =
       typeof requestId === "string" ? this.pending.get(requestId) : undefined;
     if (!settle) return;
@@ -125,15 +181,57 @@ export class GraphConverter {
     });
   }
 
+  /**
+   * GraphX's own layout (ELK) of a spec, run off screen in the sandboxed
+   * frame: node and group boxes only, nothing drawn.
+   */
+  async layout(
+    spec: string,
+    timeoutMs = LAYOUT_TIMEOUT_MS,
+  ): Promise<LayoutResult> {
+    try {
+      await this.start();
+    } catch {
+      return { ok: false, message: "GraphX did not load." };
+    }
+    const requestId = crypto.randomUUID();
+    return new Promise<LayoutResult>((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.layouts.delete(requestId);
+        resolve({ ok: false, message: "The layout took too long." });
+      }, timeoutMs);
+      this.layouts.set(requestId, (result) => {
+        window.clearTimeout(timer);
+        this.layouts.delete(requestId);
+        resolve(result);
+      });
+      this.frame?.contentWindow?.postMessage(
+        { type: "terax:graphx:layout", token: this.token, requestId, spec },
+        "*",
+      );
+    });
+  }
+
   dispose() {
     window.removeEventListener("message", this.receive);
     for (const settle of this.pending.values())
       settle({ ok: false, message: "Closed." });
     this.pending.clear();
+    for (const settle of this.layouts.values())
+      settle({ ok: false, message: "Closed." });
+    this.layouts.clear();
     this.frame?.remove();
     this.frame = null;
     this.ready = null;
   }
+}
+
+let shared: GraphConverter | null = null;
+
+/** One hidden frame for a window's agent conversions and drawing layouts, made on first use. */
+export function sharedGraphConverter(): GraphConverter {
+  shared ??= new GraphConverter();
+  return shared;
 }
 
 /** One converter for the lifetime of a component, created on first use. */

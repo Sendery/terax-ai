@@ -296,6 +296,8 @@ fn is_allowed_command(command: &str) -> bool {
             | "sketch.exportFile"
             | "sketch.edit"
             | "sketch.library"
+            | "sketch.copies"
+            | "sketch.restore"
             | "graphx.convert"
             | "graphx.applyText"
             | "theme.list"
