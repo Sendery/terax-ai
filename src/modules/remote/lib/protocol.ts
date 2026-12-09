@@ -9,6 +9,7 @@ export const REMOTE_COMMAND_EVENT = "terax:remote-command";
  * Commands of the app's own registry a paired device may send. The tab and
  * terminal writes (docs/remote-peers.md) pass the webview's remote gate
  * first, which refuses private and non-terminal tabs and shell commands.
+ * `sketch.open` opens an empty drawing, with at most a title.
  */
 export const REMOTE_REGISTRY_COMMANDS = [
   "terminal.list",
@@ -22,6 +23,7 @@ export const REMOTE_REGISTRY_COMMANDS = [
   "tab.focus",
   "tab.rename",
   "tab.setColor",
+  "sketch.open",
 ] as const;
 
 /** Registry commands that reach the registry only through the remote gate. */
@@ -33,6 +35,7 @@ export const REMOTE_GATED_REGISTRY_COMMANDS = [
   "tab.focus",
   "tab.rename",
   "tab.setColor",
+  "sketch.open",
 ] as const satisfies readonly (typeof REMOTE_REGISTRY_COMMANDS)[number][];
 
 /** Commands that exist only for the remote bridge. */
@@ -103,6 +106,8 @@ export const REMOTE_WRITE_COMMANDS: readonly RemoteCommand[] = [
   "tab.focus",
   "tab.rename",
   "tab.setColor",
+  // Opens an empty drawing tab on the desktop.
+  "sketch.open",
   "remote.terminal.input",
   // Unredacted, unlike terminal.read: replicating a pane needs Can type.
   "remote.terminal.attach",

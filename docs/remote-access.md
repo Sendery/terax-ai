@@ -49,7 +49,7 @@ A paired device can:
 - with **Can type**: type text, press Enter, and send the keys a phone keyboard lacks (Esc, Tab, arrows, Ctrl-C and others), and start a pane that has not been started yet by focusing it on the desktop;
 - with **Can type**: write to the Terax AI chat (with photos), start a new chat, change its agent or model, stop it and answer its approvals; dictate with the desktop's local dictation; open text in the Reader, render its next segments and save the reading position and bookmarks.
 
-A paired device with **Can type** may also open, split and close terminals and focus, rename, colour and close tabs, and attach a pane to replicate its terminal; that is what a second Terax paired as a desktop uses (see [Desktop peers](remote-peers.md)). It cannot reach private terminals or non-terminal tabs at all, cannot run a shell command through those commands, and cannot call any other Terax command.
+A paired device with **Can type** may also open, split and close terminals, open an empty drawing, focus, rename, colour and close tabs, and attach a pane to replicate its terminal; the phone's Tabs view offers New tab (terminal, drawing, Terax AI chat) through those commands and `remote.chat.new`; that is what a second Terax paired as a desktop uses (see [Desktop peers](remote-peers.md)). It cannot reach private terminals or non-terminal tabs at all, cannot run a shell command through those commands, and cannot call any other Terax command.
 
 ## Protocol
 
@@ -81,7 +81,7 @@ Commands a device may send:
 | --- | --- | --- |
 | `terminal.list`, `terminal.read`, `space.list` | no | the app's command registry |
 | `terminal.focus` | yes | the app's command registry |
-| `terminal.open`, `terminal.split`, `terminal.close`, `tab.close`, `tab.focus`, `tab.rename`, `tab.setColor` | yes | `lib/peerCommands.ts`, then the app's command registry |
+| `terminal.open`, `terminal.split`, `terminal.close`, `tab.close`, `tab.focus`, `tab.rename`, `tab.setColor`, `sketch.open` | yes | `lib/peerCommands.ts`, then the app's command registry |
 | `remote.terminal.attach` | yes (the stream is unredacted) | `lib/peerCommands.ts` |
 | `remote.terminal.start` | yes (it starts a shell) | `lib/peerCommands.ts` |
 | `remote.agents` | no | the remote bridge |
@@ -102,7 +102,7 @@ Commands a device may send:
 
 `remote.flow.snapshot` wakes an on-demand Agent Flow source in the main window (`RemoteFlowSource`), which runs only while a phone has asked in the last 20 seconds and returns the detached window's snapshot without any run of a private shell. `remote.flow.trace` reads one transcript, and only for a session that snapshot already shows. On the phone the Agent Flow module runs unchanged; a small stand-in for Tauri's internals carries its one `invoke` (`agent_flow_trace`) to `remote.flow.trace`.
 
-The tab and terminal writes pass `lib/peerCommands.ts` before the registry: the pane or tab must exist and be a public terminal tab, `tab.close` needs an explicit `tabId` (the registry's default is the active tab), and `terminal.open` and `terminal.split` refuse a `command`, so none of them runs shell input. A device types through `remote.terminal.input` or `/api/terminal/<session>/input` instead. They are open to any device with **Can type**, phone or desktop, as the phone's own commands are.
+The tab and terminal writes pass `lib/peerCommands.ts` before the registry: the pane or tab must exist and be a public terminal tab, `tab.close` needs an explicit `tabId` (the registry's default is the active tab), `terminal.open` and `terminal.split` refuse a `command`, so none of them runs shell input, and `sketch.open` takes a title at most (never a `source` to draw). A device types through `remote.terminal.input` or `/api/terminal/<session>/input` instead. They are open to any device with **Can type**, phone or desktop, as the phone's own commands are.
 
 A pane of a restored tab nobody opened since has no shell yet: `remote.terminal.attach`, `remote.terminal.read`, `remote.terminal.input` and `remote.terminal.paste` refuse it with a message containing "has not started yet" (`REMOTE_NOT_STARTED_TEXT`, `isRemoteNotStarted` in `protocol.ts`). `remote.terminal.start {leafId}` starts that tab's shells where the tab sits, without switching the desktop to it, and answers `{leafId, tabId, started}` (`started` is false when it was already running). The phone's "Start it on the desktop" sends it, and a desktop peer sends it on its own when it opens such a pane.
 

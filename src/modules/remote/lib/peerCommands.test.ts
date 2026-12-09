@@ -146,6 +146,8 @@ describe("registry writes from a desktop peer", () => {
     await call("tab.rename", { tabId: 1, title: "api" });
     await call("tab.setColor", { tabId: 1, color: null });
     await call("tab.close", { tabId: 1 });
+    await call("sketch.open", { title: "  plan " });
+    await call("sketch.open", {});
     expect(callRegistry.mock.calls).toEqual([
       ["terminal.open", { cwd: "/tmp", title: "build" }],
       ["terminal.split", { leafId: 10, direction: "right" }],
@@ -154,7 +156,24 @@ describe("registry writes from a desktop peer", () => {
       ["tab.rename", { tabId: 1, title: "api" }],
       ["tab.setColor", { tabId: 1, color: null }],
       ["tab.close", { tabId: 1 }],
+      ["sketch.open", { title: "plan" }],
+      ["sketch.open", {}],
     ]);
+  });
+
+  it("opens only an empty drawing", async () => {
+    const { call, callRegistry } = setup();
+    for (const payload of [
+      { source: "graph TD; a-->b" },
+      { title: "" },
+      { title: "x".repeat(81) },
+      { title: 3 },
+    ])
+      expect(await call("sketch.open", payload)).toMatchObject({
+        ok: false,
+        error: { code: "invalid_payload" },
+      });
+    expect(callRegistry).not.toHaveBeenCalled();
   });
 
   it("never carries a shell command", async () => {

@@ -66,6 +66,16 @@ reaches the desktop as one bracketed paste, which a plain shell without
 bracketed paste refuses rather than running line by line. A refused text comes
 back to the field.
 
+The Tabs view's `+` (and its empty state) opens the desktop's New tab menu as
+far as the phone can follow it: a terminal (`terminal.open` with no command,
+in the desktop's working folder; the phone opens it at once, and the dock keeps
+it while a tab list sent before it existed arrives), an empty drawing
+(`sketch.open` with no source) and a new Terax AI chat (`remote.chat.new`, then
+the Pi-Terax view). Private terminals, editors, previews, GraphX from scratch
+and git views stay on the desktop. The commands go to the paired desktop only:
+a desktop it shows as a remote space is not reachable from the phone, which
+pairs with that desktop directly instead.
+
 A tapped link to anything but the tunnel (http, https or mailto) opens in the
 phone's browser; the page stays where it was.
 

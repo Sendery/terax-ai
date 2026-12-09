@@ -14,11 +14,13 @@ import {
 } from "./protocol";
 
 /**
- * What a desktop peer (docs/remote-peers.md) may do beyond a phone: attach a
- * pane to replicate its terminal, and open, split, close, focus, rename and
- * colour terminals and tabs. Every command acts only on what `remote.tabs`
- * shows a device: public terminal tabs. Registry writes are checked here and
- * then run by the registry itself; a shell command is never carried along.
+ * The remote gate for registry writes, which any device with Can type may
+ * send (a desktop peer, docs/remote-peers.md, or a phone): attach a pane to
+ * replicate its terminal, open, split, close, focus, rename and colour
+ * terminals and tabs, and open an empty drawing. Every command acts only on
+ * what `remote.tabs` shows a device: public terminal tabs. Registry writes are
+ * checked here and then run by the registry itself; a shell command is never
+ * carried along.
  */
 export type PeerCommandDeps = {
   getTabs: () => readonly Tab[];
@@ -180,6 +182,24 @@ export function createPeerHandlers(deps: PeerCommandDeps): RemoteHandlers {
       const tabId = id(body.tabId, "tabId");
       visibleTab(deps.getTabs(), tabId);
       return forward("tab.rename", { tabId, title: body.title });
+    },
+
+    // A new, empty drawing: a title at most, never a source to draw.
+    "sketch.open": (payload) => {
+      const body = payloadObject(payload);
+      only(body, ["title"]);
+      const { title } = body;
+      if (
+        title !== undefined &&
+        (typeof title !== "string" ||
+          title.trim().length === 0 ||
+          title.length > TITLE_MAX_CHARS)
+      )
+        invalid(`title must be 1 to ${TITLE_MAX_CHARS} characters`);
+      return forward(
+        "sketch.open",
+        title !== undefined ? { title: title.trim() } : {},
+      );
     },
 
     "tab.setColor": (payload) => {

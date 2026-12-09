@@ -91,6 +91,8 @@ fn classify_command(command: &str) -> Option<CommandRoute> {
         // and non-terminal tabs before calling the registry.
         "terminal.open" | "terminal.split" | "terminal.close" => (EVENT_REMOTE_COMMAND, true),
         "tab.close" | "tab.focus" | "tab.rename" | "tab.setColor" => (EVENT_REMOTE_COMMAND, true),
+        // A new, empty drawing tab; the gate drops any source to draw.
+        "sketch.open" => (EVENT_REMOTE_COMMAND, true),
         // Speaking renders audio for the phone; nothing plays on the desktop.
         "remote.voice.speak" => (EVENT_REMOTE_COMMAND, false),
         "remote.reader.list" | "remote.reader.document" => (EVENT_REMOTE_COMMAND, false),

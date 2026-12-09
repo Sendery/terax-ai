@@ -105,8 +105,12 @@ export function dockReducer(state: DockState, action: DockAction): DockState {
         ? { ...state, fresh: state.fresh.filter((id) => id !== action.leafId) }
         : state;
     case "prune": {
+      // A terminal opened a moment ago (one the phone just created) may not
+      // be in a list the desktop sent before it existed; it waits to settle.
       const alive = new Set(action.alive);
-      const gone = state.terminals.filter((id) => !alive.has(id));
+      const gone = state.terminals.filter(
+        (id) => !alive.has(id) && !state.fresh.includes(id),
+      );
       if (gone.length === 0) return state;
       let next = state;
       for (const leafId of gone)

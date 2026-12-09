@@ -4,6 +4,7 @@ import {
   IconButton,
 } from "@/modules/remote/web/components/Header";
 import { Icon } from "@/modules/remote/web/components/Icon";
+import { NewTabSheet } from "@/modules/remote/web/components/NewTabSheet";
 import { PaneGlyph } from "@/modules/remote/web/components/PaneGlyph";
 import { readJson, writeJson } from "@/modules/remote/web/lib/storage";
 import {
@@ -47,6 +48,7 @@ export default function TabsView({ active }: { active: boolean }) {
   );
   const groups = useMemo(() => tabsBySpace(shell.tabs), [shell.tabs]);
   const { tails, watch } = useTails(shell.api, active && mode === "cards");
+  const [newTab, setNewTab] = useState(false);
 
   const choose = (next: Mode) => {
     setMode(next);
@@ -57,11 +59,20 @@ export default function TabsView({ active }: { active: boolean }) {
     <div className="r-view">
       <DesktopHeader
         actions={
-          <IconButton
-            icon="refresh"
-            label="Refresh the tabs"
-            onClick={shell.refreshTabs}
-          />
+          <>
+            <IconButton
+              icon="refresh"
+              label="Refresh the tabs"
+              onClick={shell.refreshTabs}
+            />
+            {shell.canWrite ? (
+              <IconButton
+                icon="plus"
+                label="New tab on the desktop"
+                onClick={() => setNewTab(true)}
+              />
+            ) : null}
+          </>
         }
       />
       <div className="r-toolbar">
@@ -91,6 +102,15 @@ export default function TabsView({ active }: { active: boolean }) {
       ) : groups.length === 0 ? (
         <div className="r-scroll">
           <p className="r-hint">No public terminal is open on the desktop.</p>
+          {shell.canWrite ? (
+            <button
+              type="button"
+              className="r-wide"
+              onClick={() => setNewTab(true)}
+            >
+              Open a new tab
+            </button>
+          ) : null}
         </div>
       ) : mode === "cards" ? (
         <CardsMode groups={groups} tails={tails} watch={watch} />
@@ -104,6 +124,7 @@ export default function TabsView({ active }: { active: boolean }) {
           not shown.
         </p>
       ) : null}
+      {newTab ? <NewTabSheet onClose={() => setNewTab(false)} /> : null}
     </div>
   );
 }
