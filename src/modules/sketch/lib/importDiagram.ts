@@ -4,14 +4,15 @@ import { graphxToScene } from "@/modules/sketch/lib/graphxScene";
 import type { BinaryFileData } from "@excalidraw/excalidraw/types";
 
 /** The bounds `placeRightOf` reads from an element. */
-type Placed = { x: number; width: number };
+type Placed = { x: number; width: number; y?: number };
 
 /** Gap between what is drawn and what is added, in canvas units. */
 export const IMPORT_GAP = 120;
 
 /**
- * Shifts `added` so it starts to the right of `existing`. A drawing with
- * nothing in it, or nothing added, keeps the positions as they are.
+ * Shifts `added` so it starts to the right of `existing`, top-aligned with
+ * it. A drawing with nothing in it, or nothing added, keeps the positions as
+ * they are.
  */
 export function placeRightOf<T extends Placed>(
   existing: readonly Placed[],
@@ -25,11 +26,25 @@ export function placeRightOf<T extends Placed>(
     (min, element) => Math.min(min, element.x),
     Infinity,
   );
+  const top = existing.reduce(
+    (min, element) => Math.min(min, element.y ?? Infinity),
+    Infinity,
+  );
+  const addedTop = added.reduce(
+    (min, element) => Math.min(min, element.y ?? Infinity),
+    Infinity,
+  );
   const dx =
     Number.isFinite(right) && Number.isFinite(left)
       ? right + IMPORT_GAP - left
       : 0;
-  return added.map((element) => ({ ...element, x: element.x + dx }));
+  const dy =
+    Number.isFinite(top) && Number.isFinite(addedTop) ? top - addedTop : 0;
+  return added.map((element) => ({
+    ...element,
+    x: element.x + dx,
+    ...(element.y === undefined ? {} : { y: element.y + dy }),
+  }));
 }
 
 export type DiagramShapes = {

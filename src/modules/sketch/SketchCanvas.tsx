@@ -217,34 +217,39 @@ export default function SketchCanvas({
   );
 
   // The user's own library items are kept for every drawing; GraphX items are not saved.
+  const pendingLibrary = useRef<LibraryItems | null>(null);
+  const saveLibrary = useCallback(() => {
+    const baseline = libraryBaseline.current;
+    const items = pendingLibrary.current;
+    if (libraryTimer.current) clearTimeout(libraryTimer.current);
+    libraryTimer.current = null;
+    pendingLibrary.current = null;
+    if (!baseline || !items) return;
+    saveUserLibrary(baseline, items as unknown as LibraryItemLike[]).then(
+      (saved) => {
+        libraryBaseline.current = saved;
+      },
+      (error: unknown) =>
+        onMessage?.(
+          error instanceof Error
+            ? `The library was not saved: ${error.message}`
+            : "The library was not saved.",
+        ),
+    );
+  }, [onMessage]);
+
   const onLibraryChange = useCallback(
     (items: LibraryItems) => {
-      const baseline = libraryBaseline.current;
-      if (!baseline) return;
+      if (!libraryBaseline.current) return;
+      pendingLibrary.current = items;
       if (libraryTimer.current) clearTimeout(libraryTimer.current);
-      libraryTimer.current = setTimeout(() => {
-        saveUserLibrary(baseline, items as unknown as LibraryItemLike[]).then(
-          (saved) => {
-            libraryBaseline.current = saved;
-          },
-          (error: unknown) =>
-            onMessage?.(
-              error instanceof Error
-                ? `The library was not saved: ${error.message}`
-                : "The library was not saved.",
-            ),
-        );
-      }, LIBRARY_SAVE_DELAY_MS);
+      libraryTimer.current = setTimeout(saveLibrary, LIBRARY_SAVE_DELAY_MS);
     },
-    [onMessage],
+    [saveLibrary],
   );
 
-  useEffect(
-    () => () => {
-      if (libraryTimer.current) clearTimeout(libraryTimer.current);
-    },
-    [],
-  );
+  // A library change still waiting is saved when the drawing goes away.
+  useEffect(() => () => saveLibrary(), [saveLibrary]);
 
   useEffect(() => registerFlush?.(flush), [registerFlush, flush]);
 
