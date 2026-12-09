@@ -77,7 +77,8 @@ pub fn validate_media_path(path: &str) -> Result<(PathBuf, MediaKind, u64), Stri
         )
     };
     media_kind(&given).ok_or_else(expected)?;
-    let real = fs::canonicalize(&given).map_err(|e| format!("cannot read {}: {e}", given.display()))?;
+    let real =
+        fs::canonicalize(&given).map_err(|e| format!("cannot read {}: {e}", given.display()))?;
     let kind = media_kind(&real).ok_or_else(expected)?;
     let meta = fs::metadata(&real).map_err(|e| format!("cannot read {}: {e}", real.display()))?;
     if !meta.is_file() {
@@ -149,7 +150,11 @@ fn whole(value: &Value) -> Option<u64> {
 }
 
 fn text(value: &Value) -> Option<String> {
-    value.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 /// "30000/1001" is 29.97; "0/0" means unknown.
@@ -176,7 +181,8 @@ fn rotation(stream: &Value) -> Option<i64> {
 /// -show_streams`. Cover art in an audio file is a video stream ffprobe marks
 /// as an attached picture; it is not video.
 pub fn parse_probe(json: &str) -> Result<Probe, String> {
-    let root: Value = serde_json::from_str(json).map_err(|_| "ffprobe sent unreadable output".to_string())?;
+    let root: Value =
+        serde_json::from_str(json).map_err(|_| "ffprobe sent unreadable output".to_string())?;
     let streams = root["streams"].as_array().cloned().unwrap_or_default();
     let video = streams.iter().find(|s| {
         s["codec_type"] == "video" && whole(&s["disposition"]["attached_pic"]).unwrap_or(0) == 0
@@ -259,7 +265,10 @@ pub fn read_inline_sheet(dir: &Path, path: &str, limit: u64) -> Result<Vec<u8>, 
     if file.parent() != Some(dir.as_path()) {
         return Err(refused());
     }
-    let name = file.file_name().and_then(|n| n.to_str()).ok_or_else(refused)?;
+    let name = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(refused)?;
     if !is_sheet_name(name) {
         return Err(refused());
     }
@@ -398,8 +407,15 @@ fn fit_filter(side: u32) -> String {
 
 fn probe(ffprobe: &Path, path: &Path) -> Result<Probe, String> {
     let mut cmd = Command::new(ffprobe);
-    cmd.args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
-        .arg(input_arg(path));
+    cmd.args([
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+    ])
+    .arg(input_arg(path));
     let ran = run(cmd, PROBE_TIMEOUT)?;
     if !ran.success {
         return Err(if ran.stderr.is_empty() {
@@ -411,13 +427,28 @@ fn probe(ffprobe: &Path, path: &Path) -> Result<Probe, String> {
     parse_probe(&String::from_utf8_lossy(&ran.stdout))
 }
 
-fn cut_frame(ffmpeg: &Path, path: &Path, at: f64, out: &Path, timeout: Duration) -> Result<(), String> {
+fn cut_frame(
+    ffmpeg: &Path,
+    path: &Path,
+    at: f64,
+    out: &Path,
+    timeout: Duration,
+) -> Result<(), String> {
     let mut cmd = Command::new(ffmpeg);
     cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-ss"])
         .arg(format!("{at:.3}"))
         .arg("-i")
         .arg(input_arg(path))
-        .args(["-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn", "-vf"])
+        .args([
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-an",
+            "-sn",
+            "-dn",
+            "-vf",
+        ])
         .arg(fit_filter(FRAME_LONG_SIDE))
         .args(["-q:v", "4", "-f", "image2", "-y"])
         .arg(out);
@@ -436,18 +467,34 @@ fn cut_frame(ffmpeg: &Path, path: &Path, at: f64, out: &Path, timeout: Duration)
     }
 }
 
-fn tile(ffmpeg: &Path, pattern: &Path, frames: u32, out: &Path, timeout: Duration) -> Result<(u32, u32), String> {
+fn tile(
+    ffmpeg: &Path,
+    pattern: &Path,
+    frames: u32,
+    out: &Path,
+    timeout: Duration,
+) -> Result<(u32, u32), String> {
     let (columns, rows) = sheet_grid(frames);
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-f", "image2", "-start_number", "1", "-i"])
-        .arg(pattern)
-        .arg("-vf")
-        .arg(format!(
-            "{},tile={columns}x{rows}:padding=4:margin=4",
-            fit_filter(TILE_LONG_SIDE)
-        ))
-        .args(["-frames:v", "1", "-q:v", "4", "-y"])
-        .arg(out);
+    cmd.args([
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "image2",
+        "-start_number",
+        "1",
+        "-i",
+    ])
+    .arg(pattern)
+    .arg("-vf")
+    .arg(format!(
+        "{},tile={columns}x{rows}:padding=4:margin=4",
+        fit_filter(TILE_LONG_SIDE)
+    ))
+    .args(["-frames:v", "1", "-q:v", "4", "-y"])
+    .arg(out);
     let ran = run(cmd, timeout)?;
     if ran.success && fs::metadata(out).map(|m| m.len() > 0).unwrap_or(false) {
         make_private(out);
@@ -533,7 +580,9 @@ fn frames_for(
         }
     }
     if failed > 0 {
-        notes.push(format!("ffmpeg found no frame at {failed} of the requested times."));
+        notes.push(format!(
+            "ffmpeg found no frame at {failed} of the requested times."
+        ));
     }
     if frames.is_empty() {
         return Ok((frames, None));
@@ -582,7 +631,9 @@ fn inspect_with(
             }
         },
         None => {
-            notes.push(format!("ffprobe was not found; {INSTALL_HINT} for duration, codecs and size."));
+            notes.push(format!(
+                "ffprobe was not found; {INSTALL_HINT} for duration, codecs and size."
+            ));
             None
         }
     };
@@ -597,7 +648,9 @@ fn inspect_with(
             frames_for(tool, &path, duration, count, deadline, &dir()?, &mut notes)?
         }
         (None, true) => {
-            notes.push(format!("ffmpeg was not found; {INSTALL_HINT} to see frames."));
+            notes.push(format!(
+                "ffmpeg was not found; {INSTALL_HINT} to see frames."
+            ));
             (Vec::new(), None)
         }
         (_, false) => {
@@ -654,7 +707,10 @@ mod tests {
         let (real, kind, bytes) = validate_media_path(clip.to_str().unwrap()).unwrap();
         assert_eq!(real, fs::canonicalize(&clip).unwrap());
         assert_eq!((kind, bytes), (MediaKind::Video, 12));
-        assert_eq!(validate_media_path(song.to_str().unwrap()).unwrap().1, MediaKind::Audio);
+        assert_eq!(
+            validate_media_path(song.to_str().unwrap()).unwrap().1,
+            MediaKind::Audio
+        );
         assert!(validate_media_path("clip.mp4").is_err());
         assert!(validate_media_path(notes.to_str().unwrap()).is_err());
         assert!(validate_media_path(dir.join("missing.mov").to_str().unwrap()).is_err());
@@ -673,7 +729,10 @@ mod tests {
     #[test]
     fn typescript_sources_are_not_mistaken_for_transport_streams() {
         assert_eq!(media_kind(Path::new("/a/app.ts")), None);
-        assert_eq!(media_kind(Path::new("/a/clip.m2ts")), Some(MediaKind::Video));
+        assert_eq!(
+            media_kind(Path::new("/a/clip.m2ts")),
+            Some(MediaKind::Video)
+        );
         assert_eq!(media_kind(Path::new("/a/noext")), None);
     }
 
@@ -763,14 +822,19 @@ mod tests {
         jpeg.extend_from_slice(&[0; 32]);
         let good = dir.join("media-1-2-3-sheet.jpg");
         fs::write(&good, &jpeg).unwrap();
-        assert_eq!(read_inline_sheet(&dir, good.to_str().unwrap(), 1024).unwrap(), jpeg);
+        assert_eq!(
+            read_inline_sheet(&dir, good.to_str().unwrap(), 1024).unwrap(),
+            jpeg
+        );
         let outside = base.join("media-1-2-4-sheet.jpg");
         fs::write(&outside, &jpeg).unwrap();
         assert!(read_inline_sheet(&dir, outside.to_str().unwrap(), 1024).is_err());
         let fake = dir.join("media-1-2-5-sheet.jpg");
         fs::write(&fake, b"GIF89a").unwrap();
         assert!(read_inline_sheet(&dir, fake.to_str().unwrap(), 1024).is_err());
-        assert!(read_inline_sheet(&dir, good.to_str().unwrap(), 8).unwrap_err().contains("KiB"));
+        assert!(read_inline_sheet(&dir, good.to_str().unwrap(), 8)
+            .unwrap_err()
+            .contains("KiB"));
         fs::remove_dir_all(&base).unwrap();
     }
 
@@ -785,14 +849,25 @@ mod tests {
             let report = inspect_with(clip.to_str().unwrap(), Some(2), || Ok(dir.clone())).unwrap();
             assert!(!report.tools.ffmpeg);
             assert!(report.frames.is_empty());
-            assert!(report.notes.iter().any(|n| n.contains("brew install ffmpeg")));
+            assert!(report
+                .notes
+                .iter()
+                .any(|n| n.contains("brew install ffmpeg")));
             fs::remove_dir_all(&dir).unwrap();
             return;
         };
         let mut cmd = Command::new(ffmpeg);
         cmd.args([
-            "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-            "testsrc=duration=4:size=320x240:rate=10", "-pix_fmt", "yuv420p", "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=4:size=320x240:rate=10",
+            "-pix_fmt",
+            "yuv420p",
+            "-y",
         ])
         .arg(&clip);
         let made = run(cmd, Duration::from_secs(20)).unwrap();
@@ -800,15 +875,23 @@ mod tests {
 
         let frames_dir = dir.join(MEDIA_DIR);
         fs::create_dir_all(&frames_dir).unwrap();
-        let report = inspect_with(clip.to_str().unwrap(), Some(4), || Ok(frames_dir.clone())).unwrap();
+        let report =
+            inspect_with(clip.to_str().unwrap(), Some(4), || Ok(frames_dir.clone())).unwrap();
         assert_eq!(report.kind, MediaKind::Video);
         assert!(report.tools.ffmpeg);
         if report.tools.ffprobe {
             assert_eq!(report.probe.duration_seconds, Some(4.0));
             let video = report.probe.video.as_ref().unwrap();
-            assert_eq!((video.width, video.height, video.fps), (Some(320), Some(240), Some(10.0)));
             assert_eq!(
-                report.frames.iter().map(|f| f.time_seconds).collect::<Vec<_>>(),
+                (video.width, video.height, video.fps),
+                (Some(320), Some(240), Some(10.0))
+            );
+            assert_eq!(
+                report
+                    .frames
+                    .iter()
+                    .map(|f| f.time_seconds)
+                    .collect::<Vec<_>>(),
                 vec![0.5, 1.5, 2.5, 3.5]
             );
         }
@@ -818,7 +901,11 @@ mod tests {
         }
         let sheet = report.sheet.as_ref().expect("contact sheet");
         assert_eq!((sheet.columns, sheet.rows), (2, 2));
-        let name = Path::new(&sheet.path).file_name().unwrap().to_str().unwrap();
+        let name = Path::new(&sheet.path)
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
         assert!(is_sheet_name(name));
         assert!(read_inline_sheet(&frames_dir, &sheet.path, 1024 * 1024).is_ok());
         fs::remove_dir_all(&dir).unwrap();
