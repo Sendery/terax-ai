@@ -30,11 +30,14 @@ import {
 } from "@/modules/tasks/lib/task";
 import {
   isSttLanguage,
+  isSttLocalModel,
   isSttMode,
   MAX_TRANSCRIBE_FILE_SECONDS,
   STT_LANGUAGE_VALUES,
+  STT_LOCAL_MODELS,
   STT_MODES,
   type SttLanguage,
+  type SttLocalModel,
   type SttMode,
 } from "@/modules/stt/lib/settings";
 import { DEFAULT_MAX_TOTAL } from "@/modules/tts/lib/chunk";
@@ -258,13 +261,16 @@ type BaseCommandPayloads = {
   "tts.speak": { text: string; voiceId?: string; language?: TtsLanguage };
   "tts.stopSpeaking": undefined;
   "dictation.status": undefined;
-  "dictation.install": { withModel?: boolean } | undefined;
-  "dictation.start": undefined | Record<string, never>;
+  "dictation.install":
+    | { withModel?: boolean; dictationModel?: SttLocalModel }
+    | undefined;
+  "dictation.start": undefined | { dictationModel?: SttLocalModel };
   "dictation.stop": undefined | Record<string, never>;
   "dictation.transcribe": {
     path: string;
     spokenLanguage?: SttLanguage;
     writingStyle?: SttMode;
+    dictationModel?: SttLocalModel;
   };
 };
 
@@ -1333,32 +1339,47 @@ const COMMAND_SCHEMAS: Record<CommandId, CommandSchema> = {
   "dictation.status": {
     id: "dictation.status",
     description:
-      "Local dictation (speech to text): the active provider, the dictation engine and model (installed, running, the hardware plan), install jobs, the language, writing style and dictionary size, and the memory tiers (Light is installable; Medium and High are planned).",
+      "Local dictation (speech to text): the active provider and model, every dictation engine and model (installed, running, ready, the hardware plan), install jobs, the language, writing style and dictionary size, and the memory tiers with their models (Light: Rumble-2-Flash or Cohere Transcribe 2 Nano; Medium: Cohere Transcribe 2; High is planned).",
     params: [],
   },
   "dictation.install": {
     id: "dictation.install",
     description:
-      "Install the Light dictation engine (Rumble-2-Flash, about 1 GB, not quantized) into the private speech directory, with the Python runtime first when it is missing and the model in the same job. Returns a job id; follow it with dictation.status.",
+      "Install a local dictation model (bf16, not quantized) into the private speech directory: its engine, with the Python runtime first when it is missing, and the model in the same job; only the model when its engine is already installed. Models: rumble-2-flash (about 1 GB), cohere-transcribe-2-nano (about 0.9 GB) and cohere-transcribe-2 (about 4.3 GB). Returns a job id (null when nothing was missing); follow it with dictation.status.",
     params: [
       {
         name: "withModel",
         type: "boolean",
         required: false,
-        description: "Also download Rumble-2-Flash. Default true.",
+        description: "Also download the model. Default true; false installs the engine alone.",
+      },
+      {
+        name: "dictationModel",
+        type: "enum",
+        required: false,
+        description: "Dictation model. Default: the model chosen in Settings, Dictation.",
+        values: STT_LOCAL_MODELS,
       },
     ],
   },
   "dictation.start": {
     id: "dictation.start",
     description:
-      "Start the dictation engine on the configured device and load its model. Returns as soon as the start is requested; poll dictation.status until the engine reports ready (running with the model loaded and self-tested).",
-    params: [],
+      "Start the dictation engine of a model on the configured device and load the model. Returns as soon as the start is requested; poll dictation.status until the engine reports ready (running with the model loaded and self-tested).",
+    params: [
+      {
+        name: "dictationModel",
+        type: "enum",
+        required: false,
+        description: "Dictation model. Default: the model chosen in Settings, Dictation.",
+        values: STT_LOCAL_MODELS,
+      },
+    ],
   },
   "dictation.stop": {
     id: "dictation.stop",
     description:
-      "Stop the dictation engine and free its memory. Returns the engines that were stopped.",
+      "Stop every running dictation engine and free its memory. Returns the engines that were stopped.",
     params: [],
   },
   "dictation.transcribe": {
@@ -1385,6 +1406,13 @@ const COMMAND_SCHEMAS: Record<CommandId, CommandSchema> = {
         description:
           "Writing style: minimal (drop fillers only), prompt, casual or formal. Default: the Dictation setting.",
         values: STT_MODES,
+      },
+      {
+        name: "dictationModel",
+        type: "enum",
+        required: false,
+        description: "Dictation model. Default: the model chosen in Settings, Dictation.",
+        values: STT_LOCAL_MODELS,
       },
     ],
   },
@@ -1554,7 +1582,9 @@ export type CommandHandlers = ControlHandlers & {
   installDictation: (
     payload: CommandPayloads["dictation.install"],
   ) => Promise<unknown> | unknown;
-  startDictation: () => Promise<unknown> | unknown;
+  startDictation: (
+    payload: CommandPayloads["dictation.start"],
+  ) => Promise<unknown> | unknown;
   stopDictation: () => Promise<unknown> | unknown;
   transcribeDictation: (
     payload: CommandPayloads["dictation.transcribe"],
@@ -2237,19 +2267,56 @@ export function validateCommandRequest(
   }
 
   if (id === "dictation.install") {
+    const unknown = Object.keys(obj).find((key) => key !== "withModel" && key !== "dictationModel");
+    if (unknown) return invalidPayload(`dictation.install does not accept ${unknown}`);
     if (obj.withModel !== undefined && typeof obj.withModel !== "boolean") {
       return invalidPayload("dictation.install payload.withModel must be a boolean");
+    }
+    if (obj.dictationModel !== undefined && !isSttLocalModel(obj.dictationModel)) {
+      return invalidPayload(
+        `dictation.install requires payload.dictationModel to be one of ${STT_LOCAL_MODELS.join(", ")}`,
+      );
+    }
+    if (obj.withModel === false && obj.dictationModel !== undefined) {
+      return invalidPayload(
+        "dictation.install takes dictationModel only when withModel is not false",
+      );
     }
     return {
       ok: true,
       value: {
         id,
-        payload: obj.withModel !== undefined ? { withModel: obj.withModel } : {},
+        payload: {
+          ...(obj.withModel !== undefined ? { withModel: obj.withModel } : {}),
+          ...(obj.dictationModel !== undefined
+            ? { dictationModel: obj.dictationModel as SttLocalModel }
+            : {}),
+        },
       },
     };
   }
 
-  if (id === "dictation.start" || id === "dictation.stop") {
+  if (id === "dictation.start") {
+    const unknown = Object.keys(obj).find((key) => key !== "dictationModel");
+    if (unknown) return invalidPayload(`dictation.start does not accept ${unknown}`);
+    if (obj.dictationModel !== undefined && !isSttLocalModel(obj.dictationModel)) {
+      return invalidPayload(
+        `dictation.start requires payload.dictationModel to be one of ${STT_LOCAL_MODELS.join(", ")}`,
+      );
+    }
+    return {
+      ok: true,
+      value: {
+        id,
+        payload:
+          obj.dictationModel !== undefined
+            ? { dictationModel: obj.dictationModel as SttLocalModel }
+            : {},
+      },
+    };
+  }
+
+  if (id === "dictation.stop") {
     if (Object.keys(obj).length > 0) {
       return invalidPayload(`${id} does not accept arguments`);
     }
@@ -2272,6 +2339,11 @@ export function validateCommandRequest(
         `dictation.transcribe requires payload.writingStyle to be one of ${STT_MODES.join(", ")}`,
       );
     }
+    if (obj.dictationModel !== undefined && !isSttLocalModel(obj.dictationModel)) {
+      return invalidPayload(
+        `dictation.transcribe requires payload.dictationModel to be one of ${STT_LOCAL_MODELS.join(", ")}`,
+      );
+    }
     return {
       ok: true,
       value: {
@@ -2280,6 +2352,9 @@ export function validateCommandRequest(
           path: path.value,
           ...(obj.spokenLanguage !== undefined ? { spokenLanguage: obj.spokenLanguage as SttLanguage } : {}),
           ...(obj.writingStyle !== undefined ? { writingStyle: obj.writingStyle as SttMode } : {}),
+          ...(obj.dictationModel !== undefined
+            ? { dictationModel: obj.dictationModel as SttLocalModel }
+            : {}),
         },
       },
     };
@@ -2591,7 +2666,7 @@ async function dispatchCommand(
     case "dictation.install":
       return handlers.installDictation(request.payload);
     case "dictation.start":
-      return handlers.startDictation();
+      return handlers.startDictation(request.payload);
     case "dictation.stop":
       return handlers.stopDictation();
     case "dictation.transcribe":

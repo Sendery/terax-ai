@@ -4,7 +4,12 @@ const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
 import { usePreferencesStore } from "@/modules/settings/preferences";
-import { dictationStatusCommand, dictationTranscribeCommand } from "./commands";
+import {
+  dictationInstallCommand,
+  dictationStatusCommand,
+  dictationStopCommand,
+  dictationTranscribeCommand,
+} from "./commands";
 
 function engine(overrides: Record<string, unknown> = {}) {
   return {
@@ -84,9 +89,58 @@ describe("dictation commands", () => {
     expect(report.dictionaryTerms).toBe(1);
     expect(report.tiers.map((tier) => tier.state)).toEqual([
       "available",
-      "planned",
+      "available",
       "planned",
     ]);
+    expect(report.tiers[1].models).toEqual(["cohere-transcribe-2"]);
+  });
+
+  it("installs a model's engine with that model, or only the model", async () => {
+    invoke.mockResolvedValueOnce(status()).mockResolvedValueOnce(7);
+    await expect(
+      dictationInstallCommand({ dictationModel: "cohere-transcribe-2" }),
+    ).resolves.toEqual({ jobId: 7, engine: "cohere", model: "cohere-transcribe-2" });
+    expect(invoke).toHaveBeenLastCalledWith("tts_install_engine", {
+      engine: "cohere",
+      withModel: true,
+      model: "cohere-transcribe-2",
+    });
+
+    const withCohere = {
+      ...status(),
+      transcribers: [engine(), engine({ id: "cohere", running: false, port: null, token: null })],
+      transcriberModels: [
+        { id: "rumble-2-flash", engine: "rumble", downloaded: true, sizeBytes: 1 },
+        { id: "cohere-transcribe-2-nano", engine: "cohere", downloaded: true, sizeBytes: 1 },
+        { id: "cohere-transcribe-2", engine: "cohere", downloaded: false, sizeBytes: 0 },
+      ],
+    };
+    invoke.mockResolvedValueOnce(withCohere).mockResolvedValueOnce(8);
+    await expect(
+      dictationInstallCommand({ dictationModel: "cohere-transcribe-2" }),
+    ).resolves.toMatchObject({ jobId: 8 });
+    expect(invoke).toHaveBeenLastCalledWith("tts_download_model", {
+      model: "cohere-transcribe-2",
+    });
+
+    invoke.mockResolvedValueOnce(withCohere);
+    await expect(dictationInstallCommand()).resolves.toEqual({
+      jobId: null,
+      engine: "rumble",
+      model: "rumble-2-flash",
+    });
+  });
+
+  it("stops every running dictation engine", async () => {
+    invoke
+      .mockResolvedValueOnce({
+        ...status(),
+        transcribers: [engine(), engine({ id: "cohere", port: 51_001 })],
+      })
+      .mockResolvedValue(undefined);
+    await expect(dictationStopCommand()).resolves.toEqual({ stopped: ["rumble", "cohere"] });
+    expect(invoke).toHaveBeenCalledWith("tts_stop", { engine: "rumble" });
+    expect(invoke).toHaveBeenCalledWith("tts_stop", { engine: "cohere" });
   });
 
   it("refuses to transcribe while the engine is stopped", async () => {
@@ -146,6 +200,32 @@ describe("dictation commands", () => {
     const report = await dictationTranscribeCommand({ path: "/tmp/a.wav" });
     expect(report.raw).toBe("hola");
     expect(responses).toHaveLength(0);
+  });
+
+  it("transcribes with the model the request names", async () => {
+    invoke
+      .mockResolvedValueOnce({
+        ...status(),
+        transcribers: [engine({ id: "cohere", port: 51_002 })],
+        transcriberModels: [
+          { id: "cohere-transcribe-2-nano", engine: "cohere", downloaded: true, sizeBytes: 1 },
+        ],
+      })
+      .mockResolvedValueOnce(new ArrayBuffer(8));
+    const fetchMock = vi.fn(
+      async (_url: string, _init: RequestInit = {}) =>
+        new Response(JSON.stringify({ text: "hola", language: null, audioMs: 1000, elapsedMs: 20 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const report = await dictationTranscribeCommand({
+      path: "/tmp/a.wav",
+      dictationModel: "cohere-transcribe-2-nano",
+    });
+    expect(fetchMock.mock.calls[0][0]).toContain(":51002/transcribe?model=cohere-transcribe-2-nano");
+    expect(report.model).toBe("cohere-transcribe-2-nano");
   });
 
   it("reports a refused request as a plain command failure", async () => {
