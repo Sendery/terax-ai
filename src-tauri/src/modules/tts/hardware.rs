@@ -390,14 +390,14 @@ fn cohere_plan(hw: &Hardware, cores: u32) -> EnginePlan {
         let mut p = base("mps", hw);
         p.dtype = Some("bfloat16".into());
         p.notes.push(
-            "Runs on the Apple GPU (MPS) in bfloat16: 0.9 GB of weights for Nano, 4.3 GB for the 2B model, no quantization.".into(),
+            "Runs on the Apple GPU (MPS) in bfloat16: 0.9 GB of weights for Nano, 4.3 GB for the 2B model, no quantization. Nano measured 25 to 50 times faster than real time on an 8 GB M2.".into(),
         );
         p
     } else {
         let mut p = base("cpu", hw);
         p.threads = Some(cores.min(8));
         p.notes.push(format!(
-            "Runs on the CPU in float32 with {} threads: about 1.8 GB of memory for Nano, 8.6 GB for the 2B model.",
+            "Runs on the CPU in float32 with {} threads: about 1.8 GB of memory for Nano, 8.6 GB for the 2B model. Nano measured 11 to 13 times faster than real time on 4 Apple M2 cores.",
             cores.min(8)
         ));
         if let Some(gpu) = &hw.nvidia {

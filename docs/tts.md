@@ -276,6 +276,22 @@ are wanted, then `verbatim`. `digits` has no switch; the model writes numbers
 as digits by itself. With `language=auto` the model does not report what it
 detected, so the response carries `language: null`.
 
+Measured on an 8 GB M2 through the sidecar's `Host` and engine, with the
+pinned venv, while other builds kept the machine busy (load average about 10),
+on clips spoken by macOS `say` (Mónica, Samantha):
+
+| Model | Device | Load | 14 s Spanish | 15.6 s English | 2.9 s Spanish | Memory | Word errors |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Cohere Transcribe 2 Nano | MPS bf16 | 1.7 s from memory, self-test 2.9 s | 0.56 s (25x) | 0.49 s (32x) | 0.15 s (19x) | 1.7 GB MPS, 2.7 GB peak | 0 on all four clips |
+| Cohere Transcribe 2 Nano | CPU fp32, 4 threads | self-test 1.1 s | 1.30 s (11x) | 1.16 s (13x) | 0.59 s (5x) | 2.1 GB | 0 |
+| Rumble-2-Flash | MPS bf16 | 2.2 s from memory, self-test 4.9 s | 1.20 s (12x) | 0.96 s (16x) | 0.30 s (10x) | 1.4 GB MPS, 2.2 GB peak | 0 |
+
+Nano also ran at 53x on the Spanish clip in a quieter moment. Both were exact
+on these clean synthetic clips; real microphones and accents are where the
+published FLEURS numbers (Nano 2.7% Spanish, 4.0% English) apply. The 2B model
+was not run: 4.3 GB of weights on that 8 GB machine, with under 8 GB of free
+disk, would have swapped. Rumble's CPU run swapped and is not reported.
+
 `POST /transcribe` takes a 16 kHz mono 16-bit WAV body (up to 20 MB) with
 `model`, `language` (`auto` or an app tag) and the `filler`, `verbatim` and
 `digits` switches in the query, and the dictionary terms in the
