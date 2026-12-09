@@ -2,7 +2,7 @@ import { validateConvertedSpec } from "@/modules/graphx/lib/converted";
 import { parseGraphSource } from "@/modules/graphx/lib/document";
 import { describe, expect, it } from "vitest";
 import { diagramToGraphx, extractDiagram } from "./diagram";
-import { graphxToScene } from "./graphxScene";
+import { engineRects, graphxToScene } from "./graphxScene";
 import { graphxDataOf } from "./sceneTypes";
 
 const doc = {
@@ -252,5 +252,66 @@ describe("GraphX -> drawing -> GraphX", () => {
     const spec = JSON.parse(diagramToGraphx(extractDiagram(restyled)));
     const e3 = spec.edges.find((e: { id: string }) => e.id === "e3");
     expect(e3.kind).toBeUndefined();
+  });
+});
+
+describe("GraphX's own layout", () => {
+  const boxes = [
+    { id: "web", x: 0, y: 0, w: 110, h: 40 },
+    { id: "api", x: 200, y: 100, w: 110, h: 40 },
+    { id: "db", x: 400, y: 100, w: 110, h: 40 },
+    { id: "jobs", x: 400, y: 200, w: 110, h: 40 },
+    { id: "orders", x: 600, y: 0, w: 110, h: 40 },
+    { id: "backend", x: 180, y: 60, w: 360, h: 200 },
+  ];
+
+  it("places nodes centre for centre, spread to fit the components", () => {
+    const sizes = new Map([
+      ["a", { w: 220, h: 64 }],
+      ["b", { w: 220, h: 64 }],
+    ]);
+    const rects = engineRects(
+      ["a", "b"],
+      sizes,
+      [
+        { id: "a", x: 0, y: 0, w: 110, h: 32 },
+        { id: "b", x: 200, y: 0, w: 110, h: 32 },
+      ],
+      { x: 10, y: 20 },
+    );
+    expect(rects?.get("a")).toEqual({ x: 10, y: 20, width: 220, height: 64 });
+    // Spread by 2 on x: the centres stay apart in proportion and never overlap.
+    expect(rects?.get("b")?.x).toBe(410);
+  });
+
+  it("falls back unless every leaf has a box", () => {
+    const sizes = new Map([["a", { w: 10, h: 10 }]]);
+    expect(engineRects(["a"], sizes, [], { x: 0, y: 0 })).toBeNull();
+    expect(engineRects(["a"], sizes, undefined, { x: 0, y: 0 })).toBeNull();
+    expect(
+      engineRects(["a", "b"], sizes, [{ id: "a", x: 0, y: 0, w: 1, h: 1 }], {
+        x: 0,
+        y: 0,
+      }),
+    ).toBeNull();
+  });
+
+  it("draws with GraphX's layout and keeps the round trip", () => {
+    const scene = graphxToScene(JSON.stringify(doc), { layout: boxes });
+    expect(scene.layout).toBe("graphx");
+    const body = (id: string) =>
+      scene.elements.find(
+        (e) => graphxDataOf(e)?.id === id && graphxDataOf(e)?.role === "node",
+      );
+    // GraphX put orders right of web on the same row; the drawing keeps that.
+    const middle = (id: string) =>
+      (body(id)?.y ?? 0) + (body(id)?.height ?? 0) / 2;
+    expect(middle("orders")).toBeCloseTo(middle("web"));
+    expect((body("orders")?.x ?? 0) > (body("web")?.x ?? 0)).toBe(true);
+    const spec = JSON.parse(diagramToGraphx(extractDiagram(scene.elements)));
+    expect(
+      spec.nodes.find((n: { id: string }) => n.id === "api"),
+    ).toMatchObject({ parent: "backend", heat: 85 });
+    expect(graphxToScene(JSON.stringify(doc)).layout).toBe("layered");
   });
 });

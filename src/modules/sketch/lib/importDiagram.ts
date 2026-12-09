@@ -1,3 +1,7 @@
+import {
+  type LayoutResult,
+  sharedGraphConverter,
+} from "@/modules/graphx/lib/converter";
 import { looksLikeGraphx } from "@/modules/sketch/lib/diagram";
 import { prepareNewElements } from "@/modules/sketch/lib/excalidrawShell";
 import { graphxToScene } from "@/modules/sketch/lib/graphxScene";
@@ -51,22 +55,36 @@ export type DiagramShapes = {
   elements: (Placed & { id: string })[];
   files: BinaryFileData[];
   warnings: string[];
+  /** For GraphX: whether GraphX's own layout placed it, or the fallback. */
+  layout?: "graphx" | "layered";
 };
+
+/** GraphX's layout of a document, or nothing when the frame is unavailable or slow. */
+async function engineLayout(text: string): Promise<LayoutResult | null> {
+  try {
+    return await sharedGraphConverter().layout(text);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Mermaid or GraphX text as Excalidraw elements. GraphX is drawn directly with
- * the GraphX library components, keeping its data; Mermaid goes through
+ * the GraphX library components, keeping its data, where GraphX's own layout
+ * puts them (the layered layout when its frame cannot answer); Mermaid goes through
  * Excalidraw's own Mermaid import. Both load on first use.
  */
 export async function diagramShapes(text: string): Promise<DiagramShapes> {
   if (looksLikeGraphx(text)) {
-    const scene = graphxToScene(text);
+    const laid = await engineLayout(text);
+    const scene = graphxToScene(text, laid?.ok ? { layout: laid.boxes } : {});
     return {
       elements: (await prepareNewElements(
         scene.elements,
       )) as DiagramShapes["elements"],
       files: [],
       warnings: scene.warnings,
+      layout: scene.layout,
     };
   }
   const [{ parseMermaidToExcalidraw }, { convertToExcalidrawElements }] =

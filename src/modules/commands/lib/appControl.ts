@@ -2,7 +2,7 @@ import {
   type GraphOrigin,
   toGraphDocument,
 } from "@/modules/graphx/lib/converted";
-import { GraphConverter } from "@/modules/graphx/lib/converter";
+import { sharedGraphConverter } from "@/modules/graphx/lib/converter";
 import { chatHandlers } from "@/modules/remote/lib/companionHandlers";
 import { remoteNative } from "@/modules/remote/lib/native";
 import { remoteOwnsShortcut, useRemotePeers } from "@/modules/remote-peer";
@@ -98,13 +98,7 @@ const EMPTY_SCENE: StoredScene = {
   files: {},
 };
 
-let converter: GraphConverter | null = null;
-
-/** One hidden GraphX frame for every agent conversion, made on first use. */
-function graphConverter(): GraphConverter {
-  converter ??= new GraphConverter();
-  return converter;
-}
+const graphConverter = sharedGraphConverter;
 
 async function convertText(
   format: GraphOrigin["format"],
@@ -287,6 +281,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
       const sketchId = newSketchId();
       let shapes = 0;
       let warnings: string[] = [];
+      let layout: string | undefined;
       if (source) {
         const drawn = await diagramShapes(source);
         const files = Object.fromEntries(
@@ -299,6 +294,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
         });
         shapes = drawn.elements.length;
         warnings = drawn.warnings;
+        layout = drawn.layout;
       }
       const tabId = host.openSketchTab({
         sketchId,
@@ -309,6 +305,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
         sketchId,
         title: title ?? "Drawing",
         shapes,
+        ...(layout ? { layout } : {}),
         ...(warnings.length ? { warnings } : {}),
       };
     },

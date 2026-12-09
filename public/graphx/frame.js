@@ -74,6 +74,59 @@
       reply("terax:graphx:convert-error", { requestId, message });
     }
   };
+  // A drawing asks for GraphX's own layout of a spec. The spec is mounted off screen
+  // with links and markup removed, and only ids and numbers go back to the parent.
+  const MAX_LAYOUT_CHARS = 256 * 1024, LAYOUT_TIMEOUT_MS = 12000;
+  const FORBIDDEN = /^(?:links|url|href|src|srcdoc|on[a-z]+)$|_html$/i;
+  const scrub = (value, depth) => {
+    if (depth > 12) return undefined;
+    if (Array.isArray(value)) return value.slice(0, 1000).map(item => scrub(item, depth + 1));
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const [key, item] of Object.entries(value)) if (!FORBIDDEN.test(key)) out[key] = scrub(item, depth + 1);
+      return out;
+    }
+    return typeof value === "string" ? value.slice(0, 4000) : value;
+  };
+  const layout = async data => {
+    const requestId = data.requestId;
+    if (typeof requestId !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(requestId)) return;
+    let box = null, mounted = null, timer = 0;
+    try {
+      if (typeof data.spec !== "string" || data.spec.length > MAX_LAYOUT_CHARS) throw Error("size");
+      const spec = scrub(JSON.parse(data.spec), 0);
+      const nodes = spec && Array.isArray(spec.nodes) ? spec.nodes : [];
+      if (nodes.length < 1 || nodes.length > 300 || (spec.edges !== undefined && (!Array.isArray(spec.edges) || spec.edges.length > 800))) throw Error("spec");
+      for (const key of ["tour", "collapsed", "focus", "initialView", "flows", "timeline"]) delete spec[key];
+      spec.initialDepth = 16;
+      spec.fx = false;
+      const ids = new Set(nodes.map(node => node && node.id).filter(id => typeof id === "string"));
+      GraphX.injectCSS();
+      for (const style of document.querySelectorAll("head style")) authorizeEngineHeadStyle(style);
+      box = document.createElement("div");
+      box.style.cssText = "position:fixed;left:-20000px;top:0;width:1600px;height:1000px;overflow:hidden";
+      document.body.appendChild(box);
+      mounted = GraphX.mount(box, spec, { height: 1000, lang: "en", fx: false });
+      for (const style of box.querySelectorAll("style")) authorizeEngineStyle(style);
+      await Promise.race([mounted.ready, new Promise((_, reject) => { timer = setTimeout(() => reject(Error("timeout")), LAYOUT_TIMEOUT_MS); })]);
+      const round = value => Math.round(value * 10) / 10;
+      const boxes = [];
+      for (const [id, rect] of mounted.state.rects) {
+        if (!ids.has(id) || !rect) continue;
+        const numbers = [rect.x, rect.y, rect.w, rect.h].map(Number);
+        if (!numbers.every(Number.isFinite)) continue;
+        boxes.push({ id, x: round(numbers[0]), y: round(numbers[1]), w: round(numbers[2]), h: round(numbers[3]) });
+        if (boxes.length >= 400) break;
+      }
+      reply("terax:graphx:laid-out", { requestId, boxes, direction: mounted.state.dir === "down" ? "down" : "right" });
+    } catch {
+      reply("terax:graphx:layout-error", { requestId });
+    } finally {
+      clearTimeout(timer);
+      try { mounted?.destroy(); } catch {}
+      box?.remove();
+    }
+  };
   const cancelCapture = () => { capture?.cancel(); capture = null; };
   async function snapshot(requestId) {
     if (!rendered || capture || typeof requestId !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(requestId)) {
@@ -133,6 +186,7 @@
     const data = event.data;
     if (data.type === "terax:graphx:hello") { reply("terax:graphx:ready"); return; }
     if (data.type === "terax:graphx:convert") { convert(data); return; }
+    if (data.type === "terax:graphx:layout") { void layout(data); return; }
     if (owner && data.documentId === owner.documentId && data.revision === owner.revision) {
       if (data.type === "terax:graphx:capture") { void snapshot(data.requestId); return; }
       if (data.type === "terax:graphx:cancel-capture") { if (capture?.requestId === data.requestId) cancelCapture(); return; }

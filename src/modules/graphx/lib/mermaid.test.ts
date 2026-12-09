@@ -31,6 +31,8 @@ type Frame = {
     spec: Spec | null;
     replies: Reply[];
   }>;
+  /** The spec the last mount received. */
+  mounted: () => Spec | null;
   /** Posts any message to a fresh adapter and answers its replies. */
   request: (data: Record<string, unknown>) => Promise<Reply[]>;
   engine: {
@@ -62,6 +64,8 @@ function stubElement() {
     querySelector: () => null,
     matches: () => false,
     addEventListener() {},
+    appendChild() {},
+    remove() {},
   };
 }
 
@@ -114,11 +118,17 @@ function loadFrame(): Frame {
   engine.injectCSS = () => {};
   engine.mount = (_host: unknown, spec: Spec) => {
     mounted = JSON.parse(JSON.stringify(spec));
-    return { ready: Promise.resolve(), destroy() {} };
+    const rects = new Map<string, unknown>(
+      spec.nodes.map((n, i) => [String(n.id), { x: i * 100.04, y: 10, w: 80, h: 40 }]),
+    );
+    rects.set("not-a-node", { x: 0, y: 0, w: 1, h: 1 });
+    rects.set("broken", { x: Number.NaN, y: 0, w: 1, h: 1 });
+    return { ready: Promise.resolve(), state: { rects, dir: spec.direction }, destroy() {} };
   };
   let revision = 0;
   return {
     engine,
+    mounted: () => mounted,
     async request(data: Record<string, unknown>) {
       replies = [];
       runInContext(frameSource, context);
@@ -561,5 +571,53 @@ describe("conversion requests from the editor", () => {
     expect(refused?.type).toBe("terax:graphx:convert-error");
     expect(String(refused?.message)).toMatch(/startgantt|UML/);
     expect(await ask({ requestId: "bad id!", format: "mermaid", source: "flowchart LR\nA-->B" })).toEqual([]);
+  });
+});
+
+const notReady = (reply: Reply) => reply.type !== "terax:graphx:ready";
+
+describe("frame layout for drawings", () => {
+  it("lays out a spec off screen and answers only ids and numbers", async () => {
+    const frame = loadFrame();
+    const spec = {
+      title: "x",
+      direction: "down",
+      nodes: [
+        { id: "a", label: "A", links: [{ url: "https://x" }], summary_html: "<b>x</b>" },
+        { id: "b", label: "B" },
+        { id: "broken", label: "C" },
+      ],
+      edges: [{ from: "a", to: "b" }],
+      tour: { title: "t", steps: [] },
+      initialDepth: 0,
+    };
+    const replies = (
+      await frame.request({ type: "terax:graphx:layout", requestId: "req-1", spec: JSON.stringify(spec) })
+    ).filter(notReady);
+    expect(replies).toEqual([
+      expect.objectContaining({
+        type: "terax:graphx:laid-out",
+        requestId: "req-1",
+        direction: "down",
+        boxes: [
+          { id: "a", x: 0, y: 10, w: 80, h: 40 },
+          { id: "b", x: 100, y: 10, w: 80, h: 40 },
+        ],
+      }),
+    ]);
+    const mounted = frame.mounted() as unknown as Record<string, unknown> & { nodes: Record<string, unknown>[] };
+    expect(mounted.nodes[0]).not.toHaveProperty("links");
+    expect(mounted.nodes[0]).not.toHaveProperty("summary_html");
+    expect(mounted).not.toHaveProperty("tour");
+    expect(mounted.initialDepth).toBe(16);
+  });
+
+  it("refuses malformed requests", async () => {
+    const frame = loadFrame();
+    const ask = async (requestId: string, spec: string) =>
+      (await frame.request({ type: "terax:graphx:layout", requestId, spec })).filter(notReady);
+    expect(await ask("bad id!", "{}")).toEqual([]);
+    for (const spec of ["nope", JSON.stringify({ nodes: [] }), "x".repeat(300 * 1024)])
+      expect((await ask("r", spec)).map((r) => r.type)).toEqual(["terax:graphx:layout-error"]);
   });
 });
