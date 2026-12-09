@@ -69,6 +69,20 @@ describe("parseStoredTasks", () => {
     expect(restored.seed).toBeUndefined();
   });
 
+  it("moves a task off a model its vendor retired", () => {
+    const [codex, claude, pi, current] = parseStoredTasks([
+      { ...task("codex"), agent: "codex", model: "gpt-5.1-codex" },
+      { ...task("claude"), agent: "claude", model: "claude-sonnet-4-5" },
+      { ...task("pi"), agent: "pi", model: "openai/gpt-5" },
+      { ...task("current"), agent: "codex", model: "gpt-6.2-sol" },
+    ]);
+    expect(codex.model).toBe("gpt-6.2-sol");
+    expect(claude.model).toBe("claude-sonnet-5-5");
+    // Pi takes patterns resolved against its own registry; left alone.
+    expect(pi.model).toBe("openai/gpt-5");
+    expect(current.model).toBe("gpt-6.2-sol");
+  });
+
   it("drops an entry whose agent is not a supported CLI", () => {
     expect(parseStoredTasks([{ ...task("bad"), agent: "gemini" }])).toEqual([]);
   });

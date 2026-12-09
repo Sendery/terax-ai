@@ -60,10 +60,9 @@ export type ModelPreset = {
 };
 
 /**
- * Short model names each CLI resolves. Deliberately curated rather than
- * discovered: spawning an agent to list models on every editor open would be
- * slow and would need workspace authorization. A task can always carry a custom
- * value instead.
+ * Short model names each CLI resolves, used until the CLI's model catalogue
+ * has been listed (see `agentModelPresets`). The editor never spawns an agent
+ * to list models itself. A task can always carry a custom value instead.
  *
  * Pi's presets are provider qualified on purpose. `--model` takes a pattern,
  * and a bare pattern that several configured providers can satisfy is rejected
@@ -83,16 +82,42 @@ const MODEL_PRESETS: Record<TaskAgent, readonly ModelPreset[]> = {
     { value: "sonnet", label: "Sonnet" },
     { value: "opus", label: "Opus" },
     { value: "haiku", label: "Haiku" },
+    { value: "fable", label: "Fable" },
   ],
   codex: [
-    { value: "gpt-5.1-codex", label: "GPT-5.1 Codex" },
-    { value: "gpt-5.1-codex-mini", label: "GPT-5.1 Codex mini" },
-    { value: "gpt-5.1", label: "GPT-5.1" },
+    { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
+    { value: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
+    { value: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
+    { value: "gpt-6-luna", label: "GPT-6 Luna" },
   ],
 };
 
-export function agentModelPresets(agent: TaskAgent): readonly ModelPreset[] {
-  return MODEL_PRESETS[agent];
+/** The AI provider whose model catalogue lists what each task agent runs. */
+export const TASK_AGENT_CATALOG = {
+  pi: "cli-pi",
+  claude: "cli-claude",
+  codex: "cli-codex",
+} as const satisfies Record<TaskAgent, string>;
+
+const MAX_LISTED_PRESETS = 60;
+
+/**
+ * The models offered for a task's agent. Once the chat's model picker has
+ * listed the CLI's catalogue (`listed`, read from the saved catalogue, never
+ * fetched here), the editor offers the same models the picker does; until
+ * then, the curated names above. Pi keeps its version-agnostic patterns first.
+ */
+export function agentModelPresets(
+  agent: TaskAgent,
+  listed: readonly { wire: string; label: string }[] = [],
+): readonly ModelPreset[] {
+  if (listed.length === 0) return MODEL_PRESETS[agent];
+  const fromCatalog = listed
+    .slice(0, MAX_LISTED_PRESETS)
+    .map((m) => ({ value: m.wire, label: m.label }));
+  const ordered = agent === "pi" ? [...MODEL_PRESETS.pi, ...fromCatalog] : fromCatalog;
+  const seen = new Set<string>();
+  return ordered.filter((preset) => !seen.has(preset.value) && seen.add(preset.value));
 }
 
 /**

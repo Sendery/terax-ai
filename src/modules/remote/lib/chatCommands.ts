@@ -141,8 +141,11 @@ export function statusOf(
 }
 
 /**
- * Models a phone may pick: the fixed catalogue entries whose provider needs
- * no key or has one, plus the current selection, capped for a phone list.
+ * Models a phone (or an agent through chat.state) may pick: the given entries
+ * whose provider needs no key or has one, plus the current selection, each
+ * once and capped for a phone list. The caller passes the user's starred
+ * models ahead of the built-in list, so catalogue models starred in the
+ * desktop picker are offered too.
  */
 export function offeredModels(
   models: readonly ModelInfo[],
@@ -160,9 +163,11 @@ export function offeredModels(
       label: selected.label,
       provider: label(selected.provider),
     });
+  const seen = new Set(out.map((m) => m.id));
   for (const model of models) {
     if (out.length >= max) break;
-    if (model.id === selected?.id || !usable(model.provider)) continue;
+    if (seen.has(model.id) || !usable(model.provider)) continue;
+    seen.add(model.id);
     out.push({
       id: model.id,
       label: model.label,

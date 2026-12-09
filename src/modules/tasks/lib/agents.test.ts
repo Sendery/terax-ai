@@ -52,6 +52,25 @@ describe("task agents", () => {
     expect(agentModelPresets("claude").map((p) => p.value)).toContain("sonnet");
   });
 
+  it("offers the models the CLI listed once its catalogue is known", () => {
+    const listed = [
+      { wire: "gpt-6.2-sol", label: "GPT-6.2-Sol" },
+      { wire: "gpt-6.1-sol", label: "GPT-6.1-Sol" },
+    ];
+    expect(agentModelPresets("codex", listed)).toEqual([
+      { value: "gpt-6.2-sol", label: "GPT-6.2-Sol" },
+      { value: "gpt-6.1-sol", label: "GPT-6.1-Sol" },
+    ]);
+    // Pi keeps its version-agnostic patterns ahead of the listed models.
+    const pi = agentModelPresets("pi", [{ wire: "anthropic/claude-opus-5-5", label: "anthropic/claude-opus-5-5" }]);
+    expect(pi[0].value).toBe("anthropic/sonnet");
+    expect(pi[pi.length - 1].value).toBe("anthropic/claude-opus-5-5");
+  });
+
+  it("offers no retired Codex model as a preset", () => {
+    expect(agentModelPresets("codex").map((p) => p.value)).not.toContain("gpt-5.1-codex");
+  });
+
   it("qualifies pi presets by provider, since a bare pattern can be ambiguous", () => {
     // pi rejects a --model pattern several configured providers can satisfy,
     // so an unqualified preset would fail every run on a multi provider setup.

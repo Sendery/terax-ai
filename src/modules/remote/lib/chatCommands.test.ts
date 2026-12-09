@@ -188,6 +188,20 @@ describe("offeredModels", () => {
     ]);
   });
 
+  it("offers each model once, starred catalogue models included", () => {
+    const starred = [
+      { id: "cli-codex::gpt-6.1-sol", provider: "cli-claude", label: "GPT-6.1-Sol" },
+      { id: "a", provider: "openai", label: "A" },
+    ] as ModelInfo[];
+    expect(
+      offeredModels([...starred, ...models], providers, (p) => p !== "anthropic", {
+        id: "a",
+        label: "A",
+        provider: "openai",
+      }).map((m) => m.id),
+    ).toEqual(["a", "cli-codex::gpt-6.1-sol", "c"]);
+  });
+
   it("caps the list", () => {
     expect(offeredModels(models, providers, () => true, null, 2)).toHaveLength(
       2,
