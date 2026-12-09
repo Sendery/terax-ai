@@ -9,7 +9,7 @@ its behaviour; this file records how the pieces talk to each other.
 | Screen | Drawn by |
 | --- | --- |
 | Conexiones, Personalizar conexión | Android app, local page `assets/home/index.html` |
-| Settings (version and updates, appearance) | Android app, local page `assets/home/settings.html` (`SettingsActivity`), opened from the gear on Conexiones and from the gear in a desktop's Flow and Tabs headers |
+| Settings (version and updates, speech models, appearance) | Android app, local page `assets/home/settings.html` (`SettingsActivity`), opened from the gear on Conexiones and from the gear in a desktop's Flow and Tabs headers |
 | Everything inside one desktop (Pi-Terax, Flow, Pestañas, terminals, Reader) | `remote.html`, served by that desktop |
 | Reader with the screen off | Android foreground service (MediaSession) |
 

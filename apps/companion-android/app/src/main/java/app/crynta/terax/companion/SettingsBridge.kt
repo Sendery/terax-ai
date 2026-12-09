@@ -57,6 +57,9 @@ class SettingsBridge(private val host: Host) {
         fun checkForUpdate()
         fun installUpdate()
         fun installDesktopVersion(id: String)
+        fun installModel(id: String)
+        fun cancelModel(id: String)
+        fun uninstallModel(id: String)
         fun close()
     }
 
@@ -85,6 +88,24 @@ class SettingsBridge(private val host: Host) {
     fun installDesktopVersion(id: String?) {
         if (id.isNullOrEmpty()) return
         main.post { host.installDesktopVersion(id) }
+    }
+
+    @JavascriptInterface
+    fun installModel(id: String?) {
+        if (id.isNullOrEmpty()) return
+        main.post { host.installModel(id) }
+    }
+
+    @JavascriptInterface
+    fun cancelModel(id: String?) {
+        if (id.isNullOrEmpty()) return
+        main.post { host.cancelModel(id) }
+    }
+
+    @JavascriptInterface
+    fun uninstallModel(id: String?) {
+        if (id.isNullOrEmpty()) return
+        main.post { host.uninstallModel(id) }
     }
 
     @JavascriptInterface

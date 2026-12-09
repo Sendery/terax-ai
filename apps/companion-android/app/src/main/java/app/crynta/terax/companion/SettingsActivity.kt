@@ -2,6 +2,7 @@ package app.crynta.terax.companion
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -23,6 +24,7 @@ import android.widget.FrameLayout
 class SettingsActivity : Activity(), SettingsBridge.Host {
     private lateinit var store: DesktopStore
     private lateinit var home: HomeStore
+    private lateinit var models: ModelManager
     private lateinit var root: FrameLayout
     private var webView: WebView? = null
 
@@ -30,11 +32,13 @@ class SettingsActivity : Activity(), SettingsBridge.Host {
         super.onCreate(savedInstanceState)
         store = DesktopStore(this)
         home = HomeStore(this)
+        models = ModelManager.get(this)
         root = FrameLayout(this)
         root.padForSystemInsets()
         setContentView(root)
         createWebView()
         UpdateCheckState.listen(this) { pushState() }
+        models.listen(this) { pushState() }
     }
 
     override fun onResume() {
@@ -50,6 +54,7 @@ class SettingsActivity : Activity(), SettingsBridge.Host {
 
     override fun onDestroy() {
         UpdateCheckState.listen(this, null)
+        models.listen(this, null)
         webView?.let {
             root.removeView(it)
             it.destroy()
@@ -77,8 +82,13 @@ class SettingsActivity : Activity(), SettingsBridge.Host {
 
     // ----- SettingsBridge.Host -----
 
-    override fun stateJson(): String =
-        settingsState(store, home, isSystemDark(), ClientInfo.version, UpdateCheckState.json()).toString()
+    override fun stateJson(): String {
+        val problem = EdgeSpeech.nativeProblem(this)
+        return settingsState(store, home, isSystemDark(), ClientInfo.version, UpdateCheckState.json())
+            .put("models", models.json(problem == null, problem))
+            .put("freeBytes", models.freeBytes())
+            .toString()
+    }
 
     override fun saveAppearance(appearance: Appearance) {
         home.saveAppearance(appearance)
@@ -98,6 +108,25 @@ class SettingsActivity : Activity(), SettingsBridge.Host {
     override fun installDesktopVersion(id: String) {
         val version = home.stats(id)?.version?.takeIf { VersionCheck.isVersion(it) } ?: return
         openCompanionDownload(this, version)
+    }
+
+    override fun installModel(id: String) {
+        if (EdgeSpeech.nativeProblem(this) != null) return
+        models.install(id)
+    }
+
+    override fun cancelModel(id: String) = models.cancel(id)
+
+    override fun uninstallModel(id: String) {
+        val model = ModelCatalog.find(id) ?: return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.model_uninstall_title)
+            .setMessage(getString(R.string.model_uninstall_message, model.title))
+            .setPositiveButton(R.string.model_uninstall) { _, _ ->
+                models.uninstall(id) { EdgeSpeech.get(this).release(it) }
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .show()
     }
 
     override fun close() = finish()

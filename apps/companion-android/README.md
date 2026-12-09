@@ -16,7 +16,8 @@ The app does six things:
 5. Plays Reader documents with the screen off from a foreground media service.
 6. Has a Settings screen (`SettingsActivity`, local page `assets/home/settings.html`), opened
    from the gear on the connections screen or from inside a desktop: the app's version and each
-   desktop's, an update check against the GitHub releases, and the app's appearance.
+   desktop's, an update check against the GitHub releases, on-device speech models to install
+   or remove, and the app's appearance.
 
 ## Prerequisites
 
@@ -32,6 +33,7 @@ The app does six things:
 ```sh
 cd apps/companion-android
 scripts/fetch-tailcat.sh
+scripts/fetch-sherpa-onnx.sh
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -39,8 +41,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 `scripts/fetch-tailcat.sh` downloads tailcat v0.8.0 for Android arm64, checks its SHA-256 and
 installs it as `app/src/main/jniLibs/arm64-v8a/libtailcat.so`. The binary is not committed.
 Android only allows executing files from the native library directory, which is why an
-executable ships under a library name. Every build, unit tests included
-(`./gradlew testDebugUnitTest`), stops with a message if the file is missing.
+executable ships under a library name. `scripts/fetch-sherpa-onnx.sh` downloads sherpa-onnx
+v2.0.4's Android build with onnxruntime linked in statically, checks its SHA-256 and installs its
+arm64 `libsherpa-onnx-jni.so` (26.5 MB, about 10.6 MB compressed in the APK), the engine of the
+on-device speech models. Neither library is committed. Every build, unit tests included
+(`./gradlew testDebugUnitTest`), stops with a message if one is missing.
 
 ## How pairing works
 
@@ -86,6 +91,39 @@ play/pause, next and speed. Headset button: one press plays or pauses, two mark 
 go back a sentence. It reports progress and marks with `remote.reader.progress` and asks the
 desktop to render ahead with `remote.reader.prepare`. A paused reading stops after 15 minutes.
 
+## Speech on the phone
+
+Settings > Speech models on this phone installs models that run on the phone through
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0, GPL-free since 2.0, which dropped
+espeak-ng). Nothing is bundled: each model is downloaded on demand (`ModelManager`), one at a time,
+with progress and cancel, into `<files>/models/<id>.partial/`, every file from a Hugging Face URL
+pinned to a commit, HTTPS only (redirects included), never longer than its pinned size, resumed
+with a Range request after a dropped connection, and checked against its pinned SHA-256 before it
+takes its name (`ModelDownloader`). A complete download is renamed to `<files>/models/<id>/` with a
+marker of the catalog's fingerprint; uninstalling deletes the directory, and directories the
+catalog no longer owns are deleted on start (`ModelStore`). A download needs its size plus 200 MB
+free.
+
+| Model | Use | Languages | Size | License |
+| --- | --- | --- | --- | --- |
+| Canary 180M Flash int8 | Dictation, punctuated | es, en, de, fr (chosen, not detected) | 207 MB | CC-BY-4.0 (NVIDIA) |
+| Whisper tiny int8 | Dictation, smallest | 99, detected | 104 MB | MIT (OpenAI) |
+| Supertonic 3 int8 | Reader and read-aloud voice | 31, es and en included | 145 MB | OpenRAIL-M weights, MIT code (Supertone) |
+
+The catalog (`ModelCatalog`) pins each file's URL, size and SHA-256. `SpeechEngines.kt` loads them
+with the sherpa-onnx Kotlin API, vendored unchanged from v2.0.4 under
+`app/src/main/java/com/k2fsa/sherpa/onnx/` (the JNI library binds to those class and field names).
+Long takes are cut at their quietest moment into pieces the recognizer can take (15 s for Whisper
+tiny, which loops on a full 30 s window; 25 s for Canary). Supertonic reads the language it is
+given, or the one `LanguageGuess` finds in the text. `EdgeSpeech` loads a model on first use and
+frees it after three idle minutes or when it is uninstalled.
+
+`EdgeEngineHostTest` runs the real engines on a Mac: `scripts/fetch-sherpa-onnx.sh --host` fetches
+the macOS arm64 build of the same JNI library into `app/build/sherpa-host`, and with
+`TERAX_SHERPA_HOST_LIB=app/build/sherpa-host TERAX_EDGE_MODELS=<dir>` the test downloads the
+catalog with the app's downloader, reads Spanish and English aloud and transcribes the audio back
+with both dictation models. Without the variables it is skipped.
+
 ## Settings and updates
 
 **Check for updates** reads `https://api.github.com/repos/Sendery/terax-ai/releases` (unauthenticated,
@@ -112,6 +150,8 @@ reported last and, when it is newer than the app, the APK of its version.
 App code uses only the Kotlin standard library and Android framework APIs, plus:
 
 - `com.journeyapps:zxing-android-embedded` 4.3.0 for QR scanning.
+- sherpa-onnx v2.0.4 (Apache-2.0): the arm64 JNI library, fetched by
+  `scripts/fetch-sherpa-onnx.sh`, and its Kotlin API, vendored in `com.k2fsa.sherpa.onnx`.
 - `androidx.core:core` 1.13.1 for `FileProvider` (camera captures). zxing-android-embedded also
   calls `androidx.core` at runtime without declaring it in its POM.
 - Tests: `junit:junit` 4.13.2 and `org.json:json` 20240303 (Android's `org.json` is a stub in
@@ -124,7 +164,9 @@ App code uses only the Kotlin standard library and Android framework APIs, plus:
 - "Notify me when it needs me" is stored with the card but sends nothing yet: there is no
   background polling.
 - A custom card icon is initials only; an image is not supported yet.
-- arm64 only.
+- arm64 only, on-device speech included.
+- A model download lives as long as the app's process; one interrupted by Android resumes from
+  the files already on disk the next time it is started from Settings.
 - Tokens are stored in private preferences, not yet protected by the Keystore.
 - The loopback port is kept per desktop when it is free; when it is not, the page gets a new
   origin and its browser storage starts empty.

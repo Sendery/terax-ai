@@ -48,6 +48,7 @@
     if (!state) return;
     ui.applyAppearance(appearance());
     renderAbout();
+    renderModels();
     renderAppearance();
   }
 
@@ -94,6 +95,72 @@
     var desktops = state.desktops || [];
     $("desktop-versions").hidden = desktops.length === 0;
     $("desktop-versions").innerHTML = desktops.map(desktopRow).join("");
+  }
+
+  /* ------------------------------------------------------------------ models */
+
+  function bytesLabel(n) {
+    if (!n || n < 0) return "0 MB";
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + " GB";
+    if (n >= 1e6) return Math.round(n / 1e6) + " MB";
+    return Math.max(1, Math.round(n / 1e3)) + " kB";
+  }
+
+  var KIND_LABELS = { stt: "Dictation", tts: "Reading voice" };
+
+  function modelAction(m) {
+    var id = esc(m.id);
+    if (m.state === "downloading" || m.state === "queued") {
+      return '<button type="button" class="chip-btn" data-model-cancel="' + id + '"><span>' + ui.icon("close", 16) + "</span>Cancel</button>";
+    }
+    if (m.installed) {
+      return '<button type="button" class="chip-btn danger" data-model-uninstall="' + id + '"><span>' + ui.icon("trash", 16) + "</span>Uninstall</button>";
+    }
+    return '<button type="button" class="chip-btn" data-model-install="' + id + '"' + (m.available === false ? " disabled" : "") + "><span>" +
+      ui.icon("download", 16) + "</span>Install · " + bytesLabel(m.sizeBytes) + "</button>";
+  }
+
+  function modelStatus(m) {
+    if (m.state === "queued") return "Waiting for the download before it";
+    if (m.state === "downloading") {
+      var pct = m.sizeBytes ? Math.min(100, Math.floor((m.doneBytes / m.sizeBytes) * 100)) : 0;
+      return '<span class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i style="width:' + pct +
+        '%"></i></span><small>' + (m.state === "downloading" && m.verifying ? "Checking" : "Downloading") + " " +
+        bytesLabel(m.doneBytes) + " of " + bytesLabel(m.sizeBytes) + " · " + pct + " %</small>";
+    }
+    if (m.state === "failed") return '<span class="row-note err">' + esc(m.error || "The download failed") + "</span>";
+    if (m.installed) return "Installed · " + bytesLabel(m.bytesOnDisk) + " on this phone";
+    if (m.bytesOnDisk > 0) return "Partly downloaded · " + bytesLabel(m.bytesOnDisk) + " kept to resume";
+    if (m.available === false) return '<span class="row-note err">' + esc(m.unavailableReason || "Not available in this build") + "</span>";
+    return "Not installed";
+  }
+
+  function modelRow(m) {
+    var langs = (m.languages || []).join(", ");
+    return '<div class="list-row column model" data-model="' + esc(m.id) + '">' +
+      '<div class="list-line"><b>' + esc(m.title) + '</b><span class="muted">' + esc(KIND_LABELS[m.kind] || m.kind) + "</span></div>" +
+      '<div class="row-text muted">' + esc(m.description || "") + (langs ? " · " + esc(langs) : "") + "</div>" +
+      '<div class="row-text muted">' + esc(m.license || "") + (m.source ? ' · <span class="mono">' + esc(m.source) + "</span>" : "") + "</div>" +
+      '<div class="model-status">' + modelStatus(m) + "</div>" +
+      '<div class="row-actions">' + modelAction(m) + "</div></div>";
+  }
+
+  function renderModels() {
+    var models = state.models || [];
+    $("models").innerHTML = models.length ? models.map(modelRow).join("") : '<div class="list-row muted">No models are offered in this build.</div>';
+    var used = models.reduce(function (sum, m) { return sum + (m.bytesOnDisk || 0); }, 0);
+    $("storage").textContent = "Speech models use " + bytesLabel(used) + (state.freeBytes ? " · " + bytesLabel(state.freeBytes) + " free on this phone" : "");
+  }
+
+  function bindModels() {
+    $("models").addEventListener("click", function (e) {
+      var install = e.target.closest("[data-model-install]");
+      if (install) { call("installModel", install.getAttribute("data-model-install")); return; }
+      var cancel = e.target.closest("[data-model-cancel]");
+      if (cancel) { call("cancelModel", cancel.getAttribute("data-model-cancel")); return; }
+      var remove = e.target.closest("[data-model-uninstall]");
+      if (remove) call("uninstallModel", remove.getAttribute("data-model-uninstall"));
+    });
   }
 
   /* -------------------------------------------------------------- appearance */
@@ -219,6 +286,11 @@
         { id: "a", name: "Mac Studio", version: "0.9.0-dev.40", lastSeenMs: now, update: { side: "companion", required: false, version: "0.9.0-dev.40" } },
         { id: "b", name: "MacBook M2", version: "0.9.0-dev.37", lastSeenMs: now - 3600e3, update: { side: "desktop", required: false, version: "0.9.0-dev.37" } }
       ],
+      models: [
+        { id: "stt-sample", kind: "stt", title: "Whisper tiny", description: "Dictation in 99 languages", languages: ["es", "en"], license: "MIT", source: "huggingface.co", sizeBytes: 104e6, installed: true, bytesOnDisk: 104e6, state: "idle" },
+        { id: "tts-sample", kind: "tts", title: "Piper voice", description: "Reads Spanish", languages: ["es"], license: "MIT", source: "huggingface.co", sizeBytes: 77e6, installed: false, bytesOnDisk: 20e6, state: "downloading", doneBytes: 20e6 }
+      ],
+      freeBytes: 12e9,
       appearance: ui.defaultAppearance(),
       themes: Object.keys(THEMES),
       uiFonts: ["Inter", "IBM Plex Sans", "Space Grotesk", "DM Sans", "Manrope", "Source Sans 3"],
@@ -227,6 +299,7 @@
   }
 
   ui.fillIcons();
+  bindModels();
   bindAppearance();
   bindActions();
   state = readState();

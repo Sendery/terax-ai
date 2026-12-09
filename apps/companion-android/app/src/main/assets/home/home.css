@@ -678,3 +678,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 }
 
 .progress > i { display: block; height: 100%; background: var(--accent); transition: width 0.2s; }
+
+.model-status { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: var(--muted); }
+.model-status small { font-size: 0.75rem; }
+.chip-btn.danger { color: var(--err); border-color: var(--err); background: none; }

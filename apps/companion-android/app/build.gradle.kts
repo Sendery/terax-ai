@@ -45,6 +45,19 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests.all { test ->
+            // EdgeEngineHostTest: the desktop build of the sherpa-onnx library and a folder of
+            // installed models; both optional, the test skips without them.
+            val hostLib = System.getenv("TERAX_SHERPA_HOST_LIB").orEmpty()
+            val models = System.getenv("TERAX_EDGE_MODELS").orEmpty()
+            if (hostLib.isNotEmpty()) test.systemProperty("java.library.path", hostLib)
+            test.environment("TERAX_SHERPA_HOST_LIB", hostLib)
+            test.environment("TERAX_EDGE_MODELS", models)
+            test.inputs.property("edgeHostTest", "$hostLib|$models")
+        }
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -65,8 +78,20 @@ val checkTailcatBinary = tasks.register("checkTailcatBinary") {
     }
 }
 
+val checkSherpaOnnxLibrary = tasks.register("checkSherpaOnnxLibrary") {
+    val library = layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so").asFile
+    doLast {
+        if (!library.isFile) {
+            throw GradleException(
+                "The sherpa-onnx library (on-device speech) is missing: $library\n" +
+                    "Run scripts/fetch-sherpa-onnx.sh from the project root (apps/companion-android), then build again."
+            )
+        }
+    }
+}
+
 tasks.named("preBuild") {
-    dependsOn(checkTailcatBinary)
+    dependsOn(checkTailcatBinary, checkSherpaOnnxLibrary)
 }
 
 dependencies {
