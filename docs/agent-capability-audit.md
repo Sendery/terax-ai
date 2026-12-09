@@ -31,6 +31,7 @@ An agent can read the same information live: `app.guide` (MCP `terax_inspect gui
 | Drawing: draw, restyle, move, connect, delete, group, frame, reorder, canvas colour and grid | Excalidraw canvas and toolbar | `sketch.edit` | `terax_draw.edit_sketch` | `terax_call` | added |
 | Drawing: GraphX library (kinds, shapes, edge styles) | library panel | `sketch.library`, `sketch.edit` op component | `terax_inspect.sketch_library` | `terax_call` | added |
 | Drawing: write an export to a file | menu Export image, Save to | `sketch.exportFile` (asks first) | `terax_draw.export_sketch_file` | `terax_call` | added |
+| Drawing: recordings the user made with Record (GIF, frames, audio, timed transcript, action log) | drawing Record button | `sketch.recordings`, `sketch.recording` | `terax_inspect.list_sketch_recordings`, `read_sketch_recording` | `terax_call` | added (starting and stopping a recording excluded) |
 | Git diff, history, commit file, branch review | source control, git graph | `git.diff.open`, `git.history.open`, `git.commitFile.open`, `git.compare.open` | `terax_open_view` | `terax_call` | covered |
 | Source control status, stage, unstage, commit, push | source control panel | `git.status/stage/unstage/commit/push` | `terax_inspect.git_status`, `terax_source_control` | `terax_call` | covered |
 | Content search | palette `#` mode | `search.content` | `terax_inspect.search_content` | `terax_call` | covered |
@@ -128,6 +129,7 @@ Every shortcut of `src/modules/shortcuts/shortcuts.ts` (default bindings, Cmd on
 | `sketch.open`, `sketch.import`, `sketch.convert`, `sketch.detach` | act | `terax_open_view.open_sketch`, `import_into_sketch`, `convert_sketch`, `detach_sketch` |
 | `sketch.inspect`, `sketch.export`, `sketch.library` | read (export writes only to the private app cache, like `app.capture`) | `terax_inspect.inspect_sketch`, `export_sketch`, `sketch_library` |
 | `sketch.edit` | act (one undo step on screen) | `terax_draw.edit_sketch` |
+| `sketch.recordings`, `sketch.recording` | read (files the user recorded, in the private app cache) | `terax_inspect.list_sketch_recordings`, `read_sketch_recording` |
 | `sketch.exportFile` | approve (writes, and may replace, a user's file) | `terax_draw.export_sketch_file` |
 | `graphx.convert`, `graphx.applyText` | act | `terax_open_view.convert_to_graphx`, `apply_text_to_graphx` |
 | `theme.list` / `theme.set` | read / act | `terax_inspect.list_themes`, `terax_manage_panels.set_theme` |
@@ -155,4 +157,5 @@ Every shortcut of `src/modules/shortcuts/shortcuts.ts` (default bindings, Cmd on
 | Drawings over the remote bridge | Phones and remote desktops list only terminal tabs; `classify_command` has no drawing route, so none was added. |
 | Rebinding shortcuts, editing theme files | Personal preferences in Settings; `theme.set` switches themes. |
 | Microphone capture for dictation | Recording the user's voice stays a user action; `dictation.transcribe` works on audio files. |
+| Starting, pausing or stopping a drawing recording, and its Stop dialog | Recording turns on the user's microphone and captures what they say and draw; only the user starts it, from the drawing's Record button. The dialog's choices (send to the chat or the clipboard, keep or undo the changes, discard) are the user's too: an agent could otherwise put the drawing back or delete what was recorded. Agents read finished recordings with `sketch.recordings` and `sketch.recording`. There is no palette entry: the recorder lives in the drawing's own canvas, which may be out in its own window. |
 | Companion phone routes | They serve a paired phone over the remote bridge, not an agent; the same capabilities exist above as registry commands. |

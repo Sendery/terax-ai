@@ -871,6 +871,8 @@ describe("command registry", () => {
       "sketch.exportFile",
       "sketch.edit",
       "sketch.library",
+      "sketch.recordings",
+      "sketch.recording",
       "graphx.convert",
       "graphx.applyText",
       "theme.list",

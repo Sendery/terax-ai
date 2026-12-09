@@ -40,6 +40,16 @@ import {
   useDetachedSketches,
 } from "@/modules/sketch/lib/sketchWindow";
 import { type StoredScene, saveScene } from "@/modules/sketch/lib/store";
+import {
+  isRecordingId,
+  recordingDetail,
+  recordingSummary,
+} from "@/modules/sketch/recording/lib/agentView";
+import {
+  getRecording,
+  listRecordings,
+} from "@/modules/sketch/recording/lib/files";
+import { readTexts } from "@/modules/sketch/recording/lib/load";
 import type { GraphTab, SketchTab, Tab } from "@/modules/tabs";
 import { labelFor } from "@/modules/tabs/lib/tabLabel";
 import { listBuiltinThemes } from "@/modules/theme";
@@ -430,6 +440,26 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
           'Place a kind or shape with sketch.edit [{"op":"component","name":"kind:service","label":"API"}]; draw an edge style with [{"op":"connect","from":"<id>","to":"<id>","style":"async"}]. The same items are in every drawing\'s library panel.',
         items: entries,
       };
+    },
+
+    "sketch.recordings": async ({ limit }) => {
+      const entries = await listRecordings(limit ?? 20);
+      return {
+        count: entries.length,
+        recordings: entries.map(recordingSummary),
+      };
+    },
+
+    "sketch.recording": async ({ recordingId }) => {
+      if (!isRecordingId(recordingId))
+        fail("Unknown recording id; list recordings with sketch.recordings");
+      const entry = await getRecording(recordingId).catch((error: unknown) =>
+        fail(error instanceof Error ? error.message : String(error)),
+      );
+      const texts = entry.manifest
+        ? await readTexts({ entry, manifest: entry.manifest })
+        : { transcript: null, actions: null };
+      return recordingDetail(entry, texts);
     },
 
     "graphx.convert": async ({ format, text, title, graphId }) => {

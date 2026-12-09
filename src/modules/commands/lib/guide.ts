@@ -81,7 +81,7 @@ export const TAB_KINDS: Readonly<Record<Tab["kind"], Area>> = {
   sketch: {
     name: "Drawing",
     summary:
-      "Excalidraw whiteboard saved as it changes, with a GraphX library (one component per GraphX kind and shape, one arrow per edge style) in its library panel. Imports Mermaid or GraphX as editable shapes (GraphX keeps its kinds, shapes and data), converts back to Mermaid or GraphX, exports the whole scene to PNG, SVG or .excalidraw wherever the view is, takes structured edits from agents and detaches to a window of its own.",
+      "Excalidraw whiteboard saved as it changes, with a GraphX library (one component per GraphX kind and shape, one arrow per edge style) in its library panel. Imports Mermaid or GraphX as editable shapes (GraphX keeps its kinds, shapes and data), converts back to Mermaid or GraphX, exports the whole scene to PNG, SVG or .excalidraw wherever the view is, takes structured edits from agents and detaches to a window of its own. Its Record button records the user explaining it (frames of the view as a GIF, the microphone, a timed transcript when dictation is set up, and a log of what changed); agents read recordings but never start one.",
     commands: [
       "sketch.list",
       "sketch.read",
@@ -94,6 +94,8 @@ export const TAB_KINDS: Readonly<Record<Tab["kind"], Area>> = {
       "sketch.convert",
       "sketch.exportFile",
       "sketch.detach",
+      "sketch.recordings",
+      "sketch.recording",
     ],
   },
   reader: {
@@ -328,6 +330,12 @@ export const RECIPES: readonly Recipe[] = [
       "sketch.convert",
       "sketch.exportFile",
     ],
+  },
+  {
+    task: "Follow what the user explained over a drawing",
+    steps:
+      "sketch.recordings lists what the user recorded with a drawing's Record button, newest first; sketch.recording returns the paths of its GIF, first and last frame PNGs and WAV audio, plus the transcript and the action log, each line timed from the start so they line up with frameTimesMs. Read the PNGs to see the drawing.",
+    commands: ["sketch.recordings", "sketch.recording"],
   },
   {
     task: "Turn Mermaid or PlantUML into an interactive GraphX diagram",
