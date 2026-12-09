@@ -1,6 +1,8 @@
 import "../../styles/globals.css";
 
 import { isSketchId } from "@/modules/sketch/lib/ids";
+import { liveSketch } from "@/modules/sketch/lib/live";
+import { serveSketchRequests } from "@/modules/sketch/lib/sketchRpc";
 import {
   SKETCH_REQUEST,
   type SketchWindowRequest,
@@ -40,6 +42,18 @@ function DetachedSketch() {
   const { resolvedMode } = useTheme();
   const [title, setTitle] = useState("Drawing");
   const flush = useRef<(() => Promise<void>) | null>(null);
+
+  // The main window sends agent reads, edits and imports here while the drawing is out.
+  useEffect(() => {
+    if (!isSketchId(sketchId)) return;
+    return serveSketchRequests(sketchId, async (request) => {
+      const live = liveSketch(sketchId);
+      if (!live) throw new Error("The drawing is still loading in its window");
+      if (request.kind === "flush") return live.flush();
+      if (request.kind === "edit") return live.edit(request.ops);
+      return live.addDiagram(request.text);
+    });
+  }, []);
 
   useEffect(() => {
     void current.title().then(setTitle, () => {});

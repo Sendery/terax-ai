@@ -141,6 +141,14 @@ export const COMMAND_POLICY: Record<CommandId, CommandPolicy> = {
   "sketch.import": "act",
   "sketch.convert": "act",
   "sketch.detach": "act",
+  "sketch.inspect": "read",
+  // Writes only to Terax's private cache, like app.capture.
+  "sketch.export": "read",
+  // Writes, and may replace, a file the user owns.
+  "sketch.exportFile": "approve",
+  // On screen it is one undo step, like the other document updates.
+  "sketch.edit": "act",
+  "sketch.library": "read",
   "graphx.convert": "act",
   "graphx.applyText": "act",
   "theme.list": "read",

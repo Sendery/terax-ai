@@ -81,13 +81,18 @@ export const TAB_KINDS: Readonly<Record<Tab["kind"], Area>> = {
   sketch: {
     name: "Drawing",
     summary:
-      "Excalidraw whiteboard saved as it changes. Imports Mermaid or GraphX as editable shapes, converts back to Mermaid or GraphX, and detaches to a window of its own.",
+      "Excalidraw whiteboard saved as it changes, with a GraphX library (one component per GraphX kind and shape, one arrow per edge style) in its library panel. Imports Mermaid or GraphX as editable shapes (GraphX keeps its kinds, shapes and data), converts back to Mermaid or GraphX, exports the whole scene to PNG, SVG or .excalidraw wherever the view is, takes structured edits from agents and detaches to a window of its own.",
     commands: [
       "sketch.list",
       "sketch.read",
+      "sketch.inspect",
+      "sketch.export",
+      "sketch.edit",
+      "sketch.library",
       "sketch.open",
       "sketch.import",
       "sketch.convert",
+      "sketch.exportFile",
       "sketch.detach",
     ],
   },
@@ -308,6 +313,21 @@ export const RECIPES: readonly Recipe[] = [
     steps:
       "sketch.open with Mermaid as source; later sketch.read returns what the user drew as Mermaid or GraphX.",
     commands: ["sketch.open", "sketch.read"],
+  },
+  {
+    task: "See a drawing, edit it, export it, convert GraphX both ways",
+    steps:
+      "sketch.export with fileType png returns a file of the whole drawing to look at (inline true shows it to an MCP client); sketch.inspect gives every element's id, bounds, text, style and GraphX data. sketch.edit applies operations: component with a name from sketch.library (kind:service, shape:kpi) places a GraphX component, connect with style async or hero draws an edge, update recolours or moves by id, delete removes. Export again to check. sketch.open or sketch.import with GraphX JSON draws it as components, frames and bound arrows; sketch.read with format graphx, or sketch.convert, gives GraphX back with kinds, shapes, data and edge kinds kept. sketch.exportFile writes a png, svg, .excalidraw, .mmd or .graphx file into the workspace.",
+    commands: [
+      "sketch.export",
+      "sketch.inspect",
+      "sketch.library",
+      "sketch.edit",
+      "sketch.open",
+      "sketch.read",
+      "sketch.convert",
+      "sketch.exportFile",
+    ],
   },
   {
     task: "Turn Mermaid or PlantUML into an interactive GraphX diagram",

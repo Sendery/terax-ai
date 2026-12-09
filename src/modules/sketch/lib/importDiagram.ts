@@ -1,4 +1,6 @@
-import { graphxToMermaid, looksLikeGraphx } from "@/modules/sketch/lib/diagram";
+import { looksLikeGraphx } from "@/modules/sketch/lib/diagram";
+import { prepareNewElements } from "@/modules/sketch/lib/excalidrawShell";
+import { graphxToScene } from "@/modules/sketch/lib/graphxScene";
 import type { BinaryFileData } from "@excalidraw/excalidraw/types";
 
 /** The bounds `placeRightOf` reads from an element. */
@@ -33,20 +35,31 @@ export function placeRightOf<T extends Placed>(
 export type DiagramShapes = {
   elements: (Placed & { id: string })[];
   files: BinaryFileData[];
+  warnings: string[];
 };
 
 /**
- * Mermaid or GraphX text as Excalidraw elements, through Excalidraw's own
- * Mermaid import. Both packages load on first use.
+ * Mermaid or GraphX text as Excalidraw elements. GraphX is drawn directly with
+ * the GraphX library components, keeping its data; Mermaid goes through
+ * Excalidraw's own Mermaid import. Both load on first use.
  */
 export async function diagramShapes(text: string): Promise<DiagramShapes> {
-  const mermaid = looksLikeGraphx(text) ? graphxToMermaid(text) : text;
+  if (looksLikeGraphx(text)) {
+    const scene = graphxToScene(text);
+    return {
+      elements: (await prepareNewElements(
+        scene.elements,
+      )) as DiagramShapes["elements"],
+      files: [],
+      warnings: scene.warnings,
+    };
+  }
   const [{ parseMermaidToExcalidraw }, { convertToExcalidrawElements }] =
     await Promise.all([
       import("@excalidraw/mermaid-to-excalidraw"),
       import("@excalidraw/excalidraw"),
     ]);
-  const parsed = await parseMermaidToExcalidraw(mermaid);
+  const parsed = await parseMermaidToExcalidraw(text);
   const elements = convertToExcalidrawElements(
     parsed.elements as Parameters<typeof convertToExcalidrawElements>[0],
     { regenerateIds: true },
@@ -54,5 +67,6 @@ export async function diagramShapes(text: string): Promise<DiagramShapes> {
   return {
     elements: elements as unknown as DiagramShapes["elements"],
     files: Object.values(parsed.files ?? {}) as BinaryFileData[],
+    warnings: [],
   };
 }
