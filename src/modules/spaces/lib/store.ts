@@ -1,66 +1,137 @@
-import { LazyStore } from "@tauri-apps/plugin-store";
-import type { WorkspaceEnv } from "@/modules/workspace";
-import type { SerializedTab } from "./serialize";
+import {
+  loadUsable,
+  type VaultLoadReport,
+  type VaultReason,
+  type VaultRejected,
+  vaultWrite,
+} from "@/modules/session/lib/vault";
+import { createDocWriter, type WriteOutcome } from "@/modules/session/lib/writer";
+import {
+  emptySpacesDoc,
+  fromLegacySpacesStore,
+  parseSpacesDoc,
+  type SpaceMeta,
+  type SpacesDoc,
+  type SpaceState,
+} from "./spacesDoc";
 
-export type SpaceMeta = {
-  id: string;
-  name: string;
-  root: string | null;
-  env: WorkspaceEnv;
-  /** Opt-in accent, index into SPACE_COLORS. Undefined = theme primary. */
-  color?: number;
-  createdAt: number;
-  updatedAt: number;
-};
+export type { SpaceMeta, SpaceState } from "./spacesDoc";
 
-export type SpaceState = {
-  tabs: SerializedTab[];
-  activeTabIndex: number;
-};
+/**
+ * The spaces document: the space list, the active space and each space's tabs.
+ *
+ * Held here and written whole through the session vault, which writes it
+ * atomically, reads it back and keeps generations, on every change. Until a
+ * load succeeds nothing is written, so a launch that could not read the saved
+ * state never replaces it with an empty one.
+ */
+let doc: SpacesDoc | null = null;
 
-const STORE_PATH = "terax-spaces.json";
-const KEY_SPACES = "spaces";
-const KEY_ACTIVE = "activeId";
-const STATE_PREFIX = "state:";
-const stateKey = (id: string) => `${STATE_PREFIX}${id}`;
-
-const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 500 });
+const writer = createDocWriter<SpacesDoc>((payload, reason) =>
+  vaultWrite("spaces", payload, reason),
+);
 
 export type LoadedSpaces = {
   spaces: SpaceMeta[];
   activeId: string | null;
   states: Map<string, SpaceState>;
+  report: VaultLoadReport;
+  rejected: VaultRejected[];
+  /** Entries of the document that could not be read, kept in the backups. */
+  dropped: string[];
 };
 
 export async function loadAll(): Promise<LoadedSpaces> {
-  const entries = await store.entries();
-  let spaces: SpaceMeta[] = [];
-  let activeId: string | null = null;
-  const states = new Map<string, SpaceState>();
-  for (const [k, v] of entries) {
-    if (k === KEY_SPACES) spaces = (v as SpaceMeta[]) ?? [];
-    else if (k === KEY_ACTIVE) activeId = (v as string | null) ?? null;
-    else if (k.startsWith(STATE_PREFIX)) {
-      states.set(k.slice(STATE_PREFIX.length), v as SpaceState);
-    }
-  }
-  return { spaces, activeId, states };
+  let dropped: string[] = [];
+  const { report, value, rejected } = await loadUsable<SpacesDoc>(
+    "spaces",
+    (loaded) => {
+      const parsed =
+        loaded.format === "legacy"
+          ? fromLegacySpacesStore(loaded.payload)
+          : parseSpacesDoc(loaded.payload);
+      if (!parsed.ok) return parsed;
+      dropped = parsed.dropped;
+      return { ok: true, value: parsed.doc };
+    },
+  );
+  doc = value ?? emptySpacesDoc();
+  return {
+    spaces: doc.spaces,
+    activeId: doc.activeId,
+    states: new Map(Object.entries(doc.states)),
+    report,
+    rejected,
+    dropped,
+  };
+}
+
+const NOT_LOADED: WriteOutcome = {
+  ok: false,
+  error: "the saved spaces were not loaded, so nothing is written over them",
+};
+
+function commit(
+  next: SpacesDoc,
+  reason: VaultReason = "change",
+): Promise<WriteOutcome> {
+  if (!doc) return Promise.resolve(NOT_LOADED);
+  doc = next;
+  return writer.set(next, reason);
 }
 
 export async function saveSpacesList(spaces: SpaceMeta[]): Promise<void> {
-  await store.set(KEY_SPACES, spaces);
+  if (doc) await commit({ ...doc, spaces });
 }
 
 export async function saveActiveId(id: string | null): Promise<void> {
-  await store.set(KEY_ACTIVE, id);
+  if (doc) await commit({ ...doc, activeId: id });
 }
 
 export async function saveState(id: string, state: SpaceState): Promise<void> {
-  await store.set(stateKey(id), state);
+  if (doc) await commit({ ...doc, states: { ...doc.states, [id]: state } });
+}
+
+/**
+ * Replaces every space's tabs at once, dropping lists whose space is gone, so
+ * one change is one write however many spaces it touched.
+ */
+export function saveStates(
+  states: Record<string, SpaceState>,
+  reason: VaultReason = "change",
+): Promise<WriteOutcome> {
+  if (!doc) return Promise.resolve(NOT_LOADED);
+  const listed = new Set(doc.spaces.map((space) => space.id));
+  const next: Record<string, SpaceState> = {};
+  for (const [id, state] of Object.entries(states)) {
+    if (listed.has(id)) next[id] = state;
+  }
+  return commit({ ...doc, states: next }, reason);
 }
 
 export async function deleteSpaceData(id: string): Promise<void> {
-  await store.delete(stateKey(id));
+  if (!doc || !(id in doc.states)) return;
+  const { [id]: _removed, ...states } = doc.states;
+  await commit({ ...doc, states });
+}
+
+/** Waits for the newest document to be written and verified. */
+export function flushSpaces(reason?: VaultReason): Promise<WriteOutcome> {
+  if (!doc) return Promise.resolve(NOT_LOADED);
+  return writer.flush(reason);
+}
+
+export function spacesLoaded(): boolean {
+  return doc !== null;
+}
+
+export function currentSpacesDoc(): SpacesDoc | null {
+  return doc;
+}
+
+/** Test hook. */
+export function resetSpacesStore(next: SpacesDoc | null = null): void {
+  doc = next;
 }
 
 export function newSpaceId(): string {

@@ -585,22 +585,46 @@ export function freshTerminalTab(
   };
 }
 
+export type HydrationSkip = { index: number; kind: string; reason: string };
+
 export function hydrateTabs(
   serialized: SerializedTab[],
   spaceId: string,
   allocId: () => number,
 ): Tab[] {
-  if (!Array.isArray(serialized)) return [];
+  return hydrateTabsWithReport(serialized, spaceId, allocId).tabs;
+}
+
+/**
+ * Hydrates a space's saved tabs and says which ones could not come back, so a
+ * launch can name them instead of dropping them in silence.
+ */
+export function hydrateTabsWithReport(
+  serialized: SerializedTab[],
+  spaceId: string,
+  allocId: () => number,
+): { tabs: Tab[]; skipped: HydrationSkip[] } {
+  if (!Array.isArray(serialized)) return { tabs: [], skipped: [] };
   const out: Tab[] = [];
-  for (const s of serialized) {
+  const skipped: HydrationSkip[] = [];
+  for (const [index, s] of serialized.entries()) {
+    const kind =
+      s && typeof s === "object" && typeof (s as { kind?: unknown }).kind === "string"
+        ? (s as { kind: string }).kind
+        : "unknown";
     try {
       const tab = hydrateTab(s, spaceId, allocId);
-      if (!tab) continue;
+      if (!tab) {
+        skipped.push({ index, kind, reason: "its saved fields are not valid" });
+        continue;
+      }
       if (
         tab.kind === "graphx" &&
         out.some((t) => t.kind === "graphx" && t.graphId === tab.graphId)
-      )
+      ) {
+        skipped.push({ index, kind, reason: "the same graph is already open in this space" });
         continue;
+      }
       const rawNotes = (s as { notes?: unknown }).notes;
       if (Array.isArray(rawNotes)) {
         const valid = rawNotes.filter(isNoteCard);
@@ -611,8 +635,8 @@ export function hydrateTabs(
       if (link) tab.linkedView = link;
       out.push(tab);
     } catch {
-      // Skip corrupted entries rather than failing the whole restore.
+      skipped.push({ index, kind, reason: "its saved fields are damaged" });
     }
   }
-  return cleanLinkedTabs(out);
+  return { tabs: cleanLinkedTabs(out), skipped };
 }
