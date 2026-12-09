@@ -43,7 +43,7 @@ A paired device can:
 - see the agent sessions in those panes: state, pending question, recap, running tasks and pull requests;
 - open the desktop's Agent Flow (canvas, nodes, timeline and replay, source filters, layout and zoom settings, the agent inspector), the same component as the detached window, and jump from an agent to its terminal;
 - see the tabs and spaces with each tab's split layout, colour and the agent in every pane;
-- read the Terax AI chat: its sessions, the newest messages, its state, the agents and the models on offer;
+- read the Terax AI chat: its sessions, the newest messages, its state, the agents and the models on offer (the selected one, the models starred in the desktop picker, catalogue models included, then the built-in list);
 - have a short text rendered with the desktop's voice and play it on the phone (nothing plays on the desktop);
 - list the Reader library and stream a document's audio that is already rendered;
 - with **Can type**: type text, press Enter, and send the keys a phone keyboard lacks (Esc, Tab, arrows, Ctrl-C and others), and start a pane that has not been started yet by focusing it on the desktop;
