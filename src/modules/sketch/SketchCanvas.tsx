@@ -1,4 +1,5 @@
 import "@excalidraw/excalidraw/index.css";
+import "@/modules/sketch/lib/excalidrawAssets";
 import "./sketch.css";
 
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,21 @@ import {
   diagramShapes,
   placeRightOf,
 } from "@/modules/sketch/lib/importDiagram";
+import {
+  graphxLibrary,
+  type LibraryItemLike,
+  loadUserLibrary,
+  saveUserLibrary,
+} from "@/modules/sketch/lib/library";
 import { registerLiveSketch } from "@/modules/sketch/lib/live";
+import { parseEditOps } from "@/modules/sketch/lib/sceneEdit";
+import type { SceneElement } from "@/modules/sketch/lib/sceneTypes";
+import {
+  computeEdit,
+  type EditOutcome,
+  outcomeOf,
+  readEditImages,
+} from "@/modules/sketch/lib/sketchEditing";
 import {
   loadScene,
   type StoredScene,
@@ -28,23 +43,25 @@ import {
   sceneToStore,
 } from "@/modules/sketch/lib/store";
 import {
+  CaptureUpdateAction,
   Excalidraw,
   hashElementsVersion,
   MainMenu,
 } from "@excalidraw/excalidraw";
 import type {
   AppState,
+  BinaryFileData,
   BinaryFiles,
   ExcalidrawImperativeAPI,
   ExcalidrawInitialDataState,
+  LibraryItems,
 } from "@excalidraw/excalidraw/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-// Fonts come from the app (scripts/excalidraw-fonts.mjs), never from a CDN.
-(window as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH =
-  "/excalidraw/";
-
 const SAVE_DELAY_MS = 600;
+const LIBRARY_SAVE_DELAY_MS = 400;
+/** An agent edit recomputed when the user changes the drawing meanwhile. */
+const EDIT_ATTEMPTS = 3;
 
 /** What the drawing asks of the window it lives in. */
 export type SketchHost = {
@@ -114,16 +131,30 @@ export default function SketchCanvas({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
 
+  const libraryBaseline = useRef<Set<string> | null>(null);
+  const libraryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const initialData = useMemo<Promise<ExcalidrawInitialDataState | null>>(
     () =>
-      loadScene(sketchId).then(
-        (scene) => {
+      Promise.all([
+        loadScene(sketchId),
+        loadUserLibrary(),
+        // The drawing opens even when the GraphX items cannot be made.
+        graphxLibrary().catch(() => [] as LibraryItemLike[]),
+      ]).then(
+        ([scene, userItems, graphxItems]) => {
           ready.current = true;
-          if (!scene) return null;
+          libraryBaseline.current = new Set(userItems.map((item) => item.id));
+          const libraryItems = [
+            ...userItems,
+            ...graphxItems,
+          ] as unknown as ExcalidrawInitialDataState["libraryItems"];
+          if (!scene) return { libraryItems };
           return {
             elements: scene.elements as ExcalidrawInitialDataState["elements"],
             appState: scene.appState as ExcalidrawInitialDataState["appState"],
             files: scene.files as BinaryFiles,
+            libraryItems,
           };
         },
         (error: unknown) => {
@@ -185,6 +216,41 @@ export default function SketchCanvas({
     [flush],
   );
 
+  // The user's own library items are kept for every drawing; GraphX items are not saved.
+  const pendingLibrary = useRef<LibraryItems | null>(null);
+  const saveLibrary = useCallback(() => {
+    const baseline = libraryBaseline.current;
+    const items = pendingLibrary.current;
+    if (libraryTimer.current) clearTimeout(libraryTimer.current);
+    libraryTimer.current = null;
+    pendingLibrary.current = null;
+    if (!baseline || !items) return;
+    saveUserLibrary(baseline, items as unknown as LibraryItemLike[]).then(
+      (saved) => {
+        libraryBaseline.current = saved;
+      },
+      (error: unknown) =>
+        onMessage?.(
+          error instanceof Error
+            ? `The library was not saved: ${error.message}`
+            : "The library was not saved.",
+        ),
+    );
+  }, [onMessage]);
+
+  const onLibraryChange = useCallback(
+    (items: LibraryItems) => {
+      if (!libraryBaseline.current) return;
+      pendingLibrary.current = items;
+      if (libraryTimer.current) clearTimeout(libraryTimer.current);
+      libraryTimer.current = setTimeout(saveLibrary, LIBRARY_SAVE_DELAY_MS);
+    },
+    [saveLibrary],
+  );
+
+  // A library change still waiting is saved when the drawing goes away.
+  useEffect(() => () => saveLibrary(), [saveLibrary]);
+
   useEffect(() => registerFlush?.(flush), [registerFlush, flush]);
 
   // Save what is pending when the canvas goes away or the window unloads.
@@ -214,19 +280,63 @@ export default function SketchCanvas({
     [onMessage],
   );
 
-  const importDiagram = useCallback(async (text: string) => {
+  const importDiagram = useCallback(async (text: string): Promise<number> => {
     const excalidraw = api.current;
     if (!excalidraw) throw new Error("The drawing is still loading.");
     const shapes = await diagramShapes(text);
-    const existing = excalidraw.getSceneElements();
+    const existing = excalidraw.getSceneElementsIncludingDeleted();
     // New shapes go to the right of what is already drawn.
     const placed = placeRightOf(
-      existing,
+      existing.filter((element) => !element.isDeleted),
       shapes.elements,
     ) as unknown as typeof existing;
     if (shapes.files.length) excalidraw.addFiles(shapes.files);
-    excalidraw.updateScene({ elements: [...existing, ...placed] });
+    excalidraw.updateScene({
+      elements: [...existing, ...placed],
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
     excalidraw.scrollToContent(placed, { fitToContent: true, animate: true });
+    return placed.length;
+  }, []);
+
+  const applyEdit = useCallback(async (text: string): Promise<EditOutcome> => {
+    const ops = parseEditOps(text);
+    const images = await readEditImages(ops);
+    for (let attempt = 0; attempt < EDIT_ATTEMPTS; attempt++) {
+      const excalidraw = api.current;
+      if (!excalidraw) throw new Error("The drawing is still loading.");
+      const before = excalidraw.getSceneElementsIncludingDeleted();
+      const version = hashElementsVersion(before);
+      const { elements, result } = await computeEdit(
+        before as unknown as SceneElement[],
+        ops,
+        images,
+      );
+      const now = api.current;
+      if (!now) throw new Error("The drawing closed during the edit.");
+      // The user drew meanwhile: compute again from what is there now.
+      if (
+        hashElementsVersion(now.getSceneElementsIncludingDeleted()) !== version
+      )
+        continue;
+      if (images.size)
+        now.addFiles(
+          [...images.values()].map(
+            (image) => image.file,
+          ) as unknown as BinaryFileData[],
+        );
+      now.updateScene({
+        elements: elements as unknown as Parameters<
+          ExcalidrawImperativeAPI["updateScene"]
+        >[0]["elements"],
+        ...(Object.keys(result.appState).length
+          ? { appState: { ...now.getAppState(), ...result.appState } }
+          : {}),
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+      return outcomeOf(result);
+    }
+    throw new Error("The drawing kept changing; try the edit again.");
   }, []);
 
   // Agents reach the drawing on screen through its id (sketch.* commands).
@@ -235,10 +345,26 @@ export default function SketchCanvas({
       registerLiveSketch(sketchId, {
         elements: () =>
           (api.current?.getSceneElements() ?? []) as readonly SketchElement[],
+        scene: () => {
+          const excalidraw = api.current;
+          if (!excalidraw) throw new Error("The drawing is still loading.");
+          const appState = excalidraw.getAppState();
+          return {
+            elements:
+              excalidraw.getSceneElements() as unknown as readonly SketchElement[],
+            appState: {
+              viewBackgroundColor: appState.viewBackgroundColor,
+              gridModeEnabled: appState.gridModeEnabled,
+              gridSize: appState.gridSize,
+            },
+            files: excalidraw.getFiles() as unknown as Record<string, unknown>,
+          };
+        },
         addDiagram: importDiagram,
+        edit: applyEdit,
         flush,
       }),
-    [sketchId, importDiagram, flush],
+    [sketchId, importDiagram, applyEdit, flush],
   );
 
   if (loadError)
@@ -259,6 +385,7 @@ export default function SketchCanvas({
         }}
         initialData={initialData}
         onChange={onChange}
+        onLibraryChange={onLibraryChange}
         theme={theme}
         name={title}
         aiEnabled={false}
@@ -334,7 +461,9 @@ export default function SketchCanvas({
         open={importOpen}
         onOpenChange={setImportOpen}
         sources={importOpen ? (host.diagramSources?.() ?? []) : []}
-        onImport={(text) => importDiagram(text)}
+        onImport={async (text) => {
+          await importDiagram(text);
+        }}
       />
     </div>
   );
@@ -381,7 +510,8 @@ function ImportDialog({
           <DialogTitle>Import a diagram</DialogTitle>
           <DialogDescription>
             Paste Mermaid or a GraphX document. It is drawn next to what is
-            already on the canvas, with shapes you can edit.
+            already on the canvas, with shapes you can edit. GraphX nodes become
+            GraphX library components that keep their data.
           </DialogDescription>
         </DialogHeader>
         {sources.length ? (

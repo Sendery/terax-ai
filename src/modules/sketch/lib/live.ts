@@ -1,14 +1,25 @@
 import type { SketchElement } from "@/modules/sketch/lib/diagram";
+import type { EditOutcome } from "@/modules/sketch/lib/sketchEditing";
+
+/** A drawing's scene as plain data: live elements, the kept app state, its images. */
+export type SceneData = {
+  elements: readonly SketchElement[];
+  appState: Record<string, unknown>;
+  files: Record<string, unknown>;
+};
 
 /**
  * The drawing on screen, reachable by its id. Only the drawing in front is
  * mounted, so at most one is registered per window; the others are read and
- * written through their store files.
+ * written through their store files, or through the window they are out in.
  */
 export type LiveSketch = {
   elements: () => readonly SketchElement[];
+  scene: () => SceneData;
   /** Draws Mermaid or GraphX as editable shapes beside what is there. */
-  addDiagram: (text: string) => Promise<void>;
+  addDiagram: (text: string) => Promise<number>;
+  /** Applies `sketch.edit` operations as one undo step. */
+  edit: (ops: string) => Promise<EditOutcome>;
   /** Saves pending changes. */
   flush: () => Promise<void>;
 };

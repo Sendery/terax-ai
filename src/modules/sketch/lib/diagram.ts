@@ -7,31 +7,20 @@
  * the heavy Excalidraw package never loads for them.
  */
 
+import {
+  type GraphxData,
+  graphxDataOf,
+  isRecordValue,
+  type SceneElement,
+} from "@/modules/sketch/lib/sceneTypes";
+
 /** The fields of an Excalidraw element the converters read. */
-export type SketchElement = {
-  id: string;
-  type: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  isDeleted?: boolean;
-  text?: string;
-  originalText?: string;
-  containerId?: string | null;
-  frameId?: string | null;
-  name?: string | null;
-  roundness?: unknown;
-  strokeColor?: string;
-  backgroundColor?: string;
-  strokeStyle?: string;
-  startBinding?: { elementId: string } | null;
-  endBinding?: { elementId: string } | null;
-  startArrowhead?: string | null;
-  endArrowhead?: string | null;
-};
+export type SketchElement = SceneElement;
 
 export type DiagramShape = "rect" | "rounded" | "circle" | "decision" | "text";
+
+/** GraphX fields kept with a node, group or edge beyond what the diagram models. */
+export type GraphxFields = Record<string, unknown>;
 
 export type DiagramNode = {
   id: string;
@@ -41,9 +30,17 @@ export type DiagramNode = {
   parent?: string;
   color?: string;
   fill?: string;
+  /** GraphX data drawn from the GraphX library (kind, shape, heat, owner...). */
+  graphx?: GraphxFields;
 };
 
-export type DiagramGroup = { id: string; label: string };
+export type DiagramGroup = {
+  id: string;
+  label: string;
+  /** The group it sits in, for GraphX containers inside containers. */
+  parent?: string;
+  graphx?: GraphxFields;
+};
 
 export type DiagramEdge = {
   id: string;
@@ -52,6 +49,10 @@ export type DiagramEdge = {
   label?: string;
   arrow: boolean;
   dashed: boolean;
+  /** GraphX edge kind (call, async, data...). */
+  kind?: string;
+  emphasis?: "hero" | "muted";
+  graphx?: GraphxFields;
 };
 
 export type Diagram = {
@@ -59,13 +60,30 @@ export type Diagram = {
   nodes: DiagramNode[];
   groups: DiagramGroup[];
   edges: DiagramEdge[];
+  /** GraphX root data (title, owners, statuses...) kept by an imported document. */
+  root?: GraphxFields;
 };
 
 const BOX_TYPES = new Set(["rectangle", "ellipse", "diamond"]);
 const FRAME_TYPES = new Set(["frame", "magicframe"]);
 const LINK_TYPES = new Set(["arrow", "line"]);
 const HEX = /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/;
-const DEFAULT_STROKE = new Set(["#000", "#000000", "#1e1e1e"]);
+const DEFAULT_STROKE = new Set(["#000", "#000000", "#1e1e1e", "#57606a"]);
+const DEFAULT_FILL = new Set(["#fff", "#ffffff"]);
+const GRAPH_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+/** Keys that would carry links or markup, as `converted.ts` refuses them. */
+const FORBIDDEN_KEY = /^(?:links|url|href|src|srcdoc|on[a-z]+)$|_html$/i;
+/** Keys the diagram owns; data never overrides them. */
+const STRUCTURAL = new Set([
+  "id",
+  "label",
+  "parent",
+  "from",
+  "to",
+  "nodes",
+  "edges",
+]);
+const MAX_DATA_CHARS = 8 * 1024;
 
 function textOf(element: SketchElement): string {
   return (element.originalText ?? element.text ?? "").trim();
@@ -82,13 +100,115 @@ function shapeOf(element: SketchElement): DiagramShape {
   return element.roundness ? "rounded" : "rect";
 }
 
+/** GraphX data with links, markup and structural keys removed, or undefined when too big or empty. */
+export function cleanGraphxFields(data: unknown): GraphxFields | undefined {
+  if (!isRecordValue(data)) return undefined;
+  const scrub = (value: unknown, depth: number): unknown => {
+    if (depth > 10) return undefined;
+    if (Array.isArray(value))
+      return value.slice(0, 200).map((item) => scrub(item, depth + 1));
+    if (isRecordValue(value)) {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value)) {
+        if (FORBIDDEN_KEY.test(key)) continue;
+        const clean = scrub(item, depth + 1);
+        if (clean !== undefined) out[key] = clean;
+      }
+      return out;
+    }
+    if (typeof value === "number")
+      return Number.isFinite(value) ? value : undefined;
+    if (typeof value === "string") return value.slice(0, 4000);
+    if (typeof value === "boolean" || value === null) return value;
+    return undefined;
+  };
+  const out: GraphxFields = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (STRUCTURAL.has(key) || FORBIDDEN_KEY.test(key)) continue;
+    const clean = scrub(value, 0);
+    if (clean !== undefined) out[key] = clean;
+  }
+  if (!Object.keys(out).length) return undefined;
+  if (JSON.stringify(out).length > MAX_DATA_CHARS) return undefined;
+  return out;
+}
+
+/** Ids for the diagram: the GraphX id an element kept when it is valid and free, else `<prefix><n>`. */
+function idAllocator() {
+  const used = new Set<string>();
+  const counters = new Map<string, number>();
+  const reserve = (elements: { data?: GraphxData }[]) => {
+    for (const { data } of elements)
+      if (data?.id && GRAPH_ID.test(data.id)) used.add(data.id);
+  };
+  const next = (
+    prefix: string,
+    kept: string | undefined,
+    claimed: Set<string>,
+  ) => {
+    if (kept && GRAPH_ID.test(kept) && !claimed.has(kept)) {
+      claimed.add(kept);
+      return kept;
+    }
+    let n = counters.get(prefix) ?? 0;
+    let id: string;
+    do id = `${prefix}${++n}`;
+    while (used.has(id) || claimed.has(id));
+    counters.set(prefix, n);
+    claimed.add(id);
+    return id;
+  };
+  return { reserve, next };
+}
+
+/** The edge kind and emphasis an arrow's look stands for. */
+export function edgeLookOf(link: SketchElement): {
+  dashed: boolean;
+  dotted: boolean;
+  kind?: string;
+  emphasis?: "hero" | "muted";
+} {
+  const dashed = link.strokeStyle === "dashed";
+  const dotted = link.strokeStyle === "dotted";
+  const emphasis =
+    (link.strokeWidth ?? 2) >= 4
+      ? "hero"
+      : (link.opacity ?? 100) <= 70
+        ? "muted"
+        : undefined;
+  return {
+    dashed: dashed || dotted,
+    dotted,
+    kind: dotted ? "data" : dashed ? "async" : undefined,
+    ...(emphasis ? { emphasis } : {}),
+  };
+}
+
+const DASHED_KINDS = new Set(["event", "queue", "async", "dependency"]);
+
+function lineOfKind(kind: string | undefined): "solid" | "dashed" | "dotted" {
+  if (kind === "data") return "dotted";
+  return kind && DASHED_KINDS.has(kind) ? "dashed" : "solid";
+}
+
 /**
  * The boxes, free text, frames and the arrows bound at both ends to them.
  * Ids are renumbered by position (n1, g1, e1) so the output is stable and
- * valid in both Mermaid and GraphX.
+ * valid in both Mermaid and GraphX, except that shapes drawn from GraphX
+ * keep their GraphX id. GraphX data in `customData.graphx` comes back with
+ * each node, group and edge; decoration strokes of a component are skipped.
  */
 export function extractDiagram(elements: readonly SketchElement[]): Diagram {
   const live = elements.filter((element) => !element.isDeleted);
+  const tagged = new Map<string, GraphxData>();
+  for (const element of live) {
+    const data = graphxDataOf(element);
+    if (data) tagged.set(element.id, data);
+  }
+  const isPart = (element: SketchElement) => {
+    const role = tagged.get(element.id)?.role;
+    return role === "part" || role === "title";
+  };
   const labels = new Map<string, string>();
   for (const element of live) {
     if (element.type === "text" && element.containerId) {
@@ -96,79 +216,156 @@ export function extractDiagram(elements: readonly SketchElement[]): Diagram {
       if (text) labels.set(element.containerId, text);
     }
   }
+  const ids = idAllocator();
+  ids.reserve([...tagged.values()].map((data) => ({ data })));
+  const claimed = new Set<string>();
+  const byGraphxId = new Map<string, string>();
+
   const frames = live
     .filter((element) => FRAME_TYPES.has(element.type))
     .sort(byPosition);
-  const groupIds = new Map(
-    frames.map((frame, index) => [frame.id, `g${index + 1}`]),
-  );
-  const groups = frames.map((frame, index) => ({
-    id: `g${index + 1}`,
-    label: (frame.name ?? "").trim() || `Frame ${index + 1}`,
-  }));
+  const groupIds = new Map<string, string>();
+  for (const frame of frames) {
+    const data = tagged.get(frame.id);
+    const id = ids.next("g", data?.id, claimed);
+    groupIds.set(frame.id, id);
+    if (data?.id) byGraphxId.set(data.id, id);
+  }
+  const groups = frames.map((frame, index): DiagramGroup => {
+    const data = tagged.get(frame.id);
+    const parentGraphx = data?.data?.parent;
+    const graphx = cleanGraphxFields(data?.data);
+    return {
+      id: groupIds.get(frame.id) as string,
+      label: (frame.name ?? "").trim() || `Frame ${index + 1}`,
+      ...(typeof parentGraphx === "string" && parentGraphx !== data?.id
+        ? { parentGraphx }
+        : {}),
+      ...(graphx ? { graphx } : {}),
+    } as DiagramGroup;
+  });
 
   const boxes = live
     .filter(
       (element) =>
-        BOX_TYPES.has(element.type) ||
-        (element.type === "text" && !element.containerId && textOf(element)),
+        !isPart(element) &&
+        (BOX_TYPES.has(element.type) ||
+          (element.type === "text" && !element.containerId && textOf(element))),
     )
     .sort(byPosition);
-  const nodeIds = new Map(boxes.map((box, index) => [box.id, `n${index + 1}`]));
+  const nodeIds = new Map<string, string>();
+  for (const box of boxes) {
+    const data = tagged.get(box.id);
+    const id = ids.next(
+      "n",
+      data?.role === "node" ? data.id : undefined,
+      claimed,
+    );
+    nodeIds.set(box.id, id);
+    if (data?.role === "node" && data.id) byGraphxId.set(data.id, id);
+  }
+  for (const group of groups as (DiagramGroup & { parentGraphx?: string })[]) {
+    if (group.parentGraphx) {
+      const parent = byGraphxId.get(group.parentGraphx);
+      if (parent && parent !== group.id && groups.some((g) => g.id === parent))
+        group.parent = parent;
+      delete group.parentGraphx;
+    }
+  }
   const nodes = boxes.map((box): DiagramNode => {
     const parent = box.frameId ? groupIds.get(box.frameId) : undefined;
+    const data = tagged.get(box.id);
+    const graphx =
+      data?.role === "node" ? cleanGraphxFields(data.data) : undefined;
+    const fromGraphx = !!graphx;
+    const stroke = box.strokeColor?.toLowerCase();
     const color =
-      box.strokeColor &&
-      HEX.test(box.strokeColor) &&
-      !DEFAULT_STROKE.has(box.strokeColor.toLowerCase())
+      stroke && HEX.test(stroke) && !DEFAULT_STROKE.has(stroke)
         ? box.strokeColor
         : undefined;
+    const background = box.backgroundColor?.toLowerCase();
     const fill =
-      box.backgroundColor && HEX.test(box.backgroundColor)
+      background &&
+      HEX.test(background) &&
+      !(fromGraphx && DEFAULT_FILL.has(background))
         ? box.backgroundColor
         : undefined;
+    // Invisible bodies of drawn shapes carry no colour of their own.
+    const visible = box.strokeColor !== "transparent";
     return {
       id: nodeIds.get(box.id) as string,
       label: box.type === "text" ? textOf(box) : (labels.get(box.id) ?? ""),
       shape: shapeOf(box),
       ...(parent ? { parent } : {}),
-      ...(color ? { color } : {}),
-      ...(fill ? { fill } : {}),
+      ...(color && visible ? { color } : {}),
+      ...(fill && visible ? { fill } : {}),
+      ...(graphx ? { graphx } : {}),
     };
   });
 
   const links = live
-    .filter((element) => LINK_TYPES.has(element.type))
+    .filter((element) => LINK_TYPES.has(element.type) && !isPart(element))
     .sort(byPosition);
+  const endpoint = (
+    bound: { elementId: string } | null | undefined,
+    graphxId: string | undefined,
+  ) =>
+    (bound
+      ? (nodeIds.get(bound.elementId) ?? groupIds.get(bound.elementId))
+      : undefined) ?? (graphxId ? byGraphxId.get(graphxId) : undefined);
   const edges: DiagramEdge[] = [];
+  const edgeClaimed = new Set<string>();
   for (const link of links) {
-    let from = link.startBinding
-      ? nodeIds.get(link.startBinding.elementId)
-      : undefined;
-    let to = link.endBinding
-      ? nodeIds.get(link.endBinding.elementId)
-      : undefined;
+    const data = tagged.get(link.id);
+    const edgeData = data?.role === "edge" ? data : undefined;
+    let from = endpoint(link.startBinding, edgeData?.from);
+    let to = endpoint(link.endBinding, edgeData?.to);
     if (!from || !to) continue;
     const forward = !!link.endArrowhead;
     const backward = !!link.startArrowhead;
     // An arrow drawn backwards points at its start: flip it.
-    if (backward && !forward) [from, to] = [to, from];
+    if (backward && !forward && !edgeData) [from, to] = [to, from];
     const label = labels.get(link.id);
+    const look = edgeLookOf(link);
+    const graphx = cleanGraphxFields(edgeData?.data);
+    // A kept kind stays while the arrow still looks like it.
+    const keptKind = typeof graphx?.kind === "string" ? graphx.kind : undefined;
+    const kind =
+      keptKind &&
+      lineOfKind(keptKind) ===
+        (look.dotted ? "dotted" : look.dashed ? "dashed" : "solid")
+        ? keptKind
+        : look.kind;
+    if (graphx) {
+      delete graphx.kind;
+      delete graphx.emphasis;
+    }
     edges.push({
-      id: `e${edges.length + 1}`,
+      id: ids.next("e", edgeData?.id, edgeClaimed),
       from,
       to,
       ...(label ? { label } : {}),
       arrow: forward || backward,
-      dashed: link.strokeStyle === "dashed" || link.strokeStyle === "dotted",
+      dashed: look.dashed,
+      ...(kind ? { kind } : {}),
+      ...(look.emphasis ? { emphasis: look.emphasis } : {}),
+      ...(graphx && Object.keys(graphx).length ? { graphx } : {}),
     });
   }
+
+  const title = live.find(
+    (element) => tagged.get(element.id)?.role === "title",
+  );
+  const root = title
+    ? cleanGraphxFields(tagged.get(title.id)?.data)
+    : undefined;
 
   return {
     direction: directionOf(edges, boxes, nodeIds),
     nodes,
     groups,
     edges,
+    ...(root ? { root } : {}),
   };
 }
 
@@ -230,9 +427,13 @@ export function diagramToMermaid(diagram: Diagram): string {
       ? edge.arrow
         ? "-.->"
         : "-.-"
-      : edge.arrow
-        ? "-->"
-        : "---";
+      : edge.emphasis === "hero"
+        ? edge.arrow
+          ? "==>"
+          : "==="
+        : edge.arrow
+          ? "-->"
+          : "---";
     const label = edge.label
       ? `|${mermaidText(edge.label.replace(/\|/g, "/"))}|`
       : "";
@@ -262,38 +463,150 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/** A GraphX document, as the JSON a GraphX tab opens. Frames become parent nodes. */
+/** Node shapes the strict GraphX document schema accepts (`graphx/lib/document.ts`). */
+const STRICT_SHAPES = new Set([
+  "rect",
+  "rounded",
+  "terminal",
+  "subroutine",
+  "datastore",
+  "cylinder-h",
+  "circle",
+  "dcircle",
+  "hexagon",
+  "decision",
+  "io",
+  "io-l",
+  "trapezoid",
+  "trapezoid-t",
+  "flag",
+  "document",
+  "cloud",
+  "bang",
+  "triangle",
+  "triangle-down",
+  "hourglass",
+  "delay",
+  "card",
+  "text",
+  "arrow-right",
+  "arrow-left",
+  "arrow-up",
+  "arrow-down",
+  "note",
+  "start",
+  "end",
+  "junction",
+  "choice",
+  "fork",
+  "commit",
+  "table",
+  "class",
+  "requirement",
+  "tile",
+  "actor",
+  "person",
+  "c4",
+  "bar",
+  "score",
+  "ticket",
+  "flowbar",
+  "block",
+  "gbar",
+  "sbar",
+  "commit-merge",
+  "commit-highlight",
+  "commit-reverse",
+  "c4-db",
+  "c4-queue",
+]);
+/** Data keys that alone still fit the strict schema. */
+const STRICT_NODE_KEYS = new Set(["kind", "shape"]);
+
+/** Whether the diagram carries GraphX data only the engine's own schema can hold. */
+function needsEngineSchema(diagram: Diagram): boolean {
+  if (diagram.root && Object.keys(diagram.root).some((key) => key !== "title"))
+    return true;
+  const rich = (data: GraphxFields | undefined) =>
+    !!data &&
+    Object.entries(data).some(
+      ([key, value]) =>
+        !STRICT_NODE_KEYS.has(key) ||
+        (key === "shape" && !STRICT_SHAPES.has(String(value))) ||
+        (key === "kind" && (typeof value !== "string" || value.length > 160)),
+    );
+  return (
+    diagram.nodes.some((node) => rich(node.graphx)) ||
+    diagram.groups.some((group) => rich(group.graphx)) ||
+    diagram.edges.some(
+      (edge) => !!edge.graphx && Object.keys(edge.graphx).length > 0,
+    )
+  );
+}
+
+/**
+ * A GraphX document, as the JSON a GraphX tab opens. Frames become parent
+ * nodes. A drawing made from GraphX components keeps their kinds, shapes and
+ * data; when that data goes beyond the strict document schema the document
+ * is written in the engine's own schema (`"schema": "graphx/1"`), which
+ * `converted.ts` validates.
+ */
 export function diagramToGraphx(diagram: Diagram, title = "Drawing"): string {
   if (diagram.nodes.length === 0)
     throw new Error("Draw at least one box or text to make a GraphX diagram");
   if (diagram.nodes.length + diagram.groups.length > 160)
     throw new Error("GraphX takes up to 160 boxes and frames");
+  const engine = needsEngineSchema(diagram);
+  const rootTitle =
+    typeof diagram.root?.title === "string" && diagram.root.title.trim()
+      ? diagram.root.title
+      : title;
   const nodes = [
     ...diagram.groups.map((group) => ({
+      ...(group.graphx ?? {}),
       id: group.id,
       label: clip(group.label, GRAPH_LABEL_MAX),
-      frame: "dashed" as const,
+      ...(group.graphx?.frame === undefined
+        ? { frame: "dashed" as const }
+        : {}),
+      ...(group.parent ? { parent: group.parent } : {}),
     })),
-    ...diagram.nodes.map((node) => ({
-      id: node.id,
-      label: clip(node.label, GRAPH_LABEL_MAX),
-      shape: node.shape,
-      ...(node.parent ? { parent: node.parent } : {}),
-      ...(node.color ? { color: node.color } : {}),
-      ...(node.fill ? { fill: node.fill } : {}),
-    })),
+    ...diagram.nodes.map((node) => {
+      const data = node.graphx ?? {};
+      const shape =
+        typeof data.shape === "string" &&
+        (engine || STRICT_SHAPES.has(data.shape))
+          ? data.shape
+          : node.shape;
+      return {
+        ...data,
+        id: node.id,
+        label: clip(node.label, GRAPH_LABEL_MAX),
+        shape,
+        ...(node.parent ? { parent: node.parent } : {}),
+        ...(node.color ? { color: node.color } : {}),
+        ...(node.fill ? { fill: node.fill } : {}),
+      };
+    }),
   ];
   const edges = diagram.edges.slice(0, 500).map((edge) => ({
+    ...(edge.graphx ?? {}),
     id: edge.id,
     from: edge.from,
     to: edge.to,
     ...(edge.label ? { label: clip(edge.label, GRAPH_LABEL_MAX) } : {}),
-    ...(edge.arrow ? {} : { head: "none" }),
-    ...(edge.dashed ? { emphasis: "muted" } : {}),
+    ...(edge.kind ? { kind: edge.kind } : {}),
+    ...(edge.emphasis ? { emphasis: edge.emphasis } : {}),
+    ...(edge.arrow || edge.graphx?.head !== undefined ? {} : { head: "none" }),
   }));
+  const root = { ...(diagram.root ?? {}) };
+  delete root.title;
+  delete root.direction;
+  delete root.schema;
   return JSON.stringify(
     {
-      title: clip(title.trim() || "Drawing", GRAPH_TITLE_MAX),
+      ...(engine ? { schema: "graphx/1", ...root } : {}),
+      title: clip(rootTitle.trim() || "Drawing", GRAPH_TITLE_MAX),
       direction: diagram.direction,
       nodes,
       edges,

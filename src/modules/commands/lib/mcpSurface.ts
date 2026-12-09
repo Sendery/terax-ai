@@ -74,6 +74,20 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       },
       list_sketches: { command: "sketch.list", summary: "Excalidraw drawing tabs and whether each is out in its own window." },
       read_sketch: { command: "sketch.read", summary: "A drawing's boxes, text, frames and arrows as Mermaid or GraphX." },
+      inspect_sketch: {
+        command: "sketch.inspect",
+        summary:
+          "Every element of a drawing with id, bounds, text, colours, style, frame, groups, bindings and GraphX data, plus scene bounds and canvas; paged.",
+      },
+      export_sketch: {
+        command: "sketch.export",
+        summary:
+          "Render a whole drawing (or elements or a frame) to png, svg, excalidraw, mermaid or graphx in the app cache, whatever is on screen; returns path, bytes, width and height. png with inline true also returns the image.",
+      },
+      sketch_library: {
+        command: "sketch.library",
+        summary: "The GraphX components (kinds, shapes, edge styles) a drawing can place.",
+      },
       list_themes: { command: "theme.list", summary: "Built-in and custom themes, the one in use and the appearance." },
       remote_status: {
         command: "remote.status",
@@ -253,6 +267,30 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
       open_commit_file: {
         command: "git.commitFile.open",
         summary: "Open one file as changed by one commit.",
+      },
+    },
+  },
+  {
+    name: "terax_draw",
+    title: "Edit and export Terax drawings",
+    purpose:
+      "Change an Excalidraw drawing and write it to files. edit_sketch adds shapes, text, arrows, frames, images and GraphX library components, restyles, moves, connects, deletes, groups, frames and reorders elements in one step (one undo step when the drawing is on screen). export_sketch_file writes a drawing as PNG, SVG, .excalidraw, Mermaid or GraphX to a path inside an authorized workspace, replacing an existing file. Read a drawing first with terax_inspect inspect_sketch, see it with export_sketch, and list its components with sketch_library.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    actions: {
+      edit_sketch: {
+        command: "sketch.edit",
+        summary:
+          "Apply a JSON list of drawing operations together; returns the ids created, updated and deleted.",
+      },
+      export_sketch_file: {
+        command: "sketch.exportFile",
+        summary:
+          "Render a drawing and write it to an absolute path with the matching extension.",
       },
     },
   },

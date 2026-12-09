@@ -16,29 +16,39 @@ import {
   diagramToGraphx,
   diagramToMermaid,
   extractDiagram,
-  type SketchElement,
 } from "@/modules/sketch/lib/diagram";
-import { isSketchId, newSketchId } from "@/modules/sketch/lib/ids";
+import { exportScene } from "@/modules/sketch/lib/excalidrawShell";
 import {
-  diagramShapes,
-  placeRightOf,
-} from "@/modules/sketch/lib/importDiagram";
-import { liveSketch } from "@/modules/sketch/lib/live";
+  copyExport,
+  type ExportFileType,
+  persistExport,
+} from "@/modules/sketch/lib/exportFiles";
+import { libraryEntries } from "@/modules/sketch/lib/graphxCatalog";
+import { isSketchId, newSketchId } from "@/modules/sketch/lib/ids";
+import { diagramShapes } from "@/modules/sketch/lib/importDiagram";
+import { liveSketch, type SceneData } from "@/modules/sketch/lib/live";
+import { EditError, parseEditOps } from "@/modules/sketch/lib/sceneEdit";
+import { inspectScene, sceneBounds } from "@/modules/sketch/lib/sceneInspect";
+import {
+  editSketch,
+  importIntoSketch,
+  readSketchScene,
+} from "@/modules/sketch/lib/sketchAccess";
 import {
   detachSketch,
   dockSketch,
   useDetachedSketches,
 } from "@/modules/sketch/lib/sketchWindow";
-import {
-  loadScene,
-  type StoredScene,
-  saveScene,
-} from "@/modules/sketch/lib/store";
+import { type StoredScene, saveScene } from "@/modules/sketch/lib/store";
 import type { GraphTab, SketchTab, Tab } from "@/modules/tabs";
 import { labelFor } from "@/modules/tabs/lib/tabLabel";
 import { listBuiltinThemes } from "@/modules/theme";
 import { listCustomThemes } from "@/modules/theme/customThemes";
-import type { AppCommandHandlers } from "./appCommands";
+import type {
+  AppCommandHandlers,
+  AppCommandPayloads,
+  SketchExportArgs,
+} from "./appCommands";
 import { buildGuide } from "./guide";
 import {
   type BindingLookup,
@@ -131,31 +141,63 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
   const detached = (sketchId: string) =>
     useDetachedSketches.getState().ids.has(sketchId);
 
-  async function sketchElements(
-    sketchId: string,
-  ): Promise<readonly SketchElement[]> {
-    const live = liveSketch(sketchId);
-    if (live) return live.elements();
-    const scene = await loadScene(sketchId);
-    return (scene?.elements ?? []) as SketchElement[];
-  }
+  /** Ids an agent lists with commas or spaces. */
+  const idList = (text: string | undefined) =>
+    text ? text.split(/[\s,]+/).filter(Boolean) : undefined;
 
-  /** Adds shapes to a drawing that is not on screen, through its store file. */
-  async function addToStoredScene(sketchId: string, text: string) {
-    const scene = (await loadScene(sketchId)) ?? EMPTY_SCENE;
-    const shapes = await diagramShapes(text);
-    const placed = placeRightOf(
-      scene.elements as SketchElement[],
-      shapes.elements,
+  async function renderExport(args: SketchExportArgs) {
+    const tab = sketchTab(args.sketchId);
+    const { scene, place } = await readSketchScene(args.sketchId);
+    const base = {
+      sketchId: args.sketchId,
+      tabId: tab.id,
+      fileType: args.fileType,
+      place,
+    };
+    if (args.fileType === "mermaid" || args.fileType === "graphx") {
+      if (args.elementIds || args.frameId)
+        fail("elementIds and frameId apply to png, svg and excalidraw exports");
+      const diagram = extractDiagram(scene.elements);
+      if (!diagram.nodes.length)
+        fail("The drawing has no boxes or text to export as a diagram");
+      const text =
+        args.fileType === "graphx"
+          ? diagramToGraphx(diagram, labelFor(tab))
+          : diagramToMermaid(diagram);
+      const file = await persistExport(
+        args.fileType,
+        new TextEncoder().encode(text),
+      );
+      return {
+        ...base,
+        file,
+        nodes: diagram.nodes.length,
+        edges: diagram.edges.length,
+        groups: diagram.groups.length,
+      };
+    }
+    const rendered = await exportScene(scene as SceneData, {
+      format: args.fileType,
+      scale: args.scale,
+      maxSize: args.maxSize,
+      background: args.background,
+      dark: args.dark,
+      padding: args.padding,
+      elementIds: idList(args.elementIds),
+      frameId: args.frameId,
+    }).catch((error: unknown) =>
+      fail(error instanceof Error ? error.message : String(error)),
     );
-    const files = { ...scene.files };
-    for (const file of shapes.files) files[file.id] = file;
-    await saveScene(sketchId, {
-      ...scene,
-      elements: [...scene.elements, ...placed],
-      files,
-    });
-    return placed.length;
+    const file = await persistExport(args.fileType, rendered.bytes);
+    return {
+      ...base,
+      file,
+      width: rendered.width,
+      height: rendered.height,
+      scale: rendered.scale,
+      elements: rendered.elements,
+      bounds: sceneBounds(scene.elements),
+    };
   }
 
   const chat = () => chatHandlers();
@@ -215,20 +257,19 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
 
     "sketch.read": async ({ sketchId, format = "mermaid" }) => {
       const tab = sketchTab(sketchId);
-      const elements = await sketchElements(sketchId);
+      const { scene, place } = await readSketchScene(sketchId);
+      const elements = scene.elements;
       const diagram = extractDiagram(elements);
       const live = elements.filter((e) => !e.isDeleted).length;
       const base = {
         sketchId,
         tabId: tab.id,
         title: labelFor(tab),
+        place,
         elements: live,
         nodes: diagram.nodes.length,
         edges: diagram.edges.length,
         groups: diagram.groups.length,
-        ...(detached(sketchId)
-          ? { note: "Open in its own window: this is its last save." }
-          : {}),
       };
       if (!diagram.nodes.length) return { ...base, format, source: null };
       const source =
@@ -236,13 +277,16 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
           ? diagramToGraphx(diagram, labelFor(tab))
           : diagramToMermaid(diagram);
       if (source.length > 48 * 1024)
-        fail("The drawing's diagram is larger than 48 KiB");
+        fail(
+          "The drawing's diagram is larger than 48 KiB; export it with sketch.export fileType mermaid or graphx",
+        );
       return { ...base, format, source };
     },
 
     "sketch.open": async ({ title, source }) => {
       const sketchId = newSketchId();
       let shapes = 0;
+      let warnings: string[] = [];
       if (source) {
         const drawn = await diagramShapes(source);
         const files = Object.fromEntries(
@@ -254,33 +298,38 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
           files,
         });
         shapes = drawn.elements.length;
+        warnings = drawn.warnings;
       }
       const tabId = host.openSketchTab({
         sketchId,
         ...(title ? { title } : {}),
       });
-      return { tabId, sketchId, title: title ?? "Drawing", shapes };
+      return {
+        tabId,
+        sketchId,
+        title: title ?? "Drawing",
+        shapes,
+        ...(warnings.length ? { warnings } : {}),
+      };
     },
 
     "sketch.import": async ({ sketchId, source }) => {
       const tab = sketchTab(sketchId);
-      if (detached(sketchId))
-        fail(
-          "The drawing is open in its own window; dock it with sketch.detach dock true first",
-        );
-      const live = liveSketch(sketchId);
-      if (live) {
-        await live.addDiagram(source);
-        return { sketchId, tabId: tab.id, onScreen: true };
-      }
-      const shapes = await addToStoredScene(sketchId, source);
-      return { sketchId, tabId: tab.id, onScreen: false, shapes };
+      const { shapes, place } = await importIntoSketch(sketchId, source);
+      return {
+        sketchId,
+        tabId: tab.id,
+        place,
+        onScreen: place === "screen",
+        shapes,
+      };
     },
 
     "sketch.convert": async ({ sketchId, to }) => {
       const tab = sketchTab(sketchId);
       const title = labelFor(tab);
-      const diagram = extractDiagram(await sketchElements(sketchId));
+      const { scene } = await readSketchScene(sketchId);
+      const diagram = extractDiagram(scene.elements);
       if (!diagram.nodes.length)
         fail("The drawing has no boxes or text to convert");
       if (to === "mermaid") {
@@ -302,6 +351,85 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
       const flush = liveSketch(sketchId)?.flush ?? (async () => {});
       await detachSketch(sketchId, labelFor(tab), flush);
       return { sketchId, detached: true };
+    },
+
+    "sketch.inspect": async ({
+      sketchId,
+      offset,
+      limit,
+      elementIds,
+      skipParts,
+    }) => {
+      const tab = sketchTab(sketchId);
+      const { scene, place } = await readSketchScene(sketchId);
+      return {
+        sketchId,
+        tabId: tab.id,
+        title: labelFor(tab),
+        place,
+        ...inspectScene(scene, {
+          offset,
+          limit,
+          ids: idList(elementIds),
+          skipParts,
+        }),
+      };
+    },
+
+    "sketch.export": async ({ inline, ...args }) => {
+      const result = await renderExport(args);
+      const image =
+        inline && args.fileType === "png" ? { mcpImage: result.file.path } : {};
+      if (inline && args.fileType !== "png")
+        return { ...result, inlineNote: "Only png exports are shown inline" };
+      return {
+        ...result,
+        path: result.file.path,
+        bytes: result.file.bytes,
+        ...image,
+      };
+    },
+
+    "sketch.exportFile": async ({ path, ...args }) => {
+      const result = await renderExport(args);
+      const written = await copyExport(
+        result.file,
+        path,
+        args.fileType as ExportFileType,
+      ).catch((error: unknown) =>
+        fail(error instanceof Error ? error.message : String(error)),
+      );
+      return {
+        ...result,
+        file: undefined,
+        path: written.path,
+        bytes: written.bytes,
+      };
+    },
+
+    "sketch.edit": async ({ sketchId, ops }) => {
+      const tab = sketchTab(sketchId);
+      try {
+        parseEditOps(ops);
+        const outcome = await editSketch(sketchId, ops);
+        return { sketchId, tabId: tab.id, ...outcome };
+      } catch (error) {
+        if (error instanceof EditError || error instanceof Error)
+          fail(error.message);
+        throw error;
+      }
+    },
+
+    "sketch.library": ({ category }: AppCommandPayloads["sketch.library"]) => {
+      const entries = libraryEntries().filter(
+        (entry) => !category || entry.category === category,
+      );
+      return {
+        count: entries.length,
+        usage:
+          'Place a kind or shape with sketch.edit [{"op":"component","name":"kind:service","label":"API"}]; draw an edge style with [{"op":"connect","from":"<id>","to":"<id>","style":"async"}]. The same items are in every drawing\'s library panel.',
+        items: entries,
+      };
     },
 
     "graphx.convert": async ({ format, text, title, graphId }) => {

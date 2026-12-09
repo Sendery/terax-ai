@@ -32,6 +32,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const BRIDGE_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_WAIT_MS: u64 = 30_000;
 const DISCOVERY_FILE: &str = "pi-bridge.json";
+/// A command result may name a PNG it wrote for the client to see inline.
+pub const INLINE_IMAGE_KEY: &str = "mcpImage";
+pub const MAX_INLINE_IMAGE_BYTES: u64 = 1024 * 1024;
 
 static REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -99,6 +102,42 @@ impl BridgeError {
 pub trait Bridge {
     fn call(&self, command: &str, payload: Value) -> Result<Value, BridgeError>;
     fn status(&self) -> Value;
+    /// Base64 of a small PNG the running instance exported, for an MCP image
+    /// block. Only files in its own export directory qualify.
+    fn inline_image(&self, _path: &str) -> Result<String, String> {
+        Err("Inline images are not available here".into())
+    }
+}
+
+/// Reads an exported PNG for an inline image: it must sit in `dir` itself,
+/// carry a name the exporter makes, start with the PNG signature and stay
+/// under the size limit.
+pub fn read_inline_png(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+    const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let refused = || "The image is not one Terax exported".to_string();
+    let dir = std::fs::canonicalize(dir).map_err(|_| refused())?;
+    let file = std::fs::canonicalize(path).map_err(|_| refused())?;
+    if file.parent() != Some(dir.as_path()) {
+        return Err(refused());
+    }
+    let name = file.file_name().and_then(|n| n.to_str()).ok_or_else(refused)?;
+    if crate::modules::sketch_export::parse_export_name(name)
+        != Some(crate::modules::sketch_export::ExportFormat::Png)
+    {
+        return Err(refused());
+    }
+    let meta = std::fs::metadata(&file).map_err(|_| refused())?;
+    if meta.len() > MAX_INLINE_IMAGE_BYTES {
+        return Err(format!(
+            "The PNG is larger than {} KiB; read it from its path, or export with a smaller scale",
+            MAX_INLINE_IMAGE_BYTES / 1024
+        ));
+    }
+    let bytes = std::fs::read(&file).map_err(|_| refused())?;
+    if bytes.len() < PNG.len() || bytes[..PNG.len()] != PNG {
+        return Err(refused());
+    }
+    Ok(bytes)
 }
 
 pub struct TcpBridge {
@@ -148,6 +187,17 @@ impl Bridge for TcpBridge {
             .read_line(&mut line)
             .map_err(|e| BridgeError::new("timeout", format!("No answer from Terax: {e}")))?;
         parse_bridge_response(&line)
+    }
+
+    fn inline_image(&self, path: &str) -> Result<String, String> {
+        use base64::Engine;
+        let root = self
+            .discovery
+            .parent()
+            .ok_or_else(|| "No export directory".to_string())?;
+        let dir = crate::modules::sketch_export::export_dir_in(root);
+        let bytes = read_inline_png(&dir, path)?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
     }
 
     fn status(&self) -> Value {
@@ -202,6 +252,31 @@ fn tool_success(value: Value) -> Value {
         "structuredContent": structured,
         "isError": false,
     })
+}
+
+/// A successful result, with the PNG it names shown inline when it qualifies.
+fn tool_success_with_image(mut value: Value, bridge: &dyn Bridge) -> Value {
+    let requested = value
+        .as_object_mut()
+        .and_then(|object| object.remove(INLINE_IMAGE_KEY));
+    let Some(path) = requested.as_ref().and_then(Value::as_str) else {
+        return tool_success(value);
+    };
+    match bridge.inline_image(path) {
+        Ok(data) => {
+            value["inline"] = Value::Bool(true);
+            let mut result = tool_success(value);
+            if let Some(content) = result["content"].as_array_mut() {
+                content.push(json!({ "type": "image", "data": data, "mimeType": "image/png" }));
+            }
+            result
+        }
+        Err(reason) => {
+            value["inline"] = Value::Bool(false);
+            value["inlineNote"] = Value::String(reason);
+            tool_success(value)
+        }
+    }
 }
 
 fn tool_failure(message: String) -> Value {
@@ -264,7 +339,7 @@ pub fn call_tool(tool: &SurfaceTool, arguments: &Map<String, Value>, bridge: &dy
                 Value::Object(payload)
             };
             match bridge.call(command, payload) {
-                Ok(value) => tool_success(value),
+                Ok(value) => tool_success_with_image(value, bridge),
                 Err(e) => tool_failure(format!(
                     "{}: {}.{}",
                     e.code,
