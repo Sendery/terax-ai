@@ -34,6 +34,14 @@ impl Bridge for FakeBridge {
     fn status(&self) -> Value {
         json!({ "running": true })
     }
+
+    fn inline_image(&self, path: &str) -> Result<String, String> {
+        if path == "/exports/sketch-1-2-3.png" {
+            Ok("iVBORw0K".into())
+        } else {
+            Err("The image is not one Terax exported".into())
+        }
+    }
 }
 
 fn request(method: &str, params: Value) -> Value {
@@ -383,4 +391,49 @@ fn live_configure_in_a_temp_home() {
         format!("{:?}", again.targets.iter().map(|t| t.state).collect::<Vec<_>>()),
         format!("{:?}", after.targets.iter().map(|t| t.state).collect::<Vec<_>>()),
     );
+}
+
+#[test]
+fn an_exported_png_named_by_the_result_is_shown_inline() {
+    let bridge = FakeBridge::ok(json!({ "path": "/exports/sketch-1-2-3.png", "mcpImage": "/exports/sketch-1-2-3.png" }));
+    let result = call(&bridge, "terax_inspect", json!({ "action": "export_sketch", "sketchId": "x" }));
+    assert_eq!(result["isError"], false);
+    assert_eq!(result["content"][1]["type"], "image");
+    assert_eq!(result["content"][1]["mimeType"], "image/png");
+    assert_eq!(result["content"][1]["data"], "iVBORw0K");
+    assert_eq!(result["structuredContent"]["inline"], true);
+    assert!(result["structuredContent"].get("mcpImage").is_none());
+
+    let refused = FakeBridge::ok(json!({ "path": "/etc/x.png", "mcpImage": "/etc/x.png" }));
+    let result = call(&refused, "terax_inspect", json!({ "action": "export_sketch", "sketchId": "x" }));
+    assert_eq!(result["content"].as_array().unwrap().len(), 1);
+    assert_eq!(result["structuredContent"]["inline"], false);
+    assert!(result["structuredContent"]["inlineNote"].as_str().unwrap().contains("not one"));
+}
+
+#[test]
+fn inline_pngs_must_be_small_exports_in_the_export_directory() {
+    let base = std::env::temp_dir().join(format!("terax-mcp-inline-{}", std::process::id()));
+    let dir = base.join("sketch-exports");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    png.extend_from_slice(&[0; 32]);
+    let good = dir.join("sketch-1-2-3.png");
+    std::fs::write(&good, &png).unwrap();
+    assert_eq!(read_inline_png(&dir, good.to_str().unwrap()).unwrap(), png);
+    let named = dir.join("other.png");
+    std::fs::write(&named, &png).unwrap();
+    assert!(read_inline_png(&dir, named.to_str().unwrap()).is_err());
+    let outside = base.join("sketch-1-2-4.png");
+    std::fs::write(&outside, &png).unwrap();
+    assert!(read_inline_png(&dir, outside.to_str().unwrap()).is_err());
+    let fake = dir.join("sketch-1-2-5.png");
+    std::fs::write(&fake, b"GIF89a").unwrap();
+    assert!(read_inline_png(&dir, fake.to_str().unwrap()).is_err());
+    let big = dir.join("sketch-1-2-6.png");
+    let mut large = png.clone();
+    large.resize((MAX_INLINE_IMAGE_BYTES + 1) as usize, 0);
+    std::fs::write(&big, &large).unwrap();
+    assert!(read_inline_png(&dir, big.to_str().unwrap()).unwrap_err().contains("KiB"));
+    std::fs::remove_dir_all(&base).unwrap();
 }

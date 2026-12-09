@@ -26,6 +26,7 @@ pub mod scheduler;
 pub mod secrets;
 pub mod secrets_vault;
 pub mod shell;
+pub mod sketch_export;
 pub mod slotmonit;
 pub mod tts;
 pub mod waker;

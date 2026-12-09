@@ -4,7 +4,7 @@ use modules::{
     agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, clipboard_image, exit_signals, fs, git, history, lsp, mcp, net, notify,
     oauth, pi,
     pisessions, privacy, profile,
-    pty, reader, remote, scheduler, secrets, shell, slotmonit, tts, waker, workspace,
+    pty, reader, remote, scheduler, secrets, shell, sketch_export, slotmonit, tts, waker, workspace,
 };
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -443,6 +443,8 @@ pub fn run() {
         .manage(LaunchDir(Mutex::new(cli_dir)))
         .invoke_handler(tauri::generate_handler![
             capture::capture_persist,
+            sketch_export::sketch_export_persist,
+            sketch_export::sketch_export_copy,
             pty::pty_open,
             pty::pty_write,
             pty::pty_resize,
