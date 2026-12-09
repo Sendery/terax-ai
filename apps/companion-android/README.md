@@ -33,7 +33,6 @@ The app does six things:
 ```sh
 cd apps/companion-android
 scripts/fetch-tailcat.sh
-scripts/fetch-sherpa-onnx.sh
 ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -41,11 +40,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 `scripts/fetch-tailcat.sh` downloads tailcat v0.8.0 for Android arm64, checks its SHA-256 and
 installs it as `app/src/main/jniLibs/arm64-v8a/libtailcat.so`. The binary is not committed.
 Android only allows executing files from the native library directory, which is why an
-executable ships under a library name. `scripts/fetch-sherpa-onnx.sh` downloads sherpa-onnx
-v2.0.4's Android build with onnxruntime linked in statically, checks its SHA-256 and installs its
-arm64 `libsherpa-onnx-jni.so` (26.5 MB, about 10.6 MB compressed in the APK), the engine of the
-on-device speech models. Neither library is committed. Every build, unit tests included
-(`./gradlew testDebugUnitTest`), stops with a message if one is missing.
+executable ships under a library name. The binary is not committed, and every build, unit tests
+included (`./gradlew testDebugUnitTest`), stops with a message if it is missing. The on-device
+speech models run on ONNX Runtime 1.32 (`com.microsoft.onnxruntime:onnxruntime-android` from
+Maven Central): its arm64 `libonnxruntime.so` is 36.3 MB, about 14.9 MB compressed in the APK.
 
 ## How pairing works
 
@@ -94,29 +92,41 @@ desktop to render ahead with `remote.reader.prepare`. A paused reading stops aft
 ## Speech on the phone
 
 Settings > Speech models on this phone installs models that run on the phone through
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0, GPL-free since 2.0, which dropped
-espeak-ng). Nothing is bundled: each model is downloaded on demand (`ModelManager`), one at a time,
-with progress and cancel, into `<files>/models/<id>.partial/`, every file from a Hugging Face URL
-pinned to a commit, HTTPS only (redirects included), never longer than its pinned size, resumed
-with a Range request after a dropped connection, and checked against its pinned SHA-256 before it
-takes its name (`ModelDownloader`). A complete download is renamed to `<files>/models/<id>/` with a
-marker of the catalog's fingerprint; uninstalling deletes the directory, and directories the
-catalog no longer owns are deleted on start (`ModelStore`). A download needs its size plus 200 MB
-free.
+[ONNX Runtime](https://onnxruntime.ai) (MIT). Nothing is bundled: each model is downloaded on demand
+(`ModelManager`), one at a time, with progress and cancel, into `<files>/models/<id>.partial/`, every
+file from a Hugging Face URL pinned to a commit, HTTPS only (redirects included), never longer than
+its pinned size, resumed with a Range request after a dropped connection, and checked against its
+pinned SHA-256 before it takes its name (`ModelDownloader`). A complete download is renamed to
+`<files>/models/<id>/` with a marker of the catalog's fingerprint; uninstalling deletes the
+directory, and directories the catalog no longer owns are deleted on start (`ModelStore`). A
+download needs its size plus 200 MB free.
 
 | Model | Use | Languages | Size | License |
 | --- | --- | --- | --- | --- |
-| Canary 180M Flash int8 | Dictation, punctuated | es, en, de, fr (chosen, not detected) | 207 MB | CC-BY-4.0 (NVIDIA) |
-| Whisper tiny int8 | Dictation, smallest | 99, detected | 104 MB | MIT (OpenAI) |
-| Supertonic 3 int8 | Reader and read-aloud voice | 31, es and en included | 145 MB | OpenRAIL-M weights, MIT code (Supertone) |
+| Cohere Transcribe 2 Nano (q4) | Dictation, punctuated | 14, detected or chosen | 546 MB | Apache-2.0 (Cohere) |
+| Kitten TTS 2 Nano (int8) | Reader and read-aloud voice: Sofia, Eleanor | es, en | 48 MB | Apache-2.0 (KittenML) |
+| Kokoro 82M (int8) | The desktop's default voices: Dora, Heart | es, en | 99 MB | Apache-2.0 (hexgrad) |
 
-The catalog (`ModelCatalog`) pins each file's URL, size and SHA-256. `SpeechEngines.kt` loads them
-with the sherpa-onnx Kotlin API, vendored unchanged from v2.0.4 under
-`app/src/main/java/com/k2fsa/sherpa/onnx/` (the JNI library binds to those class and field names).
-Long takes are cut at their quietest moment into pieces the recognizer can take (15 s for Whisper
-tiny, which loops on a full 30 s window; 25 s for Canary). Supertonic reads the language it is
-given, or the one `LanguageGuess` finds in the text. `EdgeSpeech` loads a model on first use and
-frees it after three idle minutes or when it is uninstalled.
+The catalog (`ModelCatalog`) pins each file's URL, size and SHA-256. Dictation is the desktop's
+Light model, Cohere Transcribe 2 Nano, in onnx-community's 4-bit export of CohereLabs'
+weights; `CohereAsr.kt` computes its log-mel features (the same values as transformers'
+`CohereAsrFeatureExtractor`), runs the encoder once per piece and the decoder token by token with
+its cache, greedy, from the model's own prompt with the `clean` transcript mode, and decodes its
+byte-fallback vocabulary. The language is the one set in Settings, or `<|unklang|>` so the model
+detects it. Long takes are cut at their quietest moment into pieces of at most 30 s, like the
+desktop.
+
+The voices are Kokoro-family models (StyleTTS 2 with an iSTFT vocoder): Kitten TTS 2 Nano, a 17M
+model per language trained by KittenML on Kokoro's phoneme set, and Kokoro 82M itself with the
+voices the desktop reads with by default. They read phonemes, and espeak-ng (GPL-3.0), which they
+were trained with, is not used: `Phonemizer.kt` writes Castilian Spanish by rules that reproduce
+espeak-ng 1.52's output (522 of the 526 words of a test corpus,
+`src/test/resources/espeak-es.tsv`)
+and US English from misaki's dictionary (Apache-2.0, as sherpa-onnx publishes it, 178,000 words),
+with rough spelling rules for words it lacks. Numbers and acronyms are spelled out first. A voice
+reads the language it is given, or the one `LanguageGuess` finds in the text, Spanish or English.
+`EdgeSpeech` loads a model on first use and frees it after three idle minutes or when it is
+uninstalled.
 
 Settings > Voice chooses, for dictation and for listening (the Reader and read-aloud), **Desktop**
 (the default, as before) or **This phone**, the language the phone's recognizer listens for, and,
@@ -129,11 +139,10 @@ renders segments with the phone's voice inside `ReaderService`, so the notificat
 headset and screen-off playback work as with the desktop's audio. Contract and rules:
 `docs/remote-companion-ui.md#remote-or-edge-speech`.
 
-`EdgeEngineHostTest` runs the real engines on a Mac: `scripts/fetch-sherpa-onnx.sh --host` fetches
-the macOS arm64 build of the same JNI library into `app/build/sherpa-host`, and with
-`TERAX_SHERPA_HOST_LIB=app/build/sherpa-host TERAX_EDGE_MODELS=<dir>` the test downloads the
-catalog with the app's downloader, reads Spanish and English aloud and transcribes the audio back
-with both dictation models. Without the variables it is skipped.
+`EdgeEngineHostTest` runs the real engines on a Mac, with ONNX Runtime's desktop build: with
+`TERAX_EDGE_MODELS=<dir>` the test downloads the catalog with the app's downloader, reads Spanish
+and English aloud with both voices and transcribes the audio back with Cohere. Without the variable
+it is skipped.
 
 ## Settings and updates
 
@@ -161,8 +170,8 @@ reported last and, when it is newer than the app, the APK of its version.
 App code uses only the Kotlin standard library and Android framework APIs, plus:
 
 - `com.journeyapps:zxing-android-embedded` 4.3.0 for QR scanning.
-- sherpa-onnx v2.0.4 (Apache-2.0): the arm64 JNI library, fetched by
-  `scripts/fetch-sherpa-onnx.sh`, and its Kotlin API, vendored in `com.k2fsa.sherpa.onnx`.
+- `com.microsoft.onnxruntime:onnxruntime-android` 1.32.0 (MIT) for the on-device speech models;
+  its desktop build `com.microsoft.onnxruntime:onnxruntime` for the host test.
 - `androidx.core:core` 1.13.1 for `FileProvider` (camera captures). zxing-android-embedded also
   calls `androidx.core` at runtime without declaring it in its POM.
 - Tests: `junit:junit` 4.13.2 and `org.json:json` 20240303 (Android's `org.json` is a stub in

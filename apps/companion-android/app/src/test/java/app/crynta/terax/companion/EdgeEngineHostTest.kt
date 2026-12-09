@@ -106,6 +106,47 @@ class EdgeEngineHostTest {
         assertTrue(en, Regex("42|forty").containsMatchIn(en.lowercase()))
     }
 
+    /** Share of the words of [said] that come back in [heard], ignoring case and punctuation. */
+    private fun overlap(said: String, heard: String): Double {
+        fun words(s: String) = Regex("""[\p{L}\d]+""").findAll(s.lowercase()).map { it.value }.toList()
+        val back = words(heard).toMutableList()
+        val sent = words(said)
+        return sent.count { back.remove(it) }.toDouble() / sent.size
+    }
+
+    @Test
+    fun readsVariedTextBackClosely() {
+        val texts = mapOf(
+            "es" to listOf(
+                "Mañana revisaremos los cambios con el resto del equipo.",
+                "Si el agente necesita permiso, te avisará con una notificación.",
+                "El tren de las siete llegó con veinte minutos de retraso.",
+                "Guardé las fotos del viaje en una carpeta nueva.",
+                "¿Has guardado los cambios? Sí, hace un momento.",
+            ),
+            "en" to listOf(
+                "Tomorrow we will review the changes with the rest of the team.",
+                "If the agent needs permission, it will send you a notification.",
+                "The weather is nice in Boston today, although it will rain tomorrow.",
+            ),
+        )
+        for (voice in voices()) {
+            var total = 0.0
+            var count = 0
+            for ((language, lines) in texts) {
+                for ((i, line) in lines.withIndex()) {
+                    val heard = hear(speak(voice, line, language, "$language-varied-$i"), language, "${voice.id} varied")
+                    val score = overlap(line, heard)
+                    println("  overlap ${"%.2f".format(score)}: $line")
+                    total += score
+                    count++
+                }
+            }
+            println("${voice.id}: ${"%.1f".format(total / count * 100)} % of the words heard back")
+            assertTrue("${voice.id} only ${total / count}", total / count >= 0.85)
+        }
+    }
+
     @Test
     fun cutsALongTakeIntoWindows() {
         val voice = ModelCatalog.KITTEN_NANO

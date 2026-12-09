@@ -181,7 +181,7 @@ object NumberWords {
                 es -> "punto"
                 else -> "point"
             }
-            val digits = if (fraction.length <= 2 && !fraction.startsWith("0")) say(fraction, es) else fraction.map { say(it.toString(), es) }.joinToString(" ")
+            val digits = if (es && fraction.length <= 2 && !fraction.startsWith("0")) say(fraction, es) else fraction.map { say(it.toString(), es) }.joinToString(" ")
             return say(whole, es) + " " + mark + " " + digits
         }
         return token.split('.', ',').filter { it.isNotEmpty() }.joinToString(" ") { say(it, es) }
@@ -197,8 +197,9 @@ object NumberWords {
 /**
  * Castilian Spanish, as espeak-ng 1.52 writes it for Kokoro (and as misaki passes it on):
  * stress marked before the stressed vowel, a secondary stress on the first syllable of words
- * stressed on their third syllable or later, unstressed clitics, b d g as approximants unless
- * after a pause or a nasal (d also after l), n assimilated before labials and g, θ for c and z,
+ * stressed on their third syllable or later (and every other one before it), unstressed
+ * clitics, b d g as approximants unless after a pause or a nasal, n assimilated before b, p
+ * and the velars, θ for c and z,
  * ʎ for ll, ʝ for consonant y, x for j, r against ɾ, and the diphthongs folded to Kokoro's
  * single symbols (ai I, ei A, au W).
  */
@@ -207,7 +208,8 @@ object Spanish {
         "el", "la", "los", "las", "lo", "le", "les", "me", "te", "se", "nos", "os", "de", "del", "a", "al", "en", "con", "sin",
         "por", "que", "y", "e", "o", "u", "ni", "mi", "mis", "tu", "tus", "su", "sus", "si",
     )
-    private val SECONDARY = setOf("para", "mientras", "sobre", "entre", "desde", "hasta", "hacia", "aunque", "porque", "según")
+    private val SECONDARY = setOf("para", "pero", "cuando", "donde", "mientras", "sobre", "entre", "desde", "hasta", "hacia", "aunque", "porque", "según")
+    private val CONJUNCTIONS = setOf("y", "e", "o", "u")
     private val LETTERS = mapOf(
         'a' to "a", 'b' to "be", 'c' to "ce", 'd' to "de", 'e' to "e", 'f' to "efe", 'g' to "ge", 'h' to "hache", 'i' to "i",
         'j' to "jota", 'k' to "ka", 'l' to "ele", 'm' to "eme", 'n' to "ene", 'ñ' to "eñe", 'o' to "o", 'p' to "pe", 'q' to "cu",
@@ -268,9 +270,10 @@ object Spanish {
     ) {
         var stressed = false
         var secondary = false
+        var closedE = false
     }
 
-    private class Word(val sounds: List<Sound>)
+    private class Word(val text: String, val sounds: List<Sound>)
 
     private fun vowelOf(c: Char): String? = when (c) {
         'a', 'á', 'à', 'â', 'ä' -> "a"
@@ -334,7 +337,7 @@ object Spanish {
         glides(s)
         s.removeAll { it.kind == Kind.SILENT }
         stress(s, w)
-        return Word(s)
+        return Word(w, s)
     }
 
     /**
@@ -389,6 +392,7 @@ object Spanish {
                 stem[target].stressed = true
             }
             s[nuclei[nuclei.size - 2]].stressed = true
+            s[nuclei[nuclei.size - 2]].closedE = true
             return
         }
         val target = nuclei.firstOrNull { s[it].accent } ?: defaultStress(nuclei, w)
@@ -397,21 +401,29 @@ object Spanish {
             return
         }
         s[target].stressed = true
-        if (nuclei.indexOf(target) >= 2) s[nuclei[0]].secondary = true
+        val position = nuclei.indexOf(target)
+        for (i in 0..position - 2 step 2) s[nuclei[i]].secondary = true
     }
 
-    /** Words ending in a vowel, n or s stress their second-to-last syllable, the rest their last. */
+    /**
+     * Words ending in a vowel, n or s stress their second-to-last syllable, the rest their last;
+     * a final y after a consonant (whisky) counts as a vowel.
+     */
     private fun defaultStress(nuclei: List<Int>, w: String): Int {
         if (nuclei.size == 1) return nuclei[0]
-        return if (w.last() in "aeiouns") nuclei[nuclei.size - 2] else nuclei.last()
+        val vowelY = w.last() == 'y' && w.length > 1 && vowelOf(w[w.length - 2]) == null
+        return if (w.last() in "aeiouns" || vowelY) nuclei[nuclei.size - 2] else nuclei.last()
     }
 
     /** One phrase (the words between two pauses), with the sounds that depend on their neighbours. */
     private fun assemble(words: List<Word>, single: Boolean): String {
         val flat = ArrayList<Pair<Int, Sound>>()
         for ((index, word) in words.withIndex()) {
-            if (single && word.sounds.none { it.stressed || it.secondary }) {
-                word.sounds.firstOrNull { it.kind == Kind.VOWEL }?.stressed = true
+            if (single && word.text !in CONJUNCTIONS && word.sounds.none { it.stressed }) {
+                // A word said on its own carries its stress, even a clitic.
+                val target = word.sounds.firstOrNull { it.secondary } ?: word.sounds.firstOrNull { it.kind == Kind.VOWEL }
+                target?.secondary = false
+                target?.stressed = true
             }
             for (sound in word.sounds) flat.add(index to sound)
         }
@@ -421,12 +433,12 @@ object Spanish {
             val next = flat.getOrNull(k + 1)
             when (sound.symbol) {
                 "N" -> sound.symbol = when (next?.second?.symbol) {
-                    "p", "B", "b", "m" -> "m"
-                    "G", "ɡ" -> "ŋ"
+                    "p", "B", "b" -> "m"
+                    "G", "ɡ", "x" -> "ŋ"
                     else -> "n"
                 }
                 "B", "D", "G" -> {
-                    val stop = prev == null || prev.symbol in setOf("m", "n", "ŋ", "ɲ") || (sound.symbol == "D" && prev.symbol == "l")
+                    val stop = prev == null || prev.symbol in setOf("m", "n", "ŋ", "ɲ")
                     val wordEnd = next == null || next.first != index
                     sound.symbol = when (sound.symbol) {
                         "B" -> if (stop) "b" else "β"
@@ -441,18 +453,17 @@ object Spanish {
             if (index > 0) out.append(' ')
             for ((k, sound) in word.sounds.withIndex()) {
                 if (sound.stressed) out.append('ˈ') else if (sound.secondary) out.append('ˌ')
-                out.append(if (sound.symbol == "e" && sound.stressed && opensE(word.sounds, k)) "ɛ" else sound.symbol)
+                out.append(if (sound.symbol == "e" && sound.stressed && !sound.closedE && opensE(word.sounds, k)) "ɛ" else sound.symbol)
             }
         }
         return out.toString()
     }
 
-    /** espeak's open e: a stressed e before a nasal and a consonant, or before x. */
+    /** espeak's open e: a stressed e before n (or ŋ) and another consonant (gente, tengo). */
     private fun opensE(s: List<Sound>, k: Int): Boolean {
         val a = s.getOrNull(k + 1)?.symbol ?: return false
-        if (a == "x") return true
         val b = s.getOrNull(k + 2) ?: return false
-        return a in setOf("n", "m", "ŋ") && b.kind == Kind.CONSONANT
+        return a in setOf("n", "ŋ") && b.kind == Kind.CONSONANT
     }
 }
 

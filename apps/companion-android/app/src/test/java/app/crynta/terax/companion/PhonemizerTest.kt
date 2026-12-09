@@ -55,7 +55,7 @@ class PhonemizerTest {
         val rate = same.toDouble() / words
         println("Spanish front end: $same of $words words as espeak-ng writes them (${"%.1f".format(rate * 100)} %)")
         misses.forEach { println("  $it") }
-        assertTrue("only ${"%.1f".format(rate * 100)} % of words match", rate >= 0.85)
+        assertTrue("only ${"%.1f".format(rate * 100)} % of words match", rate >= 0.95)
     }
 
     @Test

@@ -75,9 +75,10 @@ Settings > Speech models). The page and the shell apply the same rule
 
 Dictation records the same WAV either way and inserts the text where it did
 before; only who transcribes it changes. On the phone the language is the one
-set in Settings (empty: Whisper detects it; Canary, which cannot, uses the
-phone's language when it can transcribe it, else Spanish); the desktop's
-writing style and dictionary do not apply to an edge take. Read-aloud fetches
+set in Settings (empty, or a language Cohere Transcribe 2 Nano does not take:
+the model detects it); the desktop's writing style and dictionary do not apply
+to an edge take. The phone's voices (Kitten TTS 2 Nano, Kokoro 82M) read
+Spanish and English, the language the text is guessed to be in. Read-aloud fetches
 the clip from the shell instead of `/api/media/<id>`. The Reader hands the
 reading to the shell with `engine: "edge"` and stops asking the desktop to
 prepare segments; `ReaderService` renders each segment with the phone's voice

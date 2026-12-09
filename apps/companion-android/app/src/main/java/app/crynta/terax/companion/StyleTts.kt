@@ -16,7 +16,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * A voice pack: one 256-float style vector per input length (Kokoro's `voices/*.bin`, raw
+ * A voice pack: one 256-float style vector per input length (a Kokoro `voices/<name>.bin`, raw
  * little-endian float32 `[510, 1, 256]`, or one array of a Kitten `voices_*.npz`).
  */
 class VoicePack(private val rows: FloatArray) {

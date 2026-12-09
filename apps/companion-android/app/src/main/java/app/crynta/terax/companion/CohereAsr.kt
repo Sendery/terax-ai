@@ -1,7 +1,6 @@
 package app.crynta.terax.companion
 
 import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OnnxValue
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import java.io.Closeable
@@ -283,10 +282,10 @@ class CohereRecognizer(dir: File, private val engine: ModelEngine.Cohere, thread
     private fun decode(hidden: OnnxTensor, prompt: LongArray, limit: Int, isCancelled: () -> Boolean): String {
         val end = tokenizer.id("<|endoftext|>")
         val generated = ArrayList<Int>()
-        val owned = ArrayList<OnnxValue>()
+        val owned = ArrayList<OnnxTensor>()
         var previous: OrtSession.Result? = null
         try {
-            val inputs = HashMap<String, OnnxValue>()
+            val inputs = HashMap<String, OnnxTensor>()
             inputs["encoder_hidden_states"] = hidden
             for (name in pastNames) {
                 val heads = if (".decoder." in name) DECODER_HEADS else ENCODER_HEADS
@@ -307,7 +306,7 @@ class CohereRecognizer(dir: File, private val engine: ModelEngine.Cohere, thread
                 val next = argmaxLast(result.get("logits").get() as OnnxTensor)
                 if (next == end) break
                 generated.add(next)
-                for (name in pastNames) inputs[name] = result.get(name.replace("past_key_values.", "present.")).get()
+                for (name in pastNames) inputs[name] = result.get(name.replace("past_key_values.", "present.")).get() as OnnxTensor
                 ids = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(next.toLong())), longArrayOf(1, 1))
             }
         } finally {
