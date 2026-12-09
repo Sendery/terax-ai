@@ -1,6 +1,7 @@
 import "./recording.css";
 
 import { formatClock } from "@/modules/sketch/recording/lib/clock";
+import { askMainWindow } from "@/modules/sketch/recording/lib/mainRequests";
 import {
   type FinishedRecording,
   type LiveStatus,
@@ -230,10 +231,16 @@ export default function SketchRecorder({
       const current = phaseRef.current;
       if (current.kind !== "recording") return;
       current.session.finish().then(
-        () =>
+        (finished) => {
+          // No dialog will ask for the transcript, so ask for it here.
+          if (finished.manifest.transcript.state === "pending")
+            void askMainWindow("transcribe", finished.manifest.id).catch(
+              () => undefined,
+            );
           say(
             "The recording stopped when the drawing closed; it is kept on this computer.",
-          ),
+          );
+        },
         () => void current.session.discard().catch(() => undefined),
       );
     };
