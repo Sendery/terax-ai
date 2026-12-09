@@ -254,11 +254,27 @@ tiers: `docs/plans/2026-11-21-local-dictation.md`.
 | Engine | Model | Languages | Weights | How it runs |
 | --- | --- | --- | --- | --- |
 | Rumble | `rumble-2-flash` (Reson8, 0.5B, Apache 2.0) | 45 detected; the six app languages can be forced | ~1.0 GB, bf16 | `mps` or `cuda` in bfloat16 (float16 on GPUs without it), `cpu` in float32 |
+| Cohere | `cohere-transcribe-2-nano` (Cohere Labs, 450M, Apache 2.0) and `cohere-transcribe-2` (2B) | 14 detected (no label returned); the six app languages can be forced | ~0.9 GB and ~4.3 GB, bf16 | `mps` or `cuda` in bfloat16 (float32 on GPUs without it: float16 zeroes the RMSNorm epsilon), `cpu` in float32 |
 
 Measured on an M4 Pro through the sidecar: 11.3 s of Spanish in 0.33 s on MPS
 and 1.05 s on the CPU; 88 s in 2.5 s on MPS (three 30 s windows); four seconds
 of silence come back empty. The process footprint is about 2.0 GB on MPS
 (weights, PyTorch and the Metal allocations) and 2.4 GB on the CPU in float32.
+
+Cohere needs `transformers==5.27.0` (the first release with `cohere_asr_v2`,
+no remote code), so it has its own venv (`requirements-cohere.txt`) and the
+Rumble pins stay at 5.24.0. Both sizes are pinned to a commit in
+`engines/base.py`; `download.py` fetches only the files the processor and the
+model read (no fp8 scales, images or test clips) and checks the weights'
+sha256, deleting the repo from the cache on a mismatch. A load reads the
+pinned snapshot offline and refuses it unless `model.safetensors` resolves to
+the blob named after that sha256. torchaudio is left out: transformers only
+needs it for word timestamps, which dictation does not request. The prompt has
+no free text, so the `X-Terax-Context` terms are ignored and `filler` picks
+the transcript mode: `clean` (fillers and repetitions dropped) unless fillers
+are wanted, then `verbatim`. `digits` has no switch; the model writes numbers
+as digits by itself. With `language=auto` the model does not report what it
+detected, so the response carries `language: null`.
 
 `POST /transcribe` takes a 16 kHz mono 16-bit WAV body (up to 20 MB) with
 `model`, `language` (`auto` or an app tag) and the `filler`, `verbatim` and
