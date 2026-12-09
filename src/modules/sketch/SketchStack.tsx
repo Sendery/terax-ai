@@ -8,6 +8,7 @@ import {
   sketchWindowClosed,
   useDetachedSketches,
 } from "@/modules/sketch/lib/sketchWindow";
+import { useRecordingRequests } from "@/modules/sketch/recording/useRecordingRequests";
 import type { SketchHost } from "@/modules/sketch/SketchCanvas";
 import type { SketchTab, Tab } from "@/modules/tabs";
 import { labelFor } from "@/modules/tabs/lib/tabLabel";
@@ -63,6 +64,7 @@ function useSketchWindows(host: SketchHost) {
  */
 export function SketchStack({ tabs, activeId, host }: Props) {
   useSketchWindows(host);
+  useRecordingRequests();
   const { resolvedMode } = useTheme();
   const detached = useDetachedSketches((state) => state.ids);
   const active = tabs.find(

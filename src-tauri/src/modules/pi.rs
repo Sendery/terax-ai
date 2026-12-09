@@ -298,6 +298,8 @@ fn is_allowed_command(command: &str) -> bool {
             | "sketch.library"
             | "sketch.copies"
             | "sketch.restore"
+            | "sketch.recordings"
+            | "sketch.recording"
             | "graphx.convert"
             | "graphx.applyText"
             | "theme.list"

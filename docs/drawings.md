@@ -141,6 +141,59 @@ Helvetica as Liberation Sans, Cascadia), about 400 KB. Excalidraw's 12 MB
 Chinese, Japanese and Korean set is left out; those characters use the system
 font. Excalidraw's menus use Terax's interface font.
 
+## Recording an explanation
+
+The **Record** button sits right above Excalidraw's help button, in a tab and
+in a drawing out in its own window. It records you explaining the drawing:
+
+- **Frames** of what the canvas shows, so the recording follows the view as
+  you scroll and zoom. They are copies of the canvases Excalidraw already
+  drew (fonts, images, selection and the dark theme as on screen), taken
+  once a change settles (350 ms), every 1.5 s while one keeps going, and
+  every 5 s otherwise, never closer than 0.7 s. The gap doubles every 150
+  frames and stops at 400, and identical frames are skipped. Text you are
+  still typing shows once Excalidraw puts it on the canvas.
+- **Actions**: a log of what changed (added, deleted, changed, with the
+  element's type, its label and what changed: moved, resized, text, colours,
+  connections...), zooms and pans, and what the laser pointer passed over. A
+  shape's label reads as the shape's text; bursts of changes to one element
+  are one entry; a paste of many elements is one entry. The log keeps 1000
+  entries.
+- **Sound** from the microphone, through the same recorder dictation uses
+  (16 kHz mono WAV). Without a microphone, or without access to it, the
+  recording goes on without sound and says why.
+- **Transcript**: if dictation is set up (Settings, Dictation: Terax's own
+  model installed, an OpenAI or Groq key, or Whisper.cpp), the main window
+  transcribes each stretch of speech with that engine once you stop, and
+  each line keeps its time. Otherwise the dialog says how to set it up.
+
+While recording, the control shows the time, a red dot, the microphone and
+its level, Pause and Stop. Paused time is left out of everything. A
+recording stops by itself at ten minutes, and when its drawing closes (it is
+then kept, with the changes).
+
+On Stop a dialog asks where the recording goes, with a preview:
+
+- **Terax AI**: the chat opens with the GIF, the last frame and a text file
+  (transcript, action log and the paths of the files) attached. Images stay
+  within the chat's 10 MB limit; nothing is sent until you send the message.
+- **Clipboard**: the last frame as an image and the same text. The clipboard
+  cannot hold the GIF or the audio as files, so their paths are in the text.
+- Neither: the recording is only kept. **Discard** deletes it.
+
+It also asks whether the changes made while recording are **permanent** or
+**temporary**. Temporary puts the drawing back as it was when the recording
+started (elements, images, background, grid and view) as one step that Undo
+reverses.
+
+Each recording is a folder in the app cache, `sketch-recordings/rec-.../`,
+private to you: `recording.gif` (at most 960 by 720 pixels and 8 MB, each
+frame shown for as long as it was on screen), `audio.wav`, `first.png`,
+`last.png`, `actions.json` and `actions.txt`, `transcript.json` and
+`transcript.txt`, and `manifest.json`. The newest 30 are kept, up to 1 GB and
+30 days; unfinished ones go after an hour. Nothing leaves the machine unless
+you send it, and the transcript only goes where dictation already sends audio.
+
 ## Remote and the companion
 
 Remote Teraxes and the phone list only terminal tabs, so a drawing tab does
@@ -195,6 +248,10 @@ Every agent surface reaches drawings through the `sketch.*` commands
   back (see below).
 - **Files**: `sketch.exportFile` writes an export to a path inside an
   authorized workspace, with the extension its type calls for, and asks first.
+- **Recordings**: `sketch.recordings` lists what the user recorded with the
+  Record button; `sketch.recording` returns the paths of its files, its frame
+  times, the transcript and the action log. Agents cannot start, stop or
+  answer a recording: it turns on the user's microphone.
 - **Diagrams**: `sketch.read` (Mermaid or GraphX text), `sketch.open`,
   `sketch.import`, `sketch.convert` and `sketch.detach` as before. Importing
   into a drawing out in its window now works.

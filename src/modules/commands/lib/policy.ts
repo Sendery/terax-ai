@@ -152,6 +152,8 @@ export const COMMAND_POLICY: Record<CommandId, CommandPolicy> = {
   "sketch.copies": "read",
   // Puts back a kept copy; what it replaces is one undo step or another copy.
   "sketch.restore": "act",
+  "sketch.recordings": "read",
+  "sketch.recording": "read",
   "graphx.convert": "act",
   "graphx.applyText": "act",
   "theme.list": "read",

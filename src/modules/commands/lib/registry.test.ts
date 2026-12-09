@@ -873,6 +873,8 @@ describe("command registry", () => {
       "sketch.library",
       "sketch.copies",
       "sketch.restore",
+      "sketch.recordings",
+      "sketch.recording",
       "graphx.convert",
       "graphx.applyText",
       "theme.list",

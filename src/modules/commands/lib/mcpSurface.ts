@@ -92,6 +92,15 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         command: "sketch.copies",
         summary: "Copies of a drawing kept before agent edits Excalidraw cannot undo, with what each edit deleted.",
       },
+      list_sketch_recordings: {
+        command: "sketch.recordings",
+        summary: "Explanations the user recorded over drawings (frames, voice, actions), newest first.",
+      },
+      read_sketch_recording: {
+        command: "sketch.recording",
+        summary:
+          "One drawing recording: paths of its GIF, PNG frames, audio and texts, plus its timed transcript and action log.",
+      },
       list_themes: { command: "theme.list", summary: "Built-in and custom themes, the one in use and the appearance." },
       remote_status: {
         command: "remote.status",

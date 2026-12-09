@@ -78,9 +78,12 @@ export function rmsOf(frame: Float32Array): number {
  * any frame well above the running noise floor; the floor adapts down fast
  * and up slowly, so a fan or a quiet room both work.
  */
+/** Called with a segment and where it starts, in samples since the first push. */
+export type SegmentHandler = (pcm: Float32Array, startSample: number) => void;
+
 export class Segmenter {
   private readonly opts: Required<SegmenterOptions>;
-  private readonly onSegment: (pcm: Float32Array) => void;
+  private readonly onSegment: SegmentHandler;
   private pending = new Float32Array(0);
   private frames: Float32Array[] = [];
   private energies: number[] = [];
@@ -89,8 +92,10 @@ export class Segmenter {
   private floor = 0.002;
   private everSpoke = false;
   private lastLevel = 0;
+  /** Whole frames seen so far; `frames` holds the most recent of them. */
+  private framesSeen = 0;
 
-  constructor(onSegment: (pcm: Float32Array) => void, options: SegmenterOptions = {}) {
+  constructor(onSegment: SegmentHandler, options: SegmenterOptions = {}) {
     this.onSegment = onSegment;
     this.opts = { ...DEFAULTS, ...options };
   }
@@ -119,13 +124,19 @@ export class Segmenter {
 
   /** Hands out whatever is left. Silence-only audio is dropped. */
   flush(): void {
+    const start = this.startSample();
     if (this.pending.length > 0) {
       this.frames.push(this.pending);
       this.energies.push(rmsOf(this.pending));
       this.pending = new Float32Array(0);
     }
-    if (this.speechMs > 0) this.emit(this.frames.length);
+    if (this.speechMs > 0) this.emit(this.frames.length, start);
     this.reset();
+  }
+
+  /** Where the first frame being collected starts. */
+  private startSample(): number {
+    return (this.framesSeen - this.frames.length) * FRAME_SAMPLES;
   }
 
   private isSpeech(energy: number): boolean {
@@ -133,6 +144,7 @@ export class Segmenter {
   }
 
   private frame(frame: Float32Array): void {
+    this.framesSeen += 1;
     const energy = rmsOf(frame);
     this.lastLevel = Math.min(1, energy * 8);
     const speech = this.isSpeech(energy);
@@ -167,7 +179,7 @@ export class Segmenter {
 
     if (this.speechMs >= this.opts.minSpeechMs && this.silenceMs >= this.opts.pauseMs) {
       const all = this.frames.length;
-      this.emit(all);
+      this.emit(all, this.startSample());
       this.startNext(all);
       return;
     }
@@ -187,11 +199,11 @@ export class Segmenter {
         cut = i + 1;
       }
     }
-    this.emit(cut);
+    this.emit(cut, this.startSample());
     this.startNext(cut);
   }
 
-  private emit(frameCount: number): void {
+  private emit(frameCount: number, startSample: number): void {
     const frames = this.frames.slice(0, frameCount);
     const total = frames.reduce((n, f) => n + f.length, 0);
     if (total === 0) return;
@@ -201,7 +213,7 @@ export class Segmenter {
       pcm.set(f, at);
       at += f.length;
     }
-    this.onSegment(pcm);
+    this.onSegment(pcm, startSample);
   }
 
   /** Keeps the frames after `cut` as the start of the next segment. */

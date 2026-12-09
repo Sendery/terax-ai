@@ -105,6 +105,28 @@ describe("Segmenter", () => {
     expect(total).toBeCloseTo(6.6, 1);
   });
 
+  it("says where each segment starts, pre-roll, cuts and the flushed tail included", () => {
+    const starts: number[] = [];
+    const ends: number[] = [];
+    const s = new Segmenter((pcm, start) => {
+      starts.push(start);
+      ends.push(start + pcm.length);
+    });
+    feed(s, silence(1000));
+    feed(s, tone(2200));
+    feed(s, silence(650));
+    feed(s, silence(2000));
+    feed(s, tone(1000));
+    s.flush();
+    expect(starts).toHaveLength(2);
+    // The first segment keeps 300 ms of pre-roll ahead of the speech at 1 s.
+    expect(starts[0] / MS).toBeCloseTo(700, -2);
+    // The second starts 300 ms before its speech at 5.85 s.
+    expect(starts[1] / MS).toBeCloseTo(5550, -2);
+    expect(ends[1] / MS).toBeCloseTo(6850, -2);
+    expect(starts[1]).toBeGreaterThanOrEqual(ends[0]);
+  });
+
   it("reports a level and adapts to a noisy room", () => {
     const segments: Float32Array[] = [];
     const s = new Segmenter((pcm) => segments.push(pcm));

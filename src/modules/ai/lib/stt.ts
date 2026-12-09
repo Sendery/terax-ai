@@ -31,6 +31,23 @@ async function transcribeOpenAI(blob: Blob, apiKey: string): Promise<string> {
   return text;
 }
 
+const AUDIO_EXTENSIONS: Record<string, string> = {
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/wave": "wav",
+  "audio/webm": "webm",
+  "audio/ogg": "ogg",
+  "audio/mp4": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/flac": "flac",
+};
+
+/** The upload's file name: these APIs pick the decoder by its extension. */
+export function audioFileName(mimeType: string): string {
+  const base = mimeType.split(";")[0].trim().toLowerCase();
+  return `audio.${AUDIO_EXTENSIONS[base] ?? "webm"}`;
+}
+
 async function transcribeViaRest(
   baseURL: string,
   blob: Blob,
@@ -38,7 +55,7 @@ async function transcribeViaRest(
   model: string,
 ): Promise<string> {
   const form = new FormData();
-  form.append("file", blob, "audio.webm");
+  form.append("file", blob, audioFileName(blob.type));
   form.append("model", model);
   form.append("response_format", "text");
 

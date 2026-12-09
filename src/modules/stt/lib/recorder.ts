@@ -1,4 +1,9 @@
-import { Downsampler, Segmenter, type SegmenterOptions } from "./segmenter";
+import {
+  Downsampler,
+  type SegmentHandler,
+  Segmenter,
+  type SegmenterOptions,
+} from "./segmenter";
 
 /**
  * Microphone capture for live dictation. An AudioWorklet copies the raw mono
@@ -14,7 +19,9 @@ import { Downsampler, Segmenter, type SegmenterOptions } from "./segmenter";
 const WORKLET_URL = "/stt/dictation-tap.js";
 
 export type DictationRecorderOptions = {
-  onSegment: (pcm16k: Float32Array) => void;
+  onSegment: SegmentHandler;
+  /** Every 16 kHz chunk as it arrives, for callers that keep the whole take. */
+  onPcm?: (pcm16k: Float32Array) => void;
   segmenter?: SegmenterOptions;
   /** Hands every segment out only at stop (live segments off). */
   holdUntilStop?: boolean;
@@ -41,7 +48,10 @@ export class DictationRecorder {
       ? // A segment as long as the recording: cut only at the 28 s cap.
         { ...this.options.segmenter, minSpeechMs: Number.POSITIVE_INFINITY }
       : this.options.segmenter;
-    return new Segmenter((pcm) => this.options.onSegment(pcm), opts);
+    return new Segmenter(
+      (pcm, start) => this.options.onSegment(pcm, start),
+      opts,
+    );
   }
 
   /** 0..1, the loudness of the last 20 ms. */
@@ -76,7 +86,9 @@ export class DictationRecorder {
     this.source = context.createMediaStreamSource(this.stream);
     const onSamples = (samples: Float32Array) => {
       if (this.stopped || !this.downsampler) return;
-      this.segmenter.push(this.downsampler.push(samples));
+      const pcm = this.downsampler.push(samples);
+      this.options.onPcm?.(pcm);
+      this.segmenter.push(pcm);
     };
     // A silent sink to the destination: WebKit only renders nodes the
     // destination pulls, so a tap with no route there would never run.

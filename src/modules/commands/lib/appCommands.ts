@@ -50,6 +50,8 @@ export const APP_COMMAND_IDS = [
   "sketch.library",
   "sketch.copies",
   "sketch.restore",
+  "sketch.recordings",
+  "sketch.recording",
   "graphx.convert",
   "graphx.applyText",
   "theme.list",
@@ -108,6 +110,8 @@ export type AppCommandPayloads = {
   };
   "sketch.copies": { sketchId: string };
   "sketch.restore": { sketchId: string; copyId?: string };
+  "sketch.recordings": { limit?: number };
+  "sketch.recording": { recordingId: string };
   "graphx.convert": {
     format: GraphTextFormat;
     text: string;
@@ -478,6 +482,35 @@ export const APP_COMMAND_SPECS = {
         type: "string",
         required: false,
         description: "Copy id from sketch.copies; defaults to the newest.",
+        maxLength: 64,
+        nonEmpty: true,
+        typed: true,
+      },
+    ],
+  },
+  "sketch.recordings": {
+    description:
+      "List the explanations the user recorded over drawings with the Record button, newest first: recording id, drawing id and title, when it started, duration, frames, whether it has sound and a transcript, and whether the drawing kept the changes. Read one with sketch.recording.",
+    params: [
+      {
+        name: "limit",
+        type: "integer",
+        required: false,
+        description: "Recordings to return, 1 to 100 (default 20).",
+        min: 1,
+        max: 100,
+      },
+    ],
+  },
+  "sketch.recording": {
+    description:
+      "Read one recording made over a drawing: the paths of its animated GIF, first and last frame PNGs, WAV audio, transcript and action log files, its duration and frame times, the transcript text (each line timed from the start) and the action log (what changed in the drawing and where the laser pointed, timed the same way), cut short past 24 KB each. Agents cannot start or stop a recording: it turns on the user's microphone.",
+    params: [
+      {
+        name: "recordingId",
+        type: "string",
+        required: true,
+        description: "Recording id from sketch.recordings, such as rec-1765280000-123456789-4242.",
         maxLength: 64,
         nonEmpty: true,
         typed: true,
