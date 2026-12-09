@@ -1210,3 +1210,14 @@ export async function emitKeysChanged(): Promise<void> {
 export function onKeysChanged(cb: () => void): Promise<UnlistenFn> {
   return listen(KEYS_CHANGED_EVENT, () => cb());
 }
+
+// Settings asks the main window to list every model catalogue in use again.
+const MODEL_CATALOGS_REFRESH_EVENT = "terax://ai-model-catalogs-refresh";
+
+export async function emitModelCatalogsRefresh(): Promise<void> {
+  await emit(MODEL_CATALOGS_REFRESH_EVENT);
+}
+
+export function onModelCatalogsRefresh(cb: () => void): Promise<UnlistenFn> {
+  return listen(MODEL_CATALOGS_REFRESH_EVENT, () => cb());
+}

@@ -593,13 +593,23 @@ function ProviderPill({
   );
 }
 
+function listedAgo(fetchedAt: number): string {
+  const age = relativeCommitTime(Math.floor(fetchedAt / 1000), Math.floor(Date.now() / 1000));
+  return age === "now" ? "just now" : `${age} ago`;
+}
+
+/** Where the list on screen came from and how old it is; on a failure, why,
+ *  and which list is still shown. */
 function catalogNote(catalog: CatalogEntry | undefined): string | null {
   if (!catalog) return null;
   if (catalog.status === "loading") return "Updating models";
-  if (catalog.status === "error") return `Could not list models: ${catalog.error ?? "error"}`;
-  if (!catalog.live) return "Built-in list";
-  const age = relativeCommitTime(Math.floor(catalog.fetchedAt / 1000), Math.floor(Date.now() / 1000));
-  return `Listed by the provider ${age === "now" ? "just now" : `${age} ago`}`;
+  const shown = catalog.live ? `${catalog.origin}, ${listedAgo(catalog.fetchedAt)}` : catalog.origin;
+  if (catalog.status === "error") {
+    const reason = `Could not list models: ${catalog.error ?? "error"}`;
+    if (catalog.models.length === 0) return reason;
+    return `${reason}. Showing ${catalog.live ? `the list from ${shown}` : `the ${shown}`}`;
+  }
+  return catalog.live ? `From ${shown}` : `${shown[0].toUpperCase()}${shown.slice(1)}`;
 }
 
 function ProviderHeader({
