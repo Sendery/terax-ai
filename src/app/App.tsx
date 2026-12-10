@@ -31,6 +31,7 @@ import {
   useAgentStore,
 } from "@/modules/agents";
 import { indexLinkedTabs } from "@/modules/tabs/lib/linkedTabs";
+import { useTerminalLinks } from "@/app/hooks/useTerminalLinks";
 import { useViewPlacement } from "@/app/hooks/useViewPlacement";
 import { mediaPreviewKind } from "@/modules/media";
 import { captureSurface } from "@/modules/capture";
@@ -1183,7 +1184,7 @@ export default function App() {
     },
     [setGraphPlacement, warmTab, setActiveId],
   );
-  const { viewPlacer, graphPlacer } = useViewPlacement({
+  const { viewPlacer, graphPlacer, placeUserView } = useViewPlacement({
     tabsRef,
     activeIdRef,
     setActiveId,
@@ -1458,10 +1459,15 @@ export default function App() {
   );
 
   const handleOpenTerminalFileLink = useCallback(
-    (path: string, location?: TerminalFileLocation) => {
+    (
+      path: string,
+      location?: TerminalFileLocation,
+      place?: (tabId: number) => void,
+    ) => {
       if (location) pendingGotoLocation.current.set(path, location);
       else pendingGotoLocation.current.delete(path);
       const targetId = openFileTab(path, true);
+      if (targetId !== null) place?.(targetId);
       const handle =
         targetId === activeIdRef.current &&
         targetId === committedActiveIdRef.current &&
@@ -1556,6 +1562,13 @@ export default function App() {
     },
     [newPreviewTab],
   );
+
+  const handleTerminalLink = useTerminalLinks({
+    tabsRef,
+    openFileAt: handleOpenTerminalFileLink,
+    openPreviewTab,
+    placeUserView,
+  });
 
   const splitActivePaneInActiveTab = useCallback(
     (dir: "row" | "col") => {
@@ -3445,7 +3458,7 @@ export default function App() {
                         onCwd={handleTerminalCwd}
                         onExit={handleLeafExit}
                         onFocusLeaf={handleFocusLeaf}
-                        onOpenFileLink={handleOpenTerminalFileLink}
+                        onOpenLink={handleTerminalLink}
                         onReadAloud={speakAloud}
                         onStopReading={stopReading}
                         selectionActions={selectionMenuActions}

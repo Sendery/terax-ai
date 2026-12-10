@@ -141,6 +141,11 @@ asks for `open: "tab"`, so it never lands beside the desktop's current tab.
 A tapped link to anything but the tunnel (http, https or mailto) opens in the
 phone's browser; the page stays where it was.
 
+Links and file paths inside a terminal are clickable on the desktop only,
+where they open beside the terminal by default. The phone's terminal view does
+not make them tappable: a path names a file on the desktop, and the phone
+shows desktop files only through the views listed above.
+
 ## Releases
 
 Every dev release carries the desktop DMG and the Android APK on the same tag,

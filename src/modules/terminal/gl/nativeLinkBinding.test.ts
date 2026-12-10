@@ -94,7 +94,7 @@ it("restores link hit testing after geometry changes without a new PTY frame", a
       cwd: () => "/repo",
       home: () => "/home/test",
       foreground: () => "#ffffff",
-      openFile: vi.fn(),
+      open: vi.fn(() => false),
       focus: vi.fn(),
     },
   );

@@ -32,6 +32,7 @@ import type {
   ThemePref,
 } from "@/modules/settings/store";
 import type { OpenLayout } from "@/modules/tabs/lib/openBeside";
+import type { TerminalLinkLayout } from "@/modules/terminal/lib/linkRouting";
 import {
   TERMINAL_FONT_SIZES,
   TERMINAL_SCROLLBACK_PRESETS,
@@ -48,6 +49,7 @@ import {
   setTerminalFontFamily,
   setTerminalFontWeight,
   setTerminalLetterSpacing,
+  setTerminalLinkLayout,
   setTerminalFontSize,
   setTerminalCursorBlink,
   setTerminalScrollback,
@@ -125,6 +127,7 @@ export function GeneralSection() {
     (s) => s.restoreAgentSessions,
   );
   const openViewLayout = usePreferencesStore((s) => s.openViewLayout);
+  const terminalLinkLayout = usePreferencesStore((s) => s.terminalLinkLayout);
   const [waker, setWaker] = useState<WakerStatus>(WAKER_UNAVAILABLE);
   const [wakerBusy, setWakerBusy] = useState(false);
 
@@ -503,6 +506,32 @@ export function GeneralSection() {
               </SelectItem>
               <SelectItem value="ask" className="text-[12px]">
                 Ask
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </SettingRow>
+        <SettingRow
+          title="Links and paths clicked in the terminal"
+          description="Where a file, image, PDF, video or localhost page opens when you click it in a terminal. Beside puts it next to that terminal's tab; Shift-click always opens a new tab. Files Terax cannot show (archives, installers, Office documents) and other web pages open with the system default app either way."
+        >
+          <Select
+            value={terminalLinkLayout}
+            onValueChange={(v) =>
+              void setTerminalLinkLayout(v as TerminalLinkLayout)
+            }
+          >
+            <SelectTrigger size="sm" className="h-8 w-36 text-[12px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="beside" className="text-[12px]">
+                Beside
+              </SelectItem>
+              <SelectItem value="tab" className="text-[12px]">
+                New tab
+              </SelectItem>
+              <SelectItem value="system" className="text-[12px]">
+                System default app
               </SelectItem>
             </SelectContent>
           </Select>

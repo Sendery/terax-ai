@@ -64,7 +64,7 @@ type Props = {
   onCwd: TerminalStackProps["onCwd"];
   onExit: TerminalStackProps["onExit"];
   onFocusLeaf: TerminalStackProps["onFocusLeaf"];
-  onOpenFileLink: TerminalStackProps["onOpenFileLink"];
+  onOpenLink: TerminalStackProps["onOpenLink"];
   onReadAloud: TerminalStackProps["onReadAloud"];
   onStopReading: TerminalStackProps["onStopReading"];
   selectionActions: TerminalStackProps["selectionActions"];
@@ -112,7 +112,7 @@ export function WorkspaceSurface({
   onCwd,
   onExit,
   onFocusLeaf,
-  onOpenFileLink,
+  onOpenLink,
   onReadAloud,
   onStopReading,
   selectionActions,
@@ -193,7 +193,7 @@ export function WorkspaceSurface({
               onCwd={onCwd}
               onExit={onExit}
               onFocusLeaf={onFocusLeaf}
-              onOpenFileLink={onOpenFileLink}
+              onOpenLink={onOpenLink}
               onReadAloud={onReadAloud}
               onStopReading={onStopReading}
               selectionActions={selectionActions}

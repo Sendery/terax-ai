@@ -48,18 +48,20 @@ export async function resolveTerminalFileLinks({
   const candidates = extractPathCandidates(line).slice(0, maxCandidates);
 
   for (const candidate of candidates) {
-    const path = resolveCandidatePath(candidate.text, cwd, home);
-    if (!path || seenPaths.has(path)) continue;
-    seenPaths.add(path);
-    const result = await stat(path);
-    if (result?.kind !== "file") continue;
-    links.push({
-      text: candidate.text,
-      path,
-      start: candidate.start,
-      end: candidate.end,
-      ...(candidate.location ? { location: candidate.location } : {}),
-    });
+    for (const path of candidatePaths(candidate.text, cwd, home)) {
+      if (seenPaths.has(path)) continue;
+      seenPaths.add(path);
+      const result = await stat(path);
+      if (result?.kind !== "file") continue;
+      links.push({
+        text: candidate.text,
+        path,
+        start: candidate.start,
+        end: candidate.end,
+        ...(candidate.location ? { location: candidate.location } : {}),
+      });
+      break;
+    }
   }
 
   return links;
@@ -127,12 +129,53 @@ export function resolveCandidatePath(
   return normalizePath(`${cwd.replace(/\\/g, "/")}/${unescaped}`);
 }
 
+/**
+ * Where to look for a path as printed. A relative `a/x` or `b/x` from a git
+ * diff header also tries `x`, which is where the file is when git runs at
+ * the repository root.
+ */
+export function candidatePaths(
+  text: string,
+  cwd: string | null | undefined,
+  home: string | null | undefined,
+): string[] {
+  const paths: string[] = [];
+  const primary = resolveCandidatePath(text, cwd, home);
+  if (primary) paths.push(primary);
+  if (/^[ab]\/./.test(text)) {
+    const stripped = resolveCandidatePath(text.slice(2), cwd, home);
+    if (stripped && stripped !== primary) paths.push(stripped);
+  }
+  return paths;
+}
+
+/** `src/a.ts(12,5):` from tsc and MSVC. */
+const PAREN_LOCATION_RE = /^(.+?)\((\d+)(?:,(\d+))?\)[:,;.]*$/;
+
 function cleanToken(raw: string, offset: number): Candidate | null {
   let start = 0;
   let end = raw.length;
   while (start < end && isLeadingPathBoundary(raw[start])) start++;
   while (end > start && isTrailingPathBoundary(raw[end - 1])) end--;
   if (start >= end) return null;
+
+  const paren = raw.slice(start).match(PAREN_LOCATION_RE);
+  if (paren) {
+    const parsed = splitTerminalFileLocation(
+      `${paren[1]}:${paren[2]}${paren[3] ? `:${paren[3]}` : ""}`,
+    );
+    if (parsed.location && isEligiblePathText(parsed.text)) {
+      const consumed = paren[0].replace(/[:,;.]+$/, "").length;
+      return {
+        text: parsed.text,
+        rawStart: offset,
+        rawEnd: offset + raw.length,
+        start: offset + start,
+        end: offset + start + consumed,
+        location: parsed.location,
+      };
+    }
+  }
 
   const original = raw.slice(start, end);
   const parsed = splitTerminalFileLocation(original);
@@ -191,18 +234,17 @@ export async function resolveTerminalFileLinkAt(
     (options.endClipped && candidate.rawEnd === line.length)
   )
     return null;
-  const path = resolveCandidatePath(candidate.text, cwd, home);
-  if (!path) return null;
-  const result = await stat(path);
-  return result?.kind === "file"
-    ? {
-        text: candidate.text,
-        path,
-        start: candidate.start,
-        end: candidate.end,
-        ...(candidate.location ? { location: candidate.location } : {}),
-      }
-    : null;
+  for (const path of candidatePaths(candidate.text, cwd, home)) {
+    if ((await stat(path))?.kind !== "file") continue;
+    return {
+      text: candidate.text,
+      path,
+      start: candidate.start,
+      end: candidate.end,
+      ...(candidate.location ? { location: candidate.location } : {}),
+    };
+  }
+  return null;
 }
 
 function isEligiblePathText(text: string): boolean {

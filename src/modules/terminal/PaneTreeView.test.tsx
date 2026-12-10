@@ -21,7 +21,7 @@ function leaf(activeLeafId: number, onFocusLeaf: (id: number) => void) {
       onCwd: vi.fn(),
       onExit: vi.fn(),
     }),
-    onOpenFileLink: vi.fn(),
+    onOpenLink: vi.fn(),
   }) as ReactElement<{
     onPointerDownCapture?: () => void;
     onFocus: () => void;

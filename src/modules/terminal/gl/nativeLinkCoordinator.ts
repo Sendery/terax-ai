@@ -1,9 +1,9 @@
 import { isLinkActivation } from "@/modules/terminal/lib/pointer";
-import type { TerminalFileLocation } from "@/modules/terminal/lib/fileLinks";
 import {
   resolveNativeLink,
   type NativeLinkContext,
   type NativeLinkSource,
+  type NativeLinkTarget,
   type ResolvedNativeLink,
 } from "@/modules/terminal/gl/nativeLinks";
 
@@ -16,8 +16,12 @@ type Options = {
   available?: () => boolean;
   presentedSeq: () => number | null;
   paint: (link: ResolvedNativeLink | null) => void;
-  openFile: (path: string, location?: TerminalFileLocation) => void;
-  openUrl: (uri: string) => Promise<void>;
+  /** Opens the target; resolves true when the target left the app (a
+   *  browser, the default app), so the terminal takes focus back. */
+  open: (
+    target: NativeLinkTarget,
+    gesture: { shiftKey: boolean },
+  ) => boolean | Promise<boolean>;
   focus: () => void;
   isMac: boolean;
 };
@@ -62,6 +66,19 @@ export class NativeLinkCoordinator {
   dispose(): void {
     this.disposed = true;
     this.invalidate();
+  }
+  /** The hovered link when it covers `point`, without a lookup. */
+  linkAt(point: NativeLinkPoint): ResolvedNativeLink | null {
+    if (this.disposed || this.hoverContext?.seq !== point.seq) return null;
+    if (this.hoverKey !== this.options.origin().key) return null;
+    return this.hoverLink?.ranges.some(
+      (range) =>
+        range.row === point.row &&
+        range.start <= point.col &&
+        point.col < range.end,
+    )
+      ? this.hoverLink
+      : null;
   }
   async hover(point: NativeLinkPoint): Promise<ResolvedNativeLink | null> {
     if (this.disposed || !(this.options.available?.() ?? this.options.active()))
@@ -129,7 +146,7 @@ export class NativeLinkCoordinator {
   }
   async end(
     point: NativeLinkPoint,
-    event: Pick<MouseEvent, "button" | "ctrlKey">,
+    event: Pick<MouseEvent, "button" | "ctrlKey"> & { shiftKey?: boolean },
     dragged: boolean,
   ): Promise<boolean> {
     const down = this.down;
@@ -150,13 +167,11 @@ export class NativeLinkCoordinator {
       const link = await resolveNativeLink(context, down.origin.source);
       if (!link || !this.current(down.origin.key, down.epoch, true))
         return false;
-      if (link.target.kind === "file")
-        this.options.openFile(link.target.path, link.target.location);
-      else {
-        await this.options.openUrl(link.target.url);
-        if (this.current(down.origin.key, down.epoch, true))
-          this.options.focus();
-      }
+      const left = await this.options.open(link.target, {
+        shiftKey: event.shiftKey === true,
+      });
+      if (left && this.current(down.origin.key, down.epoch, true))
+        this.options.focus();
       return true;
     } catch {
       return false;

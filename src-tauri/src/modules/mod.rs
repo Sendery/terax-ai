@@ -31,6 +31,7 @@ pub mod shell;
 pub mod sketch_export;
 pub mod sketch_recording;
 pub mod slotmonit;
+pub mod system_open;
 pub mod tts;
 pub mod waker;
 pub mod workspace;

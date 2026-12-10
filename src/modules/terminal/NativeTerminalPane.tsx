@@ -28,7 +28,11 @@ import {
   RENDER_CAPACITY_MESSAGE,
   RenderCapacityError,
 } from "@/modules/terminal/gl/renderCapacity";
+import { revealInFinder } from "@/modules/explorer/lib/contextActions";
+import type { NativeLinkTarget } from "@/modules/terminal/gl/nativeLinks";
 import { terminalCopyText } from "@/modules/terminal/lib/agentCopy";
+import { clickIntent, linkHint } from "@/modules/terminal/lib/linkRouting";
+import { localHostname } from "@/modules/terminal/lib/systemOpen";
 import { errorText, QuietOpenError } from "@/modules/terminal/lib/openErrors";
 import { isSecondaryClick, usesTerminalContextMenu } from "@/modules/terminal/lib/pointer";
 import { readTerminalPaste } from "@/modules/terminal/lib/terminalClipboard";
@@ -85,6 +89,7 @@ export const NativeTerminalPane = forwardRef<
   const lastHomePath = useRef(props.homePath);
   const adapter = useRef<NativeLeafSession | null>(null);
   const selectedForMenu = useRef<string | null>(null);
+  const linkForMenu = useRef<NativeLinkTarget | null>(null);
   const preClickSelection = useRef<string | null>(null);
   const replayContextMenu = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -355,8 +360,14 @@ export const NativeTerminalPane = forwardRef<
             home: () => latest.current.homePath,
             foreground: () =>
               (surfaceRef.current ?? model).colors.engine.foreground,
-            openFile: (path, location) =>
-              latest.current.onOpenFileLink?.(path, location),
+            host: localHostname,
+            hint: (target) =>
+              linkHint(target, usePreferencesStore.getState().terminalLinkLayout),
+            open: async (target, gesture) =>
+              (await latest.current.onOpenLink?.(latest.current.leafId, {
+                target,
+                intent: clickIntent(gesture),
+              })) === true,
             focus: () => binding?.focus(),
           });
           links.current = linkBinding;
@@ -519,6 +530,8 @@ export const NativeTerminalPane = forwardRef<
     }
     const saved = preClickSelection.current ?? engine.current?.getSelection() ?? null;
     preClickSelection.current = null;
+    linkForMenu.current =
+      links.current?.linkAt(event.clientX, event.clientY)?.target ?? null;
     if (
       engine.current?.exitCode === null &&
       engine.current?.inputState?.mouseTracking &&
@@ -548,7 +561,11 @@ export const NativeTerminalPane = forwardRef<
         !latest.current.visible
       )
         return;
-      const selected = await session.select({ kind: "read" });
+      const [selected, link] = await Promise.all([
+        session.select({ kind: "read" }),
+        links.current?.resolveAt(clientX, clientY) ?? null,
+      ]);
+      linkForMenu.current = link?.target ?? null;
       if (!selected) await input.current?.wordAt(clientX, clientY);
       if (
         controller.current !== owner ||
@@ -577,6 +594,19 @@ export const NativeTerminalPane = forwardRef<
     <TerminalContextMenu
       leafId={leafId}
       readSelection={() => selectedForMenu.current}
+      readLink={() => linkForMenu.current}
+      linkActions={
+        props.onOpenLink
+          ? {
+              open: (target, intent) =>
+                void latest.current.onOpenLink?.(latest.current.leafId, {
+                  target,
+                  intent,
+                }),
+              reveal: (path) => void revealInFinder(path),
+            }
+          : undefined
+      }
       copyText={(text) => {
         const session = engine.current;
         return session
