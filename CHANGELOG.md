@@ -1,5 +1,10 @@
 # Changelog
 
+## Pi-Terax v0.9.0-dev.39 (2026-12-10)
+
+- El mismo contenido que la dev.38 reconstruida, publicado como dev.39 para que se actualicen los equipos que instalaron la dev.39 retirada y para que la descarga de la última versión lleve a ella.
+- [Changelog detallado](docs/releases/v0.9.0-dev.38.md).
+
 ## Pi-Terax v0.9.0-dev.38 (2026-12-10)
 
 - Dibujos: los agentes ven y editan todo el dibujo, lo exportan a SVG, PNG o Excalidraw aunque no esté en pantalla, tienen una librería con las formas de GraphX y convierten en los dos sentidos entre GraphX y Excalidraw.
