@@ -1,4 +1,3 @@
-import type { TerminalFileLocation } from "@/modules/terminal/lib/fileLinks";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -14,7 +13,11 @@ import type {
   ReadAloudOptions,
   TerminalSelectionActions,
 } from "./TerminalContextMenu";
-import { TerminalPane, type TerminalPaneHandle } from "./TerminalPane";
+import {
+  TerminalPane,
+  type TerminalLinkOpener,
+  type TerminalPaneHandle,
+} from "./TerminalPane";
 
 type LeafBundle = {
   setRef: (h: TerminalPaneHandle | null) => void;
@@ -30,7 +33,7 @@ type Props = {
   blocks: boolean;
   onFocusLeaf: (leafId: number) => void;
   getBundle: (leafId: number) => LeafBundle;
-  onOpenFileLink: (path: string, location?: TerminalFileLocation) => void;
+  onOpenLink: TerminalLinkOpener;
   onReadAloud?: (text: string, options: ReadAloudOptions) => void;
   onStopReading?: () => void;
   selectionActions?: TerminalSelectionActions;
@@ -70,7 +73,7 @@ export function PaneTreeView(props: Props) {
           onSearchReady={b.onSearchReady}
           onCwd={b.onCwd}
           onExit={b.onExit}
-          onOpenFileLink={props.onOpenFileLink}
+          onOpenLink={props.onOpenLink}
           onReadAloud={props.onReadAloud}
           onStopReading={props.onStopReading}
           selectionActions={props.selectionActions}

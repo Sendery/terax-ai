@@ -1,5 +1,5 @@
 import type { OpenNative } from "@/modules/terminal/gl/nativeLeafSession";
-import type { TerminalFileLocation } from "@/modules/terminal/lib/fileLinks";
+import type { TerminalLinkRequest } from "@/modules/terminal/lib/linkRouting";
 import type { TerminalSearch } from "@/modules/terminal/lib/terminalSearch";
 import { NativeTerminalPane } from "@/modules/terminal/NativeTerminalPane";
 import { memo } from "react";
@@ -7,6 +7,11 @@ import type {
   ReadAloudOptions,
   TerminalSelectionActions,
 } from "./TerminalContextMenu";
+
+export type TerminalLinkOpener = (
+  leafId: number,
+  request: TerminalLinkRequest,
+) => boolean | Promise<boolean>;
 
 export type TerminalPaneHandle = {
   write: (data: string) => void;
@@ -32,7 +37,9 @@ export type TerminalPaneProps = {
   onSearchReady?: (leafId: number, addon: TerminalSearch) => void;
   onExit?: (leafId: number, code: number) => void;
   onCwd?: (leafId: number, cwd: string) => void;
-  onOpenFileLink?: (path: string, location?: TerminalFileLocation) => void;
+  /** A link or path in the pane was activated. Resolves true when it opened
+   *  outside the app, so the pane takes keyboard focus back. */
+  onOpenLink?: TerminalLinkOpener;
   onReadAloud?: (text: string, options: ReadAloudOptions) => void;
   onStopReading?: () => void;
   /** Ask Terax / Add to Note / Open Mermaid in the right-click menu. */

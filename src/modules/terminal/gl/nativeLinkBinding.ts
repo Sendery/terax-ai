@@ -1,5 +1,4 @@
 import { IS_MAC } from "@/lib/platform";
-import { openExternalUrl } from "@/lib/external-link";
 import type { EngineSession } from "@/modules/terminal/gl/engineSession";
 import type { TerminalRenderer } from "@/modules/terminal/gl/gridRenderer";
 import type { DecodedFrame } from "@/modules/terminal/gl/frameCodec";
@@ -7,11 +6,12 @@ import {
   NativeLinkCoordinator,
   type NativeLinkPoint,
 } from "@/modules/terminal/gl/nativeLinkCoordinator";
-import type { ResolvedNativeLink } from "@/modules/terminal/gl/nativeLinks";
 import type {
-  FileLinkStat,
-  TerminalFileLocation,
-} from "@/modules/terminal/lib/fileLinks";
+  NativeLinkTarget,
+  ResolvedNativeLink,
+} from "@/modules/terminal/gl/nativeLinks";
+import type { FileLinkStat } from "@/modules/terminal/lib/fileLinks";
+import { linkLabel } from "@/modules/terminal/lib/linkRouting";
 import { isLinkActivation } from "@/modules/terminal/lib/pointer";
 import { currentWorkspaceEnv, workspaceScopeKey } from "@/modules/workspace";
 import { invoke } from "@tauri-apps/api/core";
@@ -22,10 +22,21 @@ type Options = {
   cwd: () => string | null | undefined;
   home: () => string | null | undefined;
   foreground: () => string;
-  openFile: (path: string, location?: TerminalFileLocation) => void;
+  /** This machine's name, for `file://<host>/` links. */
+  host?: () => string | null;
+  /** A second tooltip line saying what a click does. */
+  hint?: (target: NativeLinkTarget) => string | null;
+  open: (
+    target: NativeLinkTarget,
+    gesture: { shiftKey: boolean },
+  ) => boolean | Promise<boolean>;
   focus: () => void;
 };
 export type NativeLinkBinding = {
+  /** The link under a viewport point when hover already resolved it. */
+  linkAt: (x: number, y: number) => ResolvedNativeLink | null;
+  /** The link under a viewport point, looked up when needed. */
+  resolveAt: (x: number, y: number) => Promise<ResolvedNativeLink | null>;
   onFrame: (frame: DecodedFrame | null | undefined) => void;
   onDrawn: () => void;
   updateLayout: () => void;
@@ -71,11 +82,12 @@ export function bindNativeLinks(
   const paint = (link: ResolvedNativeLink | null) => {
     overlay.replaceChildren();
     host.style.cursor = link ? "pointer" : initialCursor;
-    host.title = link
-      ? link.target.kind === "url"
-        ? link.target.url
-        : `${link.target.path}${link.target.location ? `:${link.target.location.line}${link.target.location.column ? `:${link.target.location.column}` : ""}` : ""}`
-      : initialTitle;
+    if (link) {
+      const hint = options.hint?.(link.target);
+      host.title = hint
+        ? `${linkLabel(link.target)}\n${hint}`
+        : linkLabel(link.target);
+    } else host.title = initialTitle;
     if (!link) return;
     const cell = renderer.cellSize;
     for (const range of link.ranges) {
@@ -95,17 +107,20 @@ export function bindNativeLinks(
       const workspace = currentWorkspaceEnv();
       const cwd = options.cwd();
       const home = options.home();
+      const localHost = options.host?.() ?? null;
       return {
         key: JSON.stringify([
           session.id,
           workspaceScopeKey(workspace),
           cwd,
           home,
+          localHost,
           geometry(),
         ]),
         source: {
           cwd,
           home,
+          host: localHost,
           stat: (path: string) =>
             invoke<FileLinkStat>("fs_stat", { path, workspace }).catch(
               () => null,
@@ -117,8 +132,7 @@ export function bindNativeLinks(
     active: () => available() && options.active() && document.hasFocus(),
     presentedSeq: () => session.drawnSeq,
     paint,
-    openFile: options.openFile,
-    openUrl: (uri) => openExternalUrl(uri),
+    open: options.open,
     focus: options.focus,
     isMac: IS_MAC,
   });
@@ -195,7 +209,11 @@ export function bindNativeLinks(
     if (point)
       void controller.end(
         point,
-        { button: event.button, ctrlKey: event.ctrlKey },
+        {
+          button: event.button,
+          ctrlKey: event.ctrlKey,
+          shiftKey: event.shiftKey,
+        },
         gesture.dragged,
       );
     else controller.invalidate();
@@ -225,6 +243,14 @@ export function bindNativeLinks(
   host.addEventListener("wheel", wheel, { passive: true });
   window.addEventListener("blur", blur);
   return {
+    linkAt: (x, y) => {
+      const point = pointAt(x, y);
+      return point ? controller.linkAt(point) : null;
+    },
+    resolveAt: async (x, y) => {
+      const point = pointAt(x, y);
+      return point ? controller.hover(point) : null;
+    },
     onFrame: (frame) => {
       if (!pointer) return;
       const context = controller.context;

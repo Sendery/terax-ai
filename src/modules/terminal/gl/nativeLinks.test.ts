@@ -158,3 +158,56 @@ it("does not reinterpret punctuation at a clipped token edge as a complete targe
     expect(s.stat).not.toHaveBeenCalled();
   }
 });
+
+it("treats file URIs naming this machine as local and any other host as foreign", async () => {
+  const c = context("listing", 2);
+  c.osc8 = {
+    uri: "file://Studio.local/repo/a.ts",
+    ranges: [{ row: 0, start: 0, end: 7 }],
+  };
+  const s = { ...source(), host: "studio.local" };
+  expect((await resolveNativeLink(c, s))?.target).toEqual({
+    kind: "file",
+    path: "/repo/a.ts",
+  });
+  c.osc8.uri = "file://studio/repo/a.ts";
+  expect((await resolveNativeLink(c, s))?.target).toEqual({
+    kind: "file",
+    path: "/repo/a.ts",
+  });
+  c.osc8.uri = "file://build-box/repo/a.ts";
+  expect(await resolveNativeLink(c, s)).toBeNull();
+  expect(await resolveNativeLink(c, { ...s, host: null })).toBeNull();
+});
+
+it("opens editor file links (vscode, cursor) as the file they name and nothing else", async () => {
+  const c = context("main.rs", 2);
+  c.osc8 = {
+    uri: "vscode://file/repo/src/My%20main.rs:40:7",
+    ranges: [{ row: 0, start: 0, end: 7 }],
+  };
+  const s = source();
+  expect((await resolveNativeLink(c, s))?.target).toEqual({
+    kind: "file",
+    path: "/repo/src/My main.rs",
+    location: { line: 40, column: 7 },
+  });
+  c.osc8.uri = "cursor://file//repo/src/main.rs:3";
+  expect((await resolveNativeLink(c, s))?.target).toEqual({
+    kind: "file",
+    path: "/repo/src/main.rs",
+    location: { line: 3 },
+  });
+  for (const uri of [
+    "vscode://extension/some.id",
+    "vscode://file/repo/a.ts\u0007",
+    "x-terminal://file/repo/a.ts",
+    "idea://open?file=/repo/a.ts",
+  ]) {
+    c.osc8.uri = uri;
+    expect(await resolveNativeLink(c, s)).toBeNull();
+  }
+  const missing = source(vi.fn(async () => null));
+  c.osc8.uri = "vscode://file/repo/gone.ts";
+  expect(await resolveNativeLink(c, missing)).toBeNull();
+});

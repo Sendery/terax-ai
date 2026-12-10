@@ -33,7 +33,7 @@ export const TAB_KINDS: Readonly<Record<Tab["kind"], Area>> = {
   terminal: {
     name: "Terminal",
     summary:
-      "Shell panes (up to four per tab, split right or down). Blocks terminals group output per command. Private terminals are hidden from agents entirely.",
+      "Shell panes (up to four per tab, split right or down). Blocks terminals group output per command. Private terminals are hidden from agents entirely. A link or file path the user clicks in a pane (plain text, OSC 8, vscode://file) opens in Terax beside the pane's tab by default, at its line; Shift-click opens a tab, and web pages and files Terax cannot show (archives, Office documents) go to the system.",
     commands: [
       "terminal.list",
       "terminal.read",
@@ -459,6 +459,11 @@ export const AGENT_EXCLUSIONS: readonly Exclusion[] = [
     capability: "Shell history search (palette history.open)",
     reason:
       "Shell history is private and the pick is typed at a prompt; agents type through terminal.send, which asks first.",
+  },
+  {
+    capability: "Clicking a link or path in a terminal",
+    reason:
+      "It is the user's gesture on text a program printed; agents open the same files and pages with tab.openFile and preview.open, which take open: beside or tab.",
   },
   {
     capability: "Clearing a terminal (terminal.clear, terminal.clearActive)",

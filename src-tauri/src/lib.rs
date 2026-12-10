@@ -4,7 +4,7 @@ use modules::{
     agent, agent_cli, agent_flow, agentdigest, agentsessions, capture, clipboard_image, exit_signals, fs, git, history, lsp, mcp, media, net, notify,
     oauth, pi,
     pisessions, privacy, profile,
-    pty, reader, remote, scheduler, secrets, session_vault, shell, sketch_export, sketch_recording, slotmonit, tts, waker, workspace,
+    pty, reader, remote, scheduler, secrets, session_vault, shell, sketch_export, sketch_recording, slotmonit, system_open, tts, waker, workspace,
 };
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -571,6 +571,8 @@ pub fn run() {
             agentsessions::agent_sessions_list,
             agentsessions::agent_session_branch,
             slotmonit::slot_monit_query,
+            system_open::system_open_path,
+            system_open::system_hostname,
             workspace::wsl_list_distros,
             workspace::wsl_default_distro,
             workspace::wsl_home,

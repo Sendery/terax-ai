@@ -180,5 +180,34 @@ export function useViewPlacement({
     return { layout, show };
   }, [resolve, tabsRef, moveTabToSpace, setGraphPlacement, focus, labelOf]);
 
-  return useMemo(() => ({ viewPlacer, graphPlacer }), [viewPlacer, graphPlacer]);
+  /**
+   * Shows a view the user opened from a terminal beside that terminal's tab,
+   * or in a tab. Unlike an agent's view it takes focus, since the user asked
+   * for it; when it cannot go beside, a toast says why.
+   */
+  const placeUserView = useCallback((
+    anchorTabId: number | null,
+    viewId: number,
+    label: string,
+    placement: "beside" | "tab",
+  ): OpenPlacement => {
+    const asTab = (note?: string): OpenPlacement => {
+      focus(viewId);
+      if (!note) return { mode: "tab" };
+      toast(`${label} opened in a tab`, { description: note });
+      return { mode: "tab", note };
+    };
+    if (placement === "tab") return asTab();
+    if (anchorTabId === null) return asTab(NO_ANCHOR);
+    const anchorSpace = tabsRef.current.find((t) => t.id === anchorTabId)?.spaceId;
+    const plan = placeTabBeside(anchorTabId, viewId);
+    if (plan.layout === "tab") return asTab(plan.note);
+    focus(viewId, anchorSpace);
+    return describePlacement(plan, { tabId: anchorTabId, from: "caller" }, labelOf);
+  }, [tabsRef, placeTabBeside, labelOf, focus]);
+
+  return useMemo(
+    () => ({ viewPlacer, graphPlacer, placeUserView }),
+    [viewPlacer, graphPlacer, placeUserView],
+  );
 }

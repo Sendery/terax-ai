@@ -1,4 +1,3 @@
-import type { TerminalFileLocation } from "@/modules/terminal/lib/fileLinks";
 import { NativeTerminalSurface } from "@/modules/terminal/NativeTerminalSurface";
 import type { Tab } from "@/modules/tabs";
 import { LinkedTabPane, useLinkedTabs } from "@/modules/tabs/LinkedTabPane";
@@ -12,7 +11,7 @@ import type {
   ReadAloudOptions,
   TerminalSelectionActions,
 } from "./TerminalContextMenu";
-import type { TerminalPaneHandle } from "./TerminalPane";
+import type { TerminalLinkOpener, TerminalPaneHandle } from "./TerminalPane";
 
 type Props = {
   tabs: Tab[];
@@ -23,7 +22,7 @@ type Props = {
   onCwd: (leafId: number, cwd: string) => void;
   onExit: (leafId: number, code: number) => void;
   onFocusLeaf: (tabId: number, leafId: number) => void;
-  onOpenFileLink: (path: string, location?: TerminalFileLocation) => void;
+  onOpenLink: TerminalLinkOpener;
   onReadAloud?: (text: string, options: ReadAloudOptions) => void;
   onStopReading?: () => void;
   selectionActions?: TerminalSelectionActions;
@@ -45,7 +44,7 @@ export function TerminalStack({
   onCwd,
   onExit,
   onFocusLeaf,
-  onOpenFileLink,
+  onOpenLink,
   onReadAloud,
   onStopReading,
   selectionActions,
@@ -109,7 +108,7 @@ export function TerminalStack({
               blocks={t.blocks ?? false}
               onFocusLeaf={(leafId) => onFocusLeaf(t.id, leafId)}
               getBundle={getBundle}
-              onOpenFileLink={onOpenFileLink}
+              onOpenLink={onOpenLink}
               onReadAloud={onReadAloud}
               onStopReading={onStopReading}
               selectionActions={selectionActions}

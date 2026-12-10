@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  candidatePaths,
   extractPathCandidates,
   resolveCandidatePath,
+  resolveTerminalFileLinkAt,
   resolveTerminalFileLinks,
 } from "./fileLinks";
 
@@ -97,5 +99,54 @@ describe("file link locations", () => {
       location: { line: 20, column: 4 },
       end: line.length,
     });
+  });
+});
+
+describe("compiler and diff spellings", () => {
+  it("reads tsc and MSVC (line,col) locations and keeps the range on the path", async () => {
+    const line = "src/app.ts(12,5): error TS2322: nope";
+    const stat = vi.fn(async () => ({ kind: "file" as const }));
+    const link = await resolveTerminalFileLinkAt({
+      line,
+      offset: 2,
+      cwd: "/repo",
+      home: null,
+      stat,
+    });
+    expect(link).toMatchObject({
+      path: "/repo/src/app.ts",
+      location: { line: 12, column: 5 },
+      start: 0,
+      end: "src/app.ts(12,5)".length,
+    });
+    expect(
+      extractPathCandidates("C:\\x\\a.cpp(7): warning")[0],
+    ).toMatchObject({ text: "C:\\x\\a.cpp", location: { line: 7 } });
+  });
+
+  it("tries a git diff a/ or b/ path without its prefix when the prefixed one is not a file", async () => {
+    expect(candidatePaths("b/src/a.ts", "/repo", null)).toEqual([
+      "/repo/b/src/a.ts",
+      "/repo/src/a.ts",
+    ]);
+    expect(candidatePaths("ab/src/a.ts", "/repo", null)).toEqual([
+      "/repo/ab/src/a.ts",
+    ]);
+    const stat = vi.fn(async (path: string) =>
+      path === "/repo/src/a.ts" ? { kind: "file" as const } : null,
+    );
+    const line = "+++ b/src/a.ts";
+    const link = await resolveTerminalFileLinkAt({
+      line,
+      offset: line.indexOf("src"),
+      cwd: "/repo",
+      home: null,
+      stat,
+    });
+    expect(link).toMatchObject({ path: "/repo/src/a.ts", start: 4 });
+    expect(stat.mock.calls.map(([path]) => path)).toEqual([
+      "/repo/b/src/a.ts",
+      "/repo/src/a.ts",
+    ]);
   });
 });

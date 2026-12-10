@@ -133,6 +133,7 @@ Three distinct surfaces:
 - `open_notes_window` / `close_notes_window` - floating notes window
 - `capture_persist` - persist an in-app visual capture PNG to the private app-cache dir
 - `slot_monit_query` - query the user's `slot-monit` shell helper for the status-bar health bulb
+- `system_open_path`, `system_hostname` - open a clicked terminal file link with the OS default app (asking first for anything that runs code), and the machine name for `file://<host>/` links
 - `external_command_respond` - respond to an external command-registry invocation (pi-terax bridge)
 
 ## Invariants

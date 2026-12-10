@@ -14,9 +14,20 @@ import {
   ReadMenuItems,
 } from "@/modules/reader/components/ReadMenuItems";
 import { useSounding } from "@/modules/reader/lib/sounding";
+import type { NativeLinkTarget } from "@/modules/terminal/gl/nativeLinks";
 import {
+  systemOpenLabel,
+  teraxShows,
+  type TerminalLinkIntent,
+} from "@/modules/terminal/lib/linkRouting";
+import { IS_MAC } from "@/lib/platform";
+import {
+  ArrowUpRight01Icon,
   ClipboardPasteIcon,
   Copy01Icon,
+  File01Icon,
+  FolderOpenIcon,
+  LayoutTwoColumnIcon,
   Refresh01Icon,
   TextWrapIcon,
 } from "@hugeicons/core-free-icons";
@@ -37,12 +48,21 @@ export type { ReadAloudOptions };
  */
 export type TerminalSelectionActions = SelectionActions;
 
+/** What the menu can do with the link or path under the pointer. */
+export type TerminalLinkActions = {
+  open: (target: NativeLinkTarget, intent: Exclude<TerminalLinkIntent, "click">) => void;
+  reveal: (path: string) => void;
+};
+
 type Props = {
   children: ReactNode;
   leafId?: number;
   /** Selection captured before the menu opened, since a right-click can move
    *  the xterm selection on its own. */
   readSelection: () => string | null;
+  /** The link under the pointer when the menu opened, if any. */
+  readLink?: () => NativeLinkTarget | null;
+  linkActions?: TerminalLinkActions;
   /** What Copy writes for the selection. An agent pane rejoins the paragraphs
    *  the program wrapped; when that changes the text, "Copy as shown" offers
    *  the selection exactly as it is on screen. */
@@ -66,6 +86,8 @@ export function TerminalContextMenu({
   children,
   leafId,
   readSelection,
+  readLink,
+  linkActions,
   copyText,
   onReadAloud,
   onStopReading,
@@ -89,6 +111,8 @@ export function TerminalContextMenu({
         <MenuBody
           leafId={leafId}
           readSelection={readSelection}
+          readLink={readLink}
+          linkActions={linkActions}
           copyText={copyText}
           onPaste={onPaste}
           onRedraw={onRedraw}
@@ -105,6 +129,8 @@ export function TerminalContextMenu({
 function MenuBody({
   leafId,
   readSelection,
+  readLink,
+  linkActions,
   copyText,
   onPaste,
   onRedraw,
@@ -118,11 +144,18 @@ function MenuBody({
   const [{ shown: selection, copied }] = useState(() =>
     selectionCopyChoices(readSelection(), copyText),
   );
+  const [link] = useState(() => (linkActions ? (readLink?.() ?? null) : null));
   const sounding = useSounding();
   const offersSpeech = Boolean(onReadAloud) && !privateTerminal;
 
   return (
     <>
+      {link && linkActions ? (
+        <>
+          <LinkItems link={link} actions={linkActions} />
+          <ContextMenuSeparator />
+        </>
+      ) : null}
       <ContextMenuItem
         disabled={selection.length === 0}
         onSelect={() => void writeTerminalClipboard(copied)}
@@ -186,6 +219,51 @@ function MenuBody({
           />
         </>
       ) : null}
+    </>
+  );
+}
+
+function LinkItems({
+  link,
+  actions,
+}: {
+  link: NativeLinkTarget;
+  actions: TerminalLinkActions;
+}) {
+  const shows = teraxShows(link);
+  const text = link.kind === "url" ? link.url : link.path;
+  return (
+    <>
+      {shows ? (
+        <>
+          <ContextMenuItem onSelect={() => actions.open(link, "beside")}>
+            <HugeiconsIcon icon={LayoutTwoColumnIcon} size={14} strokeWidth={1.75} />
+            <span className="flex-1">Open beside</span>
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => actions.open(link, "tab")}>
+            <HugeiconsIcon icon={File01Icon} size={14} strokeWidth={1.75} />
+            <span className="flex-1">Open in new tab</span>
+          </ContextMenuItem>
+        </>
+      ) : null}
+      <ContextMenuItem onSelect={() => actions.open(link, "system")}>
+        <HugeiconsIcon icon={ArrowUpRight01Icon} size={14} strokeWidth={1.75} />
+        <span className="flex-1">{systemOpenLabel(link)}</span>
+      </ContextMenuItem>
+      {link.kind === "file" ? (
+        <ContextMenuItem onSelect={() => actions.reveal(link.path)}>
+          <HugeiconsIcon icon={FolderOpenIcon} size={14} strokeWidth={1.75} />
+          <span className="flex-1">
+            {IS_MAC ? "Reveal in Finder" : "Show in folder"}
+          </span>
+        </ContextMenuItem>
+      ) : null}
+      <ContextMenuItem onSelect={() => void writeTerminalClipboard(text)}>
+        <HugeiconsIcon icon={Copy01Icon} size={14} strokeWidth={1.75} />
+        <span className="flex-1">
+          {link.kind === "url" ? "Copy link" : "Copy path"}
+        </span>
+      </ContextMenuItem>
     </>
   );
 }

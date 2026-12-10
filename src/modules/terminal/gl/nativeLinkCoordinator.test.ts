@@ -1,6 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { NativeLinkCoordinator } from "@/modules/terminal/gl/nativeLinkCoordinator";
-import type { NativeLinkContext } from "@/modules/terminal/gl/nativeLinks";
+import type {
+  NativeLinkContext,
+  NativeLinkTarget,
+} from "@/modules/terminal/gl/nativeLinks";
 function context(uri = "https://one.test"): NativeLinkContext {
   return {
     seq: 1,
@@ -42,8 +45,7 @@ function setup() {
     active: () => active,
     presentedSeq: () => seq,
     paint: vi.fn(),
-    openFile: vi.fn(),
-    openUrl: vi.fn(async () => {}),
+    open: vi.fn(async (target: NativeLinkTarget) => target.kind === "url"),
     focus: vi.fn(),
     isMac: true,
   };
@@ -78,7 +80,11 @@ it("retains the destination clicked in the drawn frame when later output changes
   h.setSeq(2);
   finish(context());
   await expect(opening).resolves.toBe(true);
-  expect(h.options.openUrl).toHaveBeenCalledExactlyOnceWith("https://one.test");
+  expect(h.options.open).toHaveBeenCalledExactlyOnceWith(
+    { kind: "url", url: "https://one.test" },
+    { shiftKey: false },
+  );
+  expect(h.options.focus).toHaveBeenCalledOnce();
 });
 it("never activates right clicks, drags, another pane or a replacement owner", async () => {
   for (const [event, dragged, change] of [
@@ -91,7 +97,7 @@ it("never activates right clicks, drags, another pane or a replacement owner", a
     h.controller.begin(point);
     if (change) h.setKey("replacement");
     await expect(h.controller.end(point, event, dragged)).resolves.toBe(false);
-    expect(h.options.openUrl).not.toHaveBeenCalled();
+    expect(h.options.open).not.toHaveBeenCalled();
   }
 });
 it("does not paint stale hover results over a later point or after disposal", async () => {
@@ -144,7 +150,7 @@ it("checks the source again after file metadata lookup and leaves editor focus t
   });
   finish({ kind: "file" });
   await expect(opening).resolves.toBe(false);
-  expect(h.options.openFile).not.toHaveBeenCalled();
+  expect(h.options.open).not.toHaveBeenCalled();
 });
 
 it("allows the first click to focus an available pane before activation", async () => {
@@ -163,7 +169,7 @@ it("allows the first click to focus an available pane before activation", async 
   controller.begin(point);
   focused = true;
   await expect(controller.end(point, primary, false)).resolves.toBe(true);
-  expect(h.options.openUrl).toHaveBeenCalledOnce();
+  expect(h.options.open).toHaveBeenCalledOnce();
 });
 it("opens a confirmed file through the editor callback without returning focus to the terminal", async () => {
   const h = setup();
@@ -174,6 +180,35 @@ it("opens a confirmed file through the editor callback without returning focus t
   h.options.lookup.mockResolvedValue(c);
   h.controller.begin(point);
   await expect(h.controller.end(point, primary, false)).resolves.toBe(true);
-  expect(h.options.openFile).toHaveBeenCalledWith("/repo/file.ts", undefined);
+  expect(h.options.open).toHaveBeenCalledWith(
+    { kind: "file", path: "/repo/file.ts" },
+    { shiftKey: false },
+  );
   expect(h.options.focus).not.toHaveBeenCalled();
+});
+it("passes Shift through so the link can open in a tab of its own", async () => {
+  const h = setup();
+  h.controller.begin(point);
+  await expect(
+    h.controller.end(point, { ...primary, shiftKey: true }, false),
+  ).resolves.toBe(true);
+  expect(h.options.open).toHaveBeenCalledExactlyOnceWith(
+    { kind: "url", url: "https://one.test" },
+    { shiftKey: true },
+  );
+});
+it("answers the hovered link under a point without another lookup", async () => {
+  const h = setup();
+  expect(h.controller.linkAt(point)).toBeNull();
+  await h.controller.hover(point);
+  const calls = h.options.lookup.mock.calls.length;
+  expect(h.controller.linkAt(point)?.target).toEqual({
+    kind: "url",
+    url: "https://one.test",
+  });
+  expect(h.controller.linkAt({ ...point, col: 6 })).toBeNull();
+  expect(h.controller.linkAt({ ...point, seq: 2 })).toBeNull();
+  h.setKey("replacement");
+  expect(h.controller.linkAt(point)).toBeNull();
+  expect(h.options.lookup.mock.calls.length).toBe(calls);
 });

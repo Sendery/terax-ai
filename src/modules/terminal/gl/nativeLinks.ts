@@ -32,6 +32,9 @@ export type ResolvedNativeLink = {
 export type NativeLinkSource = {
   cwd: string | null | undefined;
   home: string | null | undefined;
+  /** This machine's name, so `file://<host>/path` from ls, eza or rg counts
+   *  as local; a link naming another host does not. */
+  host?: string | null;
   stat: (path: string) => Promise<FileLinkStat | null>;
 };
 const encoder = new TextEncoder();
@@ -179,6 +182,55 @@ function locationFromHash(hash: string): TerminalFileLocation | undefined {
     `file:${match[1]}${match[2] ? `:${match[2]}` : ""}`,
   ).location;
 }
+/**
+ * Editors' own file links, which Codex (`file_opener`), rg and delta emit:
+ * `vscode://file/<absolute path>:<line>:<column>`. Terax opens the file
+ * itself; any other custom scheme stays inert.
+ */
+const EDITOR_FILE_URI =
+  /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf|zed):\/\/file(\/.*)$/i;
+
+export function sameHost(
+  linkHost: string,
+  localHost: string | null | undefined,
+): boolean {
+  const link = linkHost.toLowerCase().replace(/\.$/, "");
+  if (link === "" || link === "localhost") return true;
+  if (!localHost) return false;
+  const local = localHost.toLowerCase().replace(/\.$/, "");
+  return link === local || link.split(".")[0] === local.split(".")[0];
+}
+
+async function fileUriTarget(
+  uri: string,
+  source: NativeLinkSource,
+): Promise<NativeLinkTarget | null> {
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(uri)) return null;
+  let text: string;
+  let hashLocation: TerminalFileLocation | undefined;
+  try {
+    const editor = uri.match(EDITOR_FILE_URI);
+    if (editor) {
+      text = decodeURIComponent(editor[1]).replace(/^\/{2,}/, "/");
+    } else {
+      if (!/^file:/i.test(uri)) return null;
+      const file = new URL(uri);
+      if (file.protocol !== "file:" || !sameHost(file.hostname, source.host))
+        return null;
+      text = decodeURIComponent(file.pathname);
+      hashLocation = locationFromHash(file.hash);
+    }
+  } catch {
+    return null;
+  }
+  if (/^\/[A-Za-z]:\//.test(text)) text = text.slice(1);
+  const parsed = splitTerminalFileLocation(text);
+  const path = resolveCandidatePath(parsed.text, source.cwd, source.home);
+  if (!path || !/^(?:\/|[A-Za-z]:\/)/.test(path)) return null;
+  if ((await source.stat(path))?.kind !== "file") return null;
+  const location = hashLocation ?? parsed.location;
+  return { kind: "file", path, ...(location ? { location } : {}) };
+}
 export async function resolveNativeLink(
   context: NativeLinkContext,
   source: NativeLinkSource,
@@ -187,28 +239,8 @@ export async function resolveNativeLink(
     const { uri, ranges } = context.osc8;
     const url = safeExternalTerminalUrl(uri);
     if (url) return { target: { kind: "url", url }, ranges };
-    if (!/^file:/i.test(uri) || /[\u0000-\u001f\u007f-\u009f]/.test(uri))
-      return null;
-    try {
-      const file = new URL(uri);
-      if (
-        file.protocol !== "file:" ||
-        (file.hostname && file.hostname !== "localhost")
-      )
-        return null;
-      let text = decodeURIComponent(file.pathname);
-      if (/^\/[A-Za-z]:\//.test(text)) text = text.slice(1);
-      const parsed = splitTerminalFileLocation(text);
-      const path = resolveCandidatePath(parsed.text, source.cwd, source.home);
-      if (!path || (await source.stat(path))?.kind !== "file") return null;
-      const location = locationFromHash(file.hash) ?? parsed.location;
-      return {
-        target: { kind: "file", path, ...(location ? { location } : {}) },
-        ranges,
-      };
-    } catch {
-      return null;
-    }
+    const file = await fileUriTarget(uri, source);
+    return file ? { target: file, ranges } : null;
   }
   const url = terminalUrlAt(
     context.text,

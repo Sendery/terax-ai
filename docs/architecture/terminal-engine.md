@@ -763,10 +763,15 @@ Logical context includes soft wraps and bounded adjacent history. Native gaps
 and clipped edges remain explicit, so a truncated path cannot become another
 valid file. UTF-16 cell spans preserve wide tails and combining clusters. OSC 8
 takes precedence over label detection; an unsupported or unavailable URI does
-not fall back to the visible label. HTTP(S), mailto and tel use the existing
-external opener. Local/localhost file URIs and plain file paths use the existing
-human editor route, with CWD/home resolution and optional one-based line/column.
-fs_stat establishes existence/type, not authorization. AI filesystem and command
+not fall back to the visible label. File URIs count when their host is empty,
+`localhost` or this machine (`system_hostname`), and `vscode://file`,
+`cursor://file` and the other editor file schemes name a local file too. Plain
+paths resolve against CWD/home with optional one-based `:line:col` or
+`(line,col)`, and a git `a/` or `b/` prefix falls back to the path without it.
+fs_stat establishes existence/type, not authorization. Where a resolved target
+goes is `lib/linkRouting.ts` (see TERAX.md, terminal/): Terax's editor or web
+preview beside the pane's tab by default, a tab on Shift-click, the browser or
+the OS default app for what Terax cannot show. AI filesystem and command
 authorization remain separate and unchanged.
 
 Hover and activation bind to process, workspace, CWD/home and geometry. Pointer
