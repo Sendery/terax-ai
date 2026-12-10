@@ -11,7 +11,7 @@ import type {
 export type TerminalLinkOpener = (
   leafId: number,
   request: TerminalLinkRequest,
-) => boolean | Promise<boolean> | void;
+) => boolean | Promise<boolean>;
 
 export type TerminalPaneHandle = {
   write: (data: string) => void;

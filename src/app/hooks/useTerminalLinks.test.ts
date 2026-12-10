@@ -42,7 +42,10 @@ function deps(tabs: Tab[] = [terminal]) {
   const placed: unknown[][] = [];
   const d: TerminalLinkDeps = {
     tabsRef: { current: tabs },
-    openFileAt: vi.fn((_path, _location, place) => place(7)),
+    openFileAt: vi.fn(
+      (_path: string, _location: unknown, place: (tabId: number) => void) =>
+        place(7),
+    ),
     openPreviewTab: vi.fn(() => 8),
     placeUserView: vi.fn((...args: unknown[]) => {
       placed.push(args);
