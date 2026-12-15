@@ -1,0 +1,111 @@
+:root {
+  color-scheme: light dark;
+  --surface: #fbfaf7;
+  --field: #fff;
+  --text: #282b25;
+  --muted: #62675d;
+  --border: #dcded5;
+  --accent: #355b40;
+  --on-accent: #fff;
+  background: var(--surface);
+  color: var(--text);
+  font: 13px system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #20211f;
+    --field: #171816;
+    --text: #eff0e9;
+    --muted: #adb0a4;
+    --border: #3c4038;
+    --accent: #bce3ba;
+    --on-accent: #1d3924;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+button, select, textarea { font: inherit; color: inherit; }
+
+.bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 100vh;
+  height: 100vh;
+  padding: 8px 12px 10px;
+}
+
+.bubble-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  min-height: 29px;
+  user-select: none;
+}
+
+.bubble-title h1 {
+  flex: 1;
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.bubble-title > svg, .bubble-title > h1 { pointer-events: none; }
+
+textarea {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  resize: none;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--field);
+  line-height: 1.5;
+}
+textarea::placeholder { color: var(--muted); }
+
+.bubble-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) auto;
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  gap: 6px;
+  align-items: center;
+}
+
+select, .icon {
+  min-width: 0;
+  min-height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--field);
+}
+
+select { padding-inline: 5px; }
+button { cursor: pointer; }
+button:disabled, select:disabled { opacity: 0.55; cursor: default; }
+.icon { display: grid; width: 32px; place-content: center; padding: 0; }
+.close { background: transparent; border-color: transparent; }
+.icon:hover:not(:disabled) { border-color: var(--accent); }
+.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+
+.bubble-status {
+  min-height: 14px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.settings {
+  background: transparent;
+  color: var(--accent);
+  border: 0;
+  margin-inline-start: 7px;
+  padding: 0;
+  text-decoration: underline;
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

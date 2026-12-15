@@ -27,6 +27,10 @@ A desktop can also be the client of another desktop through the same routes
 offer that: it is already a client of every desktop it paired with, and the
 mirrored workspace draws engine frames that only the desktop renderer reads.
 
+Speech Bubble is a desktop window that stays above other applications.
+On the phone, playback remains available through the existing Reader
+controls and Android media session.
+
 ## Phone page ↔ Android shell
 
 The page is opened as `http://127.0.0.1:<port>/#t=<token>&d=<desktopId>`.

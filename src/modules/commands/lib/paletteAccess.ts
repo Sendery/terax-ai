@@ -80,6 +80,10 @@ export const PALETTE_ENTRY_ACCESS: Readonly<Record<string, PaletteAccess>> = {
   "tasks.new": run(),
   "ai.toggle": run(),
   "ai.askSelection": run("selection"),
+  "tts.speechBubble": {
+    command: "tts.speak",
+    reason: "Speech Bubble is a desktop text entry window. Agents can pass their own text to tts.speak.",
+  },
   "tts.readSelection": run("selection"),
   "tts.readSelection.es": run("selection"),
   "tts.readSelection.en": run("selection"),

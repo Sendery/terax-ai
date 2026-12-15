@@ -110,6 +110,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => ({
         main: path.resolve(__dirname, "index.html"),
         settings: path.resolve(__dirname, "settings.html"),
         notes: path.resolve(__dirname, "notes.html"),
+        "speech-bubble": path.resolve(__dirname, "speech-bubble.html"),
         "agent-flow": path.resolve(__dirname, "agent-flow.html"),
         sketch: path.resolve(__dirname, "sketch.html"),
         "terminal-lab": path.resolve(__dirname, "terminal-lab.html"),

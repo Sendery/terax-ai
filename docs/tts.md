@@ -214,6 +214,21 @@ Private terminals do not offer **Speak**. They are hidden from the AI and from
 snapshots, and speech keeps the same boundary: the shortcut and the palette say
 so instead of reading.
 
+### Speech Bubble
+
+Open **Speech Bubble** from the command palette's **Voice** group. Paste or
+write text, pick a language and voice, and press Play or Ctrl/Command+Enter.
+The bubble stays above other windows while the main Terax window is minimized.
+It remembers its language and each language's selected voice. Drafts are held
+only while the bubble is open. Install or download a voice from **Voice settings**
+when setup is required.
+
+To run just the bubble in the development sandbox:
+
+```sh
+VITE_TERAX_SPEECH_BUBBLE_ONLY=1 pnpm dev:sandbox
+```
+
 ## Pi and the AI agent
 
 Pi reaches the feature through the command registry:

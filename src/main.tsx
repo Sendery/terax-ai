@@ -22,24 +22,33 @@ if (import.meta.env.DEV && import.meta.env.VITE_REACT_SCAN === "true") {
   scan({ enabled: true });
 }
 
-// Reap PTY sessions orphaned by a prior webview load before any tab spawns.
-await invoke("pty_close_all").catch(() => {});
+if (import.meta.env.DEV && import.meta.env.VITE_TERAX_SPEECH_BUBBLE_ONLY === "1") {
+  const [{ openSpeechBubble }, { usePreferencesStore }] = await Promise.all([
+    import("@/modules/tts/bubble/openSpeechBubble"),
+    import("@/modules/settings/preferences"),
+  ]);
+  await usePreferencesStore.getState().init();
+  await openSpeechBubble();
+} else {
+  // Reap PTY sessions orphaned by a prior webview load before any tab spawns.
+  await invoke("pty_close_all").catch(() => {});
 
-// Seed before first paint so default tab mounts at target cwd (no flicker).
-await initLaunchDir();
+  // Seed before first paint so default tab mounts at target cwd (no flicker).
+  await initLaunchDir();
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <App />,
-);
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <App />,
+  );
 
-// Window starts hidden (per tauri.conf.json) so users never see a transparent
-// shadow-only frame before React paints. Use setTimeout — rAF is throttled
-// while the window is hidden and would never fire.
-const showWindow = () => {
-  getCurrentWindow()
-    .show()
-    .catch((e) => console.error("window.show failed:", e));
-};
-setTimeout(showWindow, 50);
-// Safety net: if the first show somehow fails to take effect, force again.
-setTimeout(showWindow, 500);
+  // Window starts hidden (per tauri.conf.json) so users never see a transparent
+  // shadow-only frame before React paints. Use setTimeout — rAF is throttled
+  // while the window is hidden and would never fire.
+  const showWindow = () => {
+    getCurrentWindow()
+      .show()
+      .catch((e) => console.error("window.show failed:", e));
+  };
+  setTimeout(showWindow, 50);
+  // Safety net: if the first show somehow fails to take effect, force again.
+  setTimeout(showWindow, 500);
+}

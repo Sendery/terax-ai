@@ -57,6 +57,7 @@ function fullContext(): CommandPaletteActionContext {
     resumeLastReader: noop,
     stopReading: noop,
     openVoiceSettings: noop,
+    openSpeechBubble: noop,
     openSettings: noop,
     openKeyboardShortcuts: noop,
     spaces: [

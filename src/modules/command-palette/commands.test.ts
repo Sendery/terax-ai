@@ -44,6 +44,7 @@ function context(
     resumeLastReader: noop,
     stopReading: noop,
     openVoiceSettings: noop,
+    openSpeechBubble: noop,
     openSettings: noop,
     openKeyboardShortcuts: noop,
     spaces: [],
@@ -56,6 +57,17 @@ function context(
 }
 
 describe("createCommandItems", () => {
+  it("opens the Speech Bubble without requiring a selection", () => {
+    const openSpeechBubble = vi.fn();
+    const item = createCommandItems(context({ openSpeechBubble })).find(
+      (entry) => entry.id === "tts.speechBubble",
+    );
+    expect(item?.title).toBe("Open Speech Bubble");
+    expect(item?.disabledReason).toBeUndefined();
+    item?.run();
+    expect(openSpeechBubble).toHaveBeenCalledOnce();
+  });
+
   it("offers the Terminal Lab only when the engine is available", () => {
     const without = createCommandItems(context()).map((item) => item.id);
     expect(without).not.toContain("terminalLab.open");

@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "speech-bubble",
+  "description": "Window controls, playback events and preferences for the Speech Bubble",
+  "windows": ["speech-bubble"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit-to",
+    "core:window:allow-close",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "core:window:allow-start-dragging",
+    "store:allow-load",
+    "store:allow-entries",
+    "store:allow-get",
+    "store:allow-set",
+    "store:allow-save"
+  ]
+}

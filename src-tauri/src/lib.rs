@@ -220,6 +220,51 @@ async fn close_sketch_window(
     }
 }
 
+const SPEECH_BUBBLE_LABEL: &str = "speech-bubble";
+
+fn speech_bubble_only() -> bool {
+    cfg!(debug_assertions)
+        && profile::is_sandbox()
+        && matches!(
+            std::env::var("VITE_TERAX_SPEECH_BUBBLE_ONLY").as_deref(),
+            Ok("1")
+        )
+}
+
+#[tauri::command]
+async fn open_speech_bubble(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(SPEECH_BUBBLE_LABEL) {
+        window.show().map_err(|error| error.to_string())?;
+        return window.set_focus().map_err(|error| error.to_string());
+    }
+
+    let window = WebviewWindowBuilder::new(
+        &app,
+        SPEECH_BUBBLE_LABEL,
+        WebviewUrl::App("speech-bubble.html".into()),
+    )
+    .title("Speech Bubble")
+    .inner_size(392.0, 236.0)
+    .min_inner_size(340.0, 218.0)
+    .center()
+    .decorations(false)
+    .visible(false)
+    .always_on_top(true)
+    .visible_on_all_workspaces(true)
+    .build()
+    .map_err(|error| error.to_string())?;
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            if speech_bubble_only() {
+                app.exit(0);
+            } else {
+                let _ = app.emit_to("main", "terax:bubble-closed", ());
+            }
+        }
+    });
+    Ok(())
+}
+
 /// Detachable floating notes window. Always-on-top but deliberately NOT focused
 /// on open/reuse, so the user keeps interacting with the terminal in the main
 /// window. Singleton by the stable "notes" label.
@@ -349,7 +394,7 @@ pub fn run() {
                 .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
                 // The floating notes window manages its own geometry; don't let
                 // the state plugin restore a stale/off-screen size or position.
-                .with_denylist(&["notes"])
+                .with_denylist(&["notes", SPEECH_BUBBLE_LABEL])
                 .build(),
         )
         .plugin(tauri_plugin_autostart::Builder::new().build())
@@ -370,10 +415,16 @@ pub fn run() {
             // Before any store is read: stores load lazily from the webview, and
             // the webview has not started yet.
             profile::seed_on_launch(_app.handle());
+            if speech_bubble_only() {
+                return Ok(());
+            }
             if let Some(main) = _app.get_webview_window("main") {
                 let handle = _app.handle().clone();
                 main.on_window_event(move |event| {
                     if matches!(event, WindowEvent::Destroyed) {
+                        if let Some(bubble) = handle.get_webview_window(SPEECH_BUBBLE_LABEL) {
+                            let _ = bubble.close();
+                        }
                         if let Some(flow) = handle.get_webview_window("agent-flow") {
                             let _ = flow.close();
                         }
@@ -586,6 +637,7 @@ pub fn run() {
             close_sketch_window,
             open_notes_window,
             close_notes_window,
+            open_speech_bubble,
             open_terminal_lab_window,
             pi::external_command_respond,
             remote::remote_status,

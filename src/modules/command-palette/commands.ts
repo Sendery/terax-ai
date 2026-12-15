@@ -95,6 +95,7 @@ export type CommandPaletteActionContext = {
   /** Present when nothing is sounding. */
   stopDisabled?: string;
   openVoiceSettings: () => void;
+  openSpeechBubble: () => void;
   openSettings: () => void;
   openKeyboardShortcuts: () => void;
   spaces: { id: string; name: string }[];
@@ -393,6 +394,14 @@ export function createCommandItems(
       icon: SparklesIcon,
       shortcutId: "ai.askSelection",
       run: ctx.askAiSelection,
+    },
+    {
+      id: "tts.speechBubble",
+      title: "Open Speech Bubble",
+      group: "Voice",
+      keywords: ["floating", "bubble", "tts", "voice", "speak", "read aloud"],
+      icon: AudioWave01Icon,
+      run: ctx.openSpeechBubble,
     },
     {
       id: "tts.readSelection",

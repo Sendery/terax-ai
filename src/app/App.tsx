@@ -2506,6 +2506,13 @@ export default function App() {
             })(),
             stopReading,
             stopDisabled: isSoundingNow() ? undefined : "Nothing is playing",
+            openSpeechBubble: () => {
+              void import("@/modules/tts/bubble/openSpeechBubble")
+                .then(({ openSpeechBubble }) => openSpeechBubble())
+                .catch((error: unknown) =>
+                  toast.error(error instanceof Error ? error.message : String(error)),
+                );
+            },
             openVoiceSettings: () => void openSettingsWindow("voice"),
             openSettings: () => void openSettingsWindow(),
             openKeyboardShortcuts: () => void openSettingsWindow("shortcuts"),

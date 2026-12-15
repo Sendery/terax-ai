@@ -187,7 +187,9 @@ const store = new LazyStore(TTS_VOICES_STORE_PATH, {
 });
 
 /** One `entries()` read instead of two plugin round-trips. */
-export async function hydrateVoicesState(): Promise<PersistedVoicesState> {
+export async function hydrateVoicesState(
+  { readOnly = false }: { readOnly?: boolean } = {},
+): Promise<PersistedVoicesState> {
   let state: PersistedVoicesState;
   try {
     const map = new Map(await store.entries());
@@ -199,7 +201,7 @@ export async function hydrateVoicesState(): Promise<PersistedVoicesState> {
   } catch {
     return { profiles: [], defaults: defaultPresetDefaults(), seeded: false };
   }
-  if (state.seeded) {
+  if (state.seeded && !readOnly) {
     await persistVoices(state.profiles);
     await persistDefaults(state.defaults);
     await write(KEY_SEED_VERSION, SEED_VERSION);

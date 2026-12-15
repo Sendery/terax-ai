@@ -49,6 +49,7 @@ export type SpeakOptions = {
   /** False for utterances that are not worth remembering, such as the
    *  one-line preview played from Settings. */
   remember?: boolean;
+  signal?: AbortSignal;
   /** Speak with this exact profile, even one not saved yet (the voice
    *  editor's preview). Wins over `voiceId` and `language`. */
   profile?: VoiceProfile;
@@ -71,6 +72,7 @@ type Session = {
   attachedUrl: string | null;
   /** Set by a seek that lands on the chunk already loaded. */
   restart: boolean;
+  detachAbort?: () => void;
 };
 
 // One element for the whole window: two overlapping utterances would be noise,
@@ -78,6 +80,7 @@ type Session = {
 let audio: HTMLAudioElement | null = null;
 let session: Session | null = null;
 let sessionSeq = 0;
+let startSeq = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 const warmed = new Set<string>();
 
@@ -155,6 +158,7 @@ function gcUrls(active: Session): void {
 function finish(active: Session): void {
   if (session !== active) return;
   session = null;
+  active.detachAbort?.();
   detachAudio();
   for (const url of active.urls.values()) URL.revokeObjectURL(url);
   active.urls.clear();
@@ -344,11 +348,20 @@ export async function speakText(
   text: string,
   options: SpeakOptions = {},
 ): Promise<SpeakResult | null> {
+  if (options.signal?.aborted) return null;
   stopSpeaking();
+  const request = startSeq;
+  const cancelled = () => {
+    if (request !== startSeq) return true;
+    if (!options.signal?.aborted) return false;
+    armIdleTimer();
+    return true;
+  };
   clearIdleTimer();
   const store = useTtsStore.getState();
   store.setSpeech({ error: null });
   await store.hydrate();
+  if (cancelled()) return null;
   const { profiles, defaults } = useTtsStore.getState();
   const { ttsDefaultLanguage } = usePreferencesStore.getState();
   const voice =
@@ -374,24 +387,28 @@ export async function speakText(
   let samplePath: string | null;
   try {
     endpoint = await resolveEndpoint(voice);
+    if (cancelled()) return null;
     samplePath = await resolveSamplePath(voice);
   } catch (err) {
+    if (cancelled()) return null;
     const message = messageOf(err);
     useTtsStore.getState().setSpeech({ error: message });
     throw err instanceof Error ? err : new Error(message);
   }
 
+  if (cancelled()) return null;
   const warmKey = `${endpoint.port}:${voice.model}`;
   if (!warmed.has(warmKey)) {
     try {
-      await warmup(endpoint, voice.model);
+      await warmup(endpoint, voice.model, { signal: options.signal });
       warmed.add(warmKey);
     } catch (err) {
       // A refused warmup is not fatal: /synthesize loads the model too.
-      console.debug("tts.warmup", err);
+      if (!cancelled()) console.debug("tts.warmup", err);
     }
   }
 
+  if (cancelled()) return null;
   sessionSeq += 1;
   const active: Session = {
     id: sessionSeq,
@@ -405,6 +422,14 @@ export async function speakText(
     restart: false,
   };
   session = active;
+  const signal = options.signal;
+  if (signal) {
+    const abort = () => {
+      if (session === active) stopSpeaking();
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    active.detachAbort = () => signal.removeEventListener("abort", abort);
+  }
   if (options.remember !== false) {
     useTtsStore.getState().remember({
       id: `s-${active.id}`,
@@ -478,6 +503,7 @@ export function seekSpeaking(delta: number): boolean {
 
 /** Aborts in-flight synthesis and silences the element. Safe when idle. */
 export function stopSpeaking(): boolean {
+  startSeq += 1;
   const active = session;
   if (!active) {
     detachAudio();
