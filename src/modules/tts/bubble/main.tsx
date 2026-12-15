@@ -33,7 +33,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 const bubble = getCurrentWindow();
-const defaults = new LazyStore("terax-speech-bubble.json", { autoSave: false });
+const defaults = new LazyStore("terax-speech-bubble.json", { defaults: {}, autoSave: false });
 const loadCatalog = async () => {
   const [voices, status] = await Promise.all([
     hydrateVoicesState({ readOnly: true }),
