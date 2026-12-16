@@ -1,7 +1,7 @@
 {
   "version": "1.9.0",
-  "tag": null,
-  "commit": "161f0b477de2ff069387985238d7b3c467bbd50b",
+  "tag": "v1.9.0",
+  "commit": "ae2227be27ba8e3fd1524662c012a8cab7694c19",
   "converters": [
     "mermaid",
     "plantuml"

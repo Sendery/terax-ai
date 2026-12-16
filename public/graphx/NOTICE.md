@@ -1,8 +1,8 @@
 # GraphX in Terax
 
 Source: https://github.com/Sendery/graphx
-Pinned commit: 161f0b477de2ff069387985238d7b3c467bbd50b
-Upstream package version: 1.9.0.
+Pinned commit: ae2227be27ba8e3fd1524662c012a8cab7694c19
+Upstream package version: 1.9.0 (tag v1.9.0).
 engine.js is upstream dist/graphx.bundle.min.js with the trailing-whitespace
 sequences inside JavaScript template literals encoded as escapes; their string
 values are unchanged. scripts/graphx-engine.mjs vendors it, checks it and keeps
