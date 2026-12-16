@@ -264,6 +264,18 @@ final class Handler: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKNav
  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { report(["navigationError":String(describing:error)])}
  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { report(["provisionalError":String(describing:error)])}
 }
+// An offscreen WebView can coalesce JS timers for up to a minute. Drive
+// only the fixture's polling from the host, leaving app timers untouched.
+final class FixtureClock: NSObject, WKScriptMessageHandlerWithReply {
+ func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+  guard message.frameInfo.isMainFrame, let ms = message.body as? Int, (1...1000).contains(ms) else {
+   replyHandler(nil, "Invalid wait")
+   return
+  }
+  DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { replyHandler(true, nil) }
+ }
+}
+
 let app=NSApplication.shared
 app.setActivationPolicy(.prohibited)
 let handler=Handler()
@@ -272,6 +284,7 @@ let config=WKWebViewConfiguration()
 if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .none }
 config.websiteDataStore = .nonPersistent()
 config.setURLSchemeHandler(handler,forURLScheme:"tauri")
+if revisions { config.userContentController.addScriptMessageHandler(FixtureClock(), contentWorld: .page, name: "fixtureWait") }
 config.userContentController.add(handler,name:"diagnostic")
 config.userContentController.addUserScript(WKUserScript(source:diagnostics,injectionTime:.atDocumentStart,forMainFrameOnly:false))
 let view=WKWebView(frame:NSRect(x:0,y:0,width:1000,height:800),configuration:config)

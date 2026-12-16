@@ -7,7 +7,7 @@ import { renderedGraphRevision } from "@/modules/graphx/lib/frameCapture";
 import { prepareFrameCapture } from "@/modules/capture/lib/frameCapture";
 
 const report = (message) => window.webkit.messageHandlers.diagnostic.postMessage(message);
-const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const wait = (ms) => window.webkit.messageHandlers.fixtureWait.postMessage(ms);
 const root = createRoot(document.getElementById("results"));
 const failures = [];
 const check = (condition, name) => {
