@@ -35,8 +35,10 @@ async function show(source, origin, nodes) {
 async function run() {
   const converter = sharedGraphConverter();
   for (const n of [13, 14, 15]) {
+    const grouping = n === 15 ? Array.from({ length: n }, (_, i) =>
+      `%% @gx N${i} {"lane":"group${Math.floor(i / 5)}"}`).join("\n") : "";
     const text = "erDiagram\n" + Array.from({ length: n + 2 }, (_, i) =>
-      `N${i % n} ||--o{ N${(i + 1) % n} : owns${n}`).join("\n");
+      `N${i % n} ||--o{ N${(i + 1) % n} : owns${n}`).join("\n") + "\n" + grouping;
     const result = toGraphDocument(await converter.convert("mermaid", text, "Orders"), "Orders");
     if (!result.ok) throw Error(result.message);
     await show(result.source, { format: "mermaid", text }, n);

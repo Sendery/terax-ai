@@ -38,7 +38,13 @@ it.each([
   { nodes: [{ id: "A", lane: "missing" }] },
   { nodes: [{ id: "A", color: "url(unsafe)" }] },
   { nodes: [{ id: "A", links: [] }] },
-  { lanes: [{ id: "B", label: "conflict" }] },
+  { nodes: [{ id: "A", lane: "B" }], lanes: [{ id: "B", label: "conflict" }] },
 ])("rejects invalid patches atomically: %j", (patch) => {
   expect(() => patchGraphSource(JSON.stringify(base), JSON.stringify(patch))).toThrow();
+});
+
+it("opens the first lanes added to a flat converted ER diagram", () => {
+  const graph = { ...base, schema: "graphx/1", lanes: [], initialDepth: 0, nodes: [base.nodes[1]], edges: [] };
+  const patch = { nodes: [{ id: "B", lane: "out" }], lanes: [{ id: "out", label: "Output" }] };
+  expect(JSON.parse(patchGraphSource(JSON.stringify(graph), JSON.stringify(patch))).initialDepth).toBe(1);
 });

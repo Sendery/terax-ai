@@ -653,6 +653,7 @@ it("groups ER tables into named lanes without changing relationships", async () 
     "  classDef core stroke:#abc",
     "  class USER core",
   ].join("\n"));
+  expect(s).toMatchObject({ initialDepth: 1 });
   expect(s.lanes).toEqual([{ id: "buyers", label: "buyers" }, { id: "sales", label: "sales" }]);
   expect(node(s, "USER")).toMatchObject({ shape: "table", color: "#abc", lane: "buyers" });
   expect(node(s, "ORDER").lane).toBe("sales");
