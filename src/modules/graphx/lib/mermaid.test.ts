@@ -566,6 +566,28 @@ describe("conversion requests from the editor", () => {
     expect((plant?.spec as Spec | undefined)?.flows?.[0]?.messages).toHaveLength(1);
   });
 
+  it("maps ER class and inline colors without passing CSS to the document", async () => {
+    const [reply] = await ask({
+      requestId: "er-colors",
+      format: "mermaid",
+      source: [
+        "erDiagram",
+        "  USER ||--o{ ORDER : places",
+        "  class USER,ORDER core",
+        "  classDef core fill:#eee,stroke:#127abc,color:#111",
+        "  style ORDER stroke:#abc,fill:url(https://example.com),opacity:0",
+      ].join("\n"),
+    });
+    const spec = reply.spec as Spec;
+    expect(node(spec, "USER")).toMatchObject({
+      shape: "table", fill: "#eee", color: "#127abc", textColor: "#111",
+    });
+    expect(node(spec, "ORDER")).toMatchObject({
+      shape: "table", fill: "#eee", color: "#abc", textColor: "#111",
+    });
+    expect(JSON.stringify(spec)).not.toContain("example.com");
+  });
+
   it("reports why a source cannot be converted, and ignores malformed requests", async () => {
     const [refused] = await ask({ requestId: "r3", format: "plantuml", source: "@startgantt\n@endgantt" });
     expect(refused?.type).toBe("terax:graphx:convert-error");
