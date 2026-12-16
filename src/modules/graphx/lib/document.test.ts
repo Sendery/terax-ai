@@ -33,6 +33,15 @@ const tab = (): GraphTab => ({
 });
 
 describe("GraphX documents", () => {
+  it("preserves architecture icons, finishes and dashboard data", () => {
+    const nodes = [
+      { id: "api", label: "API", shape: "emblem", icon: "gateway", iconEffect: "pulse" },
+      { id: "info", label: "Info", shape: "callout", finish: "glass" },
+      { id: "load", label: "Load", shape: "dial", value: 42, target: 60, unit: "%" },
+      { id: "delta", label: "Change", shape: "diverging", parts: [{ label: "A", value: -3 }] },
+    ];
+    expect(parseGraphSource(JSON.stringify({ title: "Stats", nodes, edges: [] })).nodes).toEqual(nodes);
+  });
   it("keeps useful hierarchy, shapes and sequences", () => {
     expect(parseGraphSource(source).nodes[0].shape).toBe("decision");
   });

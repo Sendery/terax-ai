@@ -23,4 +23,4 @@ After an update, run `pnpm test src/modules/graphx scripts/graphx-engine.test.mj
 
 ## Current engine
 
-GraphX 1.9.0 (commit `bb099ee`, ahead of the newest published tag `v1.9.0-rc.3`), vendored from a local checkout. Since 1.7 it adds the PlantUML converter (`GraphX.fromPlantUML`), `%% @gx` annotations in Mermaid, UML additions, effects (their stylesheet `style[data-gx-fx]` is authorized by `frame.js` like the main one) and Mermaid pie charts, drawn as a donut.
+GraphX 1.9.0 (commit `161f0b4`, ahead of the newest published tag `v1.9.0-rc.3`), vendored from a local checkout. Since 1.7 it adds the PlantUML converter (`GraphX.fromPlantUML`), `%% @gx` annotations in Mermaid, UML additions, effects (their stylesheet `style[data-gx-fx]` is authorized by `frame.js` like the main one) and Mermaid pie charts, drawn as a donut. This build also includes architecture icons, icon effects, box finishes, dashboard shapes, a contextual legend and a collapsible minimap. After upgrading, run `node scripts/graphx-catalog.mjs` and test `src/modules/sketch/lib/graphxCatalog.test.ts` to check the drawing library against the public engine registry.
