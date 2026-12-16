@@ -156,6 +156,7 @@ export const COMMAND_POLICY: Record<CommandId, CommandPolicy> = {
   "sketch.recording": "read",
   "graphx.convert": "act",
   "graphx.applyText": "act",
+  "graphx.patch": "act",
   "theme.list": "read",
   "theme.set": "act",
   "remote.status": "read",

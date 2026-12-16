@@ -102,7 +102,7 @@ offers validated custom action data from workspace `.terax/pi-terax-commands.jso
 approval policy. See `docs/pi-terax-agent-graphx.md` for the user workflow and starter config.
 
 `modules/graphx/` owns bounded JSON validation, persistent `graphx` tabs, revision/incarnation
-checks and movable in-window panels. `graphx.open/read/update/place` share the registry,
+checks and movable in-window panels. `graphx.open/read/update/patch/place` share the registry,
 Pi allowlists and generated MCP surface. A dock reserves terminal workspace width; hidden
 graphs mount no engine. Each visible document revision runs the pinned offline GraphX/ELK
 bundle in an opaque sandbox iframe with a restrictive CSP; graph JSON cannot supply HTML,
@@ -123,7 +123,7 @@ native process or arbitrary shell-input/evaluation endpoint is introduced.
 
 GraphX document Raw and `.graphx` file Raw use the existing CodeMirror JSON language/linter plus shared `GraphJsonTools`. **Format JSON** edits only whitespace gaps, retains number lexemes/duplicate keys, maps selections and isolates one undo transaction. Syntax diagnostics use parser offsets for consistent line/column in WebKit; existing GraphX semantic validation remains separate. Formatting updates only the draft and cancels file autosave timers; explicit Save/Apply retains its existing owner/revision checks. Later typing resumes the user's autosave preference. No new command, bridge or dependency is added.
 
-Mermaid retains its complete hardened renderer and Visual editing subset; Visual tools occupy the rendered side while Raw always remains source. GraphX source previews reuse `GraphFrame` with the existing trusted bundle/protocol and revision-bound capture. A persistent graph's debounced source and identity move together. The vendor Mermaid conversion helpers are not exposed: the validated GraphX JSON schema cannot preserve every Mermaid construct. See `docs/renderable-views.md` for behavior and limits.
+Mermaid retains its complete hardened renderer and Visual editing subset; Visual tools occupy the rendered side while Raw always remains source. GraphX source previews reuse `GraphFrame` with the existing trusted bundle/protocol and revision-bound capture. A persistent graph renders stored JSON immediately on revision changes. Debounced drafts have local preview identities. Only a mounted frame with a verified geometry receipt can report a saved `renderedRevision`. See `docs/renderable-views.md` for behavior and limits.
 
 ### Module layout (`src/modules/`)
 

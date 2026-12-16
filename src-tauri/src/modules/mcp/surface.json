@@ -461,7 +461,7 @@
     {
       "name": "terax_open_view",
       "title": "Open views in Terax",
-      "description": "Put something in front of the user in a Terax tab: a file in the editor (video, audio, images and PDF in a viewer), a local web preview, a Mermaid diagram, a GraphX document (from JSON, Mermaid or PlantUML), an Excalidraw drawing, a git diff, the commit graph or a file at a commit. An existing tab for the same target is focused instead of duplicated where the command supports it. Where it goes (open): videos, audio, diagrams and drawings open beside your own terminal by default (the user's setting), so the user watches them next to the conversation; pass open tab when the user asked for it on its own or for a full-size view, and ask the user first when it is genuinely unclear (open ask opens a tab and lets them move it beside with one click). The result's display says where it went and why when it could not go beside.\n\nActions:\n- open_file(path, pin?, open?, callerPtyId?): Open a file in an editor tab. Video, audio, images and PDF open in a viewer the user can play.\n- open_preview(url, title?, open?, callerPtyId?): Open a loopback URL (localhost, 127.0.0.1, [::1]) in a preview tab.\n- open_graphx(source, graphId?, open?, callerPtyId?): Create or reopen a stable offline GraphX document from JSON.\n- convert_to_graphx(format, text, title?, graphId?, open?, callerPtyId?): Convert Mermaid or PlantUML into a GraphX tab that keeps the text for editing.\n- apply_text_to_graphx(graphId, documentId, expectedRevision, format, text): Convert Mermaid or PlantUML and replace a GraphX document with it, revision-checked.\n- open_sketch(title?, source?, open?, callerPtyId?): Open a new Excalidraw drawing, optionally drawn from Mermaid or GraphX.\n- import_into_sketch(sketchId, source): Add Mermaid or GraphX to a drawing as editable shapes.\n- convert_sketch(sketchId, to): Open a drawing's diagram as a Mermaid or GraphX tab.\n- detach_sketch(sketchId, dock?): Move a drawing to its own window, or dock it back.\n- edit_sketch(sketchId, ops): Add shapes, text, arrows, frames, images and GraphX components, restyle, move, connect, delete, group, frame and reorder a drawing's elements in one step; returns the ids created, updated and deleted.\n- update_graphx(graphId, documentId, expectedRevision, source): Update the same GraphX document using its expected revision.\n- place_graphx(graphId, placement): Dock GraphX beside a terminal, float it or return it to its tab.\n- open_mermaid(source, title?, open?, callerPtyId?): Open Mermaid source (48 KiB max) in a new diagram tab.\n- update_mermaid(tabId, source, title?): Replace the source of an existing Mermaid tab.\n- open_git_diff(repoRoot, path, mode, originalPath?, title?): Open the working-tree (+) or staged (-) diff of one file.\n- open_git_comparison(repoRoot, base?, head?, compareMode?): Show a branch, worktree HEAD or commit range with changed files and per-commit diffs.\n- open_git_history(repoRoot, branch?): Open the commit graph of a repository.\n- open_commit_file(repoRoot, sha, path, originalPath?, subject?): Open one file as changed by one commit.",
+      "description": "Put something in front of the user in a Terax tab: a file in the editor (video, audio, images and PDF in a viewer), a local web preview, a Mermaid diagram, a GraphX document (from JSON, Mermaid or PlantUML), an Excalidraw drawing, a git diff, the commit graph or a file at a commit. An existing tab for the same target is focused instead of duplicated where the command supports it. Where it goes (open): videos, audio, diagrams and drawings open beside your own terminal by default (the user's setting), so the user watches them next to the conversation; pass open tab when the user asked for it on its own or for a full-size view, and ask the user first when it is genuinely unclear (open ask opens a tab and lets them move it beside with one click). The result's display says where it went and why when it could not go beside.\n\nActions:\n- open_file(path, pin?, open?, callerPtyId?): Open a file in an editor tab. Video, audio, images and PDF open in a viewer the user can play.\n- open_preview(url, title?, open?, callerPtyId?): Open a loopback URL (localhost, 127.0.0.1, [::1]) in a preview tab.\n- open_graphx(source, graphId?, open?, callerPtyId?): Create or reopen a stable offline GraphX document from JSON.\n- convert_to_graphx(format, text, title?, graphId?, open?, callerPtyId?): Convert Mermaid or PlantUML into a GraphX tab that keeps the text for editing.\n- apply_text_to_graphx(graphId, documentId, expectedRevision, format, text): Convert Mermaid or PlantUML and replace a GraphX document with it, revision-checked.\n- open_sketch(title?, source?, open?, callerPtyId?): Open a new Excalidraw drawing, optionally drawn from Mermaid or GraphX.\n- import_into_sketch(sketchId, source): Add Mermaid or GraphX to a drawing as editable shapes.\n- convert_sketch(sketchId, to): Open a drawing's diagram as a Mermaid or GraphX tab.\n- detach_sketch(sketchId, dock?): Move a drawing to its own window, or dock it back.\n- edit_sketch(sketchId, ops): Add shapes, text, arrows, frames, images and GraphX components, restyle, move, connect, delete, group, frame and reorder a drawing's elements in one step; returns the ids created, updated and deleted.\n- patch_graphx(graphId, documentId, expectedRevision, patch): Edit selected GraphX nodes by id with a revision-checked JSON patch.\n- update_graphx(graphId, documentId, expectedRevision, source): Update the same GraphX document using its expected revision.\n- place_graphx(graphId, placement): Dock GraphX beside a terminal, float it or return it to its tab.\n- open_mermaid(source, title?, open?, callerPtyId?): Open Mermaid source (48 KiB max) in a new diagram tab.\n- update_mermaid(tabId, source, title?): Replace the source of an existing Mermaid tab.\n- open_git_diff(repoRoot, path, mode, originalPath?, title?): Open the working-tree (+) or staged (-) diff of one file.\n- open_git_comparison(repoRoot, base?, head?, compareMode?): Show a branch, worktree HEAD or commit range with changed files and per-commit diffs.\n- open_git_history(repoRoot, branch?): Open the commit graph of a repository.\n- open_commit_file(repoRoot, sha, path, originalPath?, subject?): Open one file as changed by one commit.",
       "annotations": {
         "title": "Open views in Terax",
         "readOnlyHint": false,
@@ -485,6 +485,7 @@
               "convert_sketch",
               "detach_sketch",
               "edit_sketch",
+              "patch_graphx",
               "update_graphx",
               "place_graphx",
               "open_mermaid",
@@ -531,7 +532,7 @@
           },
           "graphId": {
             "type": "string",
-            "description": "open_graphx, convert_to_graphx: Stable document key: starts with a letter, up to 64 letters/digits/_/-. Omit to allocate one. apply_text_to_graphx, update_graphx, place_graphx: Stable GraphX document key."
+            "description": "open_graphx, convert_to_graphx: Stable document key: starts with a letter, up to 64 letters/digits/_/-. Omit to allocate one. apply_text_to_graphx, patch_graphx, update_graphx, place_graphx: Stable GraphX document key."
           },
           "format": {
             "type": "string",
@@ -547,7 +548,7 @@
           },
           "documentId": {
             "type": "string",
-            "description": "apply_text_to_graphx: Document incarnation returned by graphx.read or graphx.open. update_graphx: Document incarnation returned by graphx.read or graphx.open. Prevents writing to a closed and recreated graph."
+            "description": "apply_text_to_graphx, patch_graphx: Document incarnation returned by graphx.read or graphx.open. update_graphx: Document incarnation returned by graphx.read or graphx.open. Prevents writing to a closed and recreated graph."
           },
           "expectedRevision": {
             "type": "integer",
@@ -572,6 +573,10 @@
           "ops": {
             "type": "string",
             "description": "JSON list of operations (64 KiB, 200 operations max), for example [{\"op\":\"component\",\"name\":\"kind:service\",\"ref\":\"api\",\"label\":\"API\"},{\"op\":\"connect\",\"from\":\"$api\",\"to\":\"<id>\",\"style\":\"async\",\"label\":\"events\"},{\"op\":\"update\",\"id\":\"<id>\",\"backgroundColor\":\"yellow\"}]."
+          },
+          "patch": {
+            "type": "string",
+            "description": "JSON text up to 48 KiB, e.g. {\"nodes\":[{\"id\":\"A\",\"color\":\"#08c\",\"lane\":\"sales\"}],\"lanes\":[{\"id\":\"sales\",\"label\":\"Sales\"}]}. Supply only changed node fields, such as label, rows, color, fill, textColor or lane. Use null to clear a color or lane. Only include lanes to add new ones."
           },
           "placement": {
             "type": "string",
@@ -724,6 +729,15 @@
           "params": [
             "sketchId",
             "ops"
+          ]
+        },
+        "patch_graphx": {
+          "command": "graphx.patch",
+          "params": [
+            "graphId",
+            "documentId",
+            "expectedRevision",
+            "patch"
           ]
         },
         "update_graphx": {

@@ -1,4 +1,5 @@
 import type { ControlHandlers } from "@/modules/commands/lib/controlCommands";
+import { renderedGraphRevision } from "@/modules/graphx/lib/frameCapture";
 import { STARTER_GRAPH } from "@/modules/graphx/lib/document";
 import type { GraphPlacement } from "@/modules/graphx/lib/document";
 import {
@@ -2814,6 +2815,7 @@ export default function App() {
           graphId,
           documentId: tab.documentId,
           revision: tab.revision,
+          renderedRevision: renderedGraphRevision(tab.documentId),
           source: tab.source,
           placement: tab.placement,
           ...(tab.origin && { origin: tab.origin }),
@@ -2821,7 +2823,10 @@ export default function App() {
       },
       updateGraph: ({ graphId, documentId, expectedRevision, source }) => {
         const tab = updateGraph(graphId, documentId, expectedRevision, source);
-        return { tabId: tab.id, graphId, revision: tab.revision };
+        return {
+          tabId: tab.id, graphId, revision: tab.revision,
+          renderedRevision: renderedGraphRevision(tab.documentId),
+        };
       },
       placeGraph: ({ graphId, placement }) => {
         const tab = placeGraphPanel(graphId, placement);

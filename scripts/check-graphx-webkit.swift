@@ -12,6 +12,7 @@ let token = UUID().uuidString
 let nextToken = UUID().uuidString
 let baseline = CommandLine.arguments.contains("--baseline")
 let composite = CommandLine.arguments.contains("--composite")
+let revisions = CommandLine.arguments.contains("--revisions")
 let rawCSP = CommandLine.arguments.contains("--raw-csp")
 let panelFit = CommandLine.arguments.contains("--panel-fit")
 let baselineStyles = CommandLine.arguments.contains("--baseline-styles")
@@ -22,7 +23,12 @@ let appSettings = settings["app"] as! [String:Any]
 let securitySettings = appSettings["security"] as! [String:Any]
 let originalCSP = securitySettings["csp"] as! String
 let responseCSP = baseline ? originalCSP.replacingOccurrences(of:" " + allowedScripts,with:"") : originalCSP
-let fixture = """
+let fixture = revisions ? """
+<!doctype html><html><head><meta charset="utf-8"><style>
+iframe[data-terax-capture-frame]{width:800px;height:600px;border:0}
+</style></head><body><div id="results"></div>
+<script src="tauri://localhost/rasterize-fixture.js"></script></body></html>
+""" : """
 <!doctype html><html><head><meta charset="utf-8"></head><body><div id="results"></div>
 \(composite ? "<canvas id=\"native\" width=\"1000\" height=\"800\" style=\"position:absolute;left:0;top:0;width:1000px;height:800px\"></canvas><section id=\"panel\" data-terax-capture-foreground style=\"position:absolute;left:40px;top:40px;background:white;overflow:hidden\"><div style=\"height:32px;background:rgb(255,165,0)\">Graph panel toolbar</div>" : "")
 <iframe id="frame" sandbox="allow-scripts" style="width:800px;height:600px;border:0;display:block" src="tauri://localhost/graphx/index.html#\(token)"></iframe>
@@ -137,6 +143,20 @@ let diagnostics = """
   if(e.source!==parent)return;
   // Unshown WK views pause CSS transitions too; finish only fixture animations
   // before sampling pixels so their initial interpolation is not mistaken for CSS failure.
+  if(e.data?.type==='test:table'){
+   for(const animation of document.getAnimations())try{animation.finish();}catch{}
+   const node=document.querySelector('.gx-node.fam-table[data-id="N0"]');
+   const lanes=[...document.querySelectorAll('.gx-lane')];
+   const lane=lanes.find(item=>item.dataset.id.endsWith('lane0'));
+   const a=node?.querySelector('.gx-card')?.getBoundingClientRect();
+   const b=lane?.querySelector('.gx-gbox')?.getBoundingClientRect();
+   const inside=a&&b&&a.left>=b.left-1&&a.right<=b.right+1&&a.top>=b.top-1&&a.bottom<=b.bottom+1;
+   const header=node?.querySelector('.gx-shhead');
+   const other=document.querySelector('.gx-node.fam-table[data-id="N1"] .gx-shhead');
+   const tint=header&&other&&getComputedStyle(node).getPropertyValue('--gx-c').trim()==='#cc4400'&&
+     getComputedStyle(header).fill!==getComputedStyle(other).fill;
+   parent.postMessage({type:'test:table',inside,tint,lanes:lanes.length},'*');
+  }
   if(e.data?.type==='terax:graphx:capture')
    for(const animation of document.getAnimations())try{animation.finish();}catch{}
   if(e.data?.type==='test:measure-fit'&&e.data.token===location.hash.slice(1)){
@@ -257,7 +277,7 @@ view.navigationDelegate=handler
 let window=NSWindow(contentRect:NSRect(x:-20000,y:-20000,width:1000,height:800),styleMask:[.borderless],backing:.buffered,defer:false)
 window.contentView=view
 view.load(URLRequest(url:URL(string:"tauri://localhost/")!))
-DispatchQueue.main.asyncAfter(deadline:.now()+12) {
+DispatchQueue.main.asyncAfter(deadline:.now()+(revisions ? 30 : 12)) {
  report(["deadline":true,"passed":false,"baseline":baseline])
  exit(1)
 }

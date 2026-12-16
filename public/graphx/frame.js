@@ -34,6 +34,57 @@
     return { styled, nodes: host.querySelectorAll(".gx-node").length, paths: host.querySelectorAll("svg path").length,
       width: Math.round(rect.width), height: Math.round(rect.height) };
   };
+  // The bundled ER converter skips style, class and classDef. Keep only the
+  // three GraphX color fields, never Mermaid CSS, selectors or URLs.
+  const applyErStyles = (source, spec) => {
+    const nodes = spec.nodes;
+    const lines = source.replace(/^\s*---\r?\n[\s\S]*?\n---[ \t]*(?:\r?\n|$)/, "")
+      .split(/\r?\n/).map(line => line.split("%%", 1)[0].trim()).filter(Boolean);
+    if (!/^erDiagram\b/.test(lines[0])) return;
+    const colors = declarations => {
+      const result = {};
+      for (const part of declarations.split(/[,;]/)) {
+        const match = /^(fill|stroke|color)\s*:\s*(#[\da-f]{3}(?:[\da-f]{3})?)$/i.exec(part.trim());
+        if (!match) continue;
+        const key = match[1].toLowerCase();
+        result[key === "stroke" ? "color" : key === "color" ? "textColor" : "fill"] = match[2];
+      }
+      return result;
+    };
+    const classes = new Map(), assigned = new Map(), inline = new Map();
+    for (const line of lines) {
+      const rule = /^(classDef|class|style)\s+([\w$,-]+)\s+(.+)$/.exec(line);
+      if (!rule) continue;
+      const [, kind, ids, value] = rule;
+      const paint = kind === "class" ? null : colors(value);
+      for (const id of ids.split(",")) {
+        if (kind === "classDef") classes.set(id, paint);
+        else if (kind === "class") assigned.set(id, value.replace(/;$/, "").trim());
+        else inline.set(id, { ...inline.get(id), ...paint });
+      }
+    }
+    const entities = new Map(nodes.map(node => [node.id, node]));
+    const lanes = new Map();
+    for (const line of source.split(/\r?\n/)) {
+      const match = /^\s*%%\s*@gx\s+(\S+)\s+(\{.*\})\s*$/.exec(line);
+      if (!match) continue;
+      const entity = entities.get(match[1]);
+      if (!entity) continue;
+      let lane;
+      try { lane = JSON.parse(match[2])?.lane; } catch { continue; }
+      if (typeof lane !== "string" || !/^[A-Za-z][\w-]{0,63}$/.test(lane) || entities.has(lane)) continue;
+      entity.lane = lane;
+      lanes.set(lane, { id: lane, label: lane });
+    }
+    if (lanes.size) {
+      spec.lanes = [...lanes.values()];
+      if (spec.initialDepth === 0) spec.initialDepth = 1;
+    }
+    for (const node of nodes) {
+      const group = assigned.get(node.id) ?? "default";
+      Object.assign(node, classes.get(group), inline.get(node.id));
+    }
+  };
   // Mermaid source is converted here, inside the sandbox, by the bundled GraphX converter.
   // Node links (Mermaid click/link URLs) and generated member HTML are dropped: graph
   // content never supplies external links or markup. Class and ER members stay as rows.
@@ -42,6 +93,7 @@
     if (typeof source !== "string" || !source.trim() || source.length > MAX_MERMAID_CHARS) throw Error("mermaid");
     const result = GraphX.fromMermaid(source, { lang: "en" });
     const spec = result.spec;
+    applyErStyles(source, spec);
     for (const node of spec.nodes) { delete node.links; delete node.details_html; }
     if (typeof title === "string" && title.trim() && spec.title === "Diagram") spec.title = title.slice(0, 80);
     const warnings = (Array.isArray(result.warnings) ? result.warnings : []).slice(0, 20).map(item => String(item).slice(0, 200));
@@ -128,9 +180,20 @@
     }
   };
   const cancelCapture = () => { capture?.cancel(); capture = null; };
+  // Geometry is already on the SVG elements. Inlining all WebKit layout
+  // properties per path exhausts the snapshot budget on ordinary ER diagrams.
+  const svgPaint = [
+    "display", "visibility", "opacity", "overflow", "color", "fill", "fill-opacity", "fill-rule",
+    "stroke", "stroke-opacity", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+    "stroke-dasharray", "stroke-dashoffset", "paint-order", "vector-effect", "shape-rendering",
+    "font-family", "font-size", "font-weight", "font-style", "font-variant", "letter-spacing",
+    "text-anchor", "text-decoration", "text-rendering", "dominant-baseline", "alignment-baseline",
+    "white-space", "transform", "transform-origin", "transform-box", "clip-path", "clip-rule",
+    "filter", "mask", "marker-start", "marker-mid", "marker-end", "stop-color", "stop-opacity",
+  ];
   async function snapshot(requestId) {
     if (!rendered || capture || typeof requestId !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(requestId)) {
-      reply("terax:graphx:capture-error", { requestId }); return;
+      reply("terax:graphx:capture-error", { requestId, reason: rendered ? "busy" : "layout" }); return;
     }
     const own = generation, width = innerWidth, height = innerHeight;
     let image = null, canvas = null, stopped = false;
@@ -145,9 +208,12 @@
       for (let i = 0; i < sources.length; i++) {
         const source = sources[i], target = clones[i], style = getComputedStyle(source);
         let css = "";
-        for (const property of style) {
-          if (property === "cursor" || property === "pointer-events") continue;
-          css += property + ":" + style.getPropertyValue(property) + ";";
+        const properties = source instanceof SVGElement && source.ownerSVGElement ? svgPaint : style;
+        for (let j = 0; j < properties.length; j++) {
+          const property = properties[j];
+          if (property === "cursor" || property === "pointer-events" || property.startsWith("--")) continue;
+          const value = style.getPropertyValue(property);
+          if (value) css += property + ":" + value + ";";
         }
         styleBytes += css.length;
         if (styleBytes > 6 * 1024 * 1024) throw Error("styles");
@@ -173,8 +239,10 @@
       const png = canvas.toDataURL("image/png");
       if (png.length > 12 * 1024 * 1024) throw Error("bytes");
       reply("terax:graphx:captured", { requestId, png, width, height, receipt: receipt() });
-    } catch {
-      if (!stopped && generation === own) reply("terax:graphx:capture-error", { requestId });
+    } catch (error) {
+      const known = ["size", "nodes", "styles", "markup", "image", "retired", "canvas", "bytes"];
+      const reason = known.includes(error?.message) ? error.message : "snapshot";
+      if (!stopped && generation === own) reply("terax:graphx:capture-error", { requestId, reason });
     } finally {
       if (image) { image.onload = null; image.onerror = null; image.src = ""; }
       if (canvas) canvas.width = canvas.height = 0;

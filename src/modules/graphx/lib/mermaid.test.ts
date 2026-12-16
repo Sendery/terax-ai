@@ -566,6 +566,28 @@ describe("conversion requests from the editor", () => {
     expect((plant?.spec as Spec | undefined)?.flows?.[0]?.messages).toHaveLength(1);
   });
 
+  it("maps ER class and inline colors without passing CSS to the document", async () => {
+    const [reply] = await ask({
+      requestId: "er-colors",
+      format: "mermaid",
+      source: [
+        "erDiagram",
+        "  USER ||--o{ ORDER : places",
+        "  class USER,ORDER core",
+        "  classDef core fill:#eee,stroke:#127abc,color:#111",
+        "  style ORDER stroke:#abc,fill:url(https://example.com),opacity:0",
+      ].join("\n"),
+    });
+    const spec = reply.spec as Spec;
+    expect(node(spec, "USER")).toMatchObject({
+      shape: "table", fill: "#eee", color: "#127abc", textColor: "#111",
+    });
+    expect(node(spec, "ORDER")).toMatchObject({
+      shape: "table", fill: "#eee", color: "#abc", textColor: "#111",
+    });
+    expect(JSON.stringify(spec)).not.toContain("example.com");
+  });
+
   it("reports why a source cannot be converted, and ignores malformed requests", async () => {
     const [refused] = await ask({ requestId: "r3", format: "plantuml", source: "@startgantt\n@endgantt" });
     expect(refused?.type).toBe("terax:graphx:convert-error");
@@ -620,4 +642,20 @@ describe("frame layout for drawings", () => {
     for (const spec of ["nope", JSON.stringify({ nodes: [] }), "x".repeat(300 * 1024)])
       expect((await ask("r", spec)).map((r) => r.type)).toEqual(["terax:graphx:layout-error"]);
   });
+});
+
+it("groups ER tables into named lanes without changing relationships", async () => {
+  const s = await spec([
+    "erDiagram",
+    "  USER ||--o{ ORDER : places",
+    '  %% @gx USER {"lane":"buyers"}',
+    '  %% @gx ORDER {"lane":"sales"}',
+    "  classDef core stroke:#abc",
+    "  class USER core",
+  ].join("\n"));
+  expect(s).toMatchObject({ initialDepth: 1 });
+  expect(s.lanes).toEqual([{ id: "buyers", label: "buyers" }, { id: "sales", label: "sales" }]);
+  expect(node(s, "USER")).toMatchObject({ shape: "table", color: "#abc", lane: "buyers" });
+  expect(node(s, "ORDER").lane).toBe("sales");
+  expect(s.edges).toHaveLength(1);
 });

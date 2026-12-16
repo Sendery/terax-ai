@@ -302,6 +302,7 @@ fn is_allowed_command(command: &str) -> bool {
             | "sketch.recording"
             | "graphx.convert"
             | "graphx.applyText"
+            | "graphx.patch"
             | "theme.list"
             | "theme.set"
             | "remote.status"
@@ -684,6 +685,7 @@ mod tests {
             "graphx.open",
             "graphx.read",
             "graphx.update",
+            "graphx.patch",
             "graphx.place",
         ] {
             let line = serde_json::json!({"version": 1, "id": "graph", "token": "tok", "command": command, "payload": {}});

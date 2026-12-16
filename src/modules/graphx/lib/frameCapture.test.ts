@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
   graphRenderReceipt,
+  renderedGraphRevision,
+  recordGraphRender,
   requestGraphCapture,
 } from "@/modules/graphx/lib/frameCapture";
 
@@ -137,4 +139,23 @@ it("rejects an unstyled default-size SVG even when it contains graph geometry", 
       height: 150,
     }),
   ).toBeNull();
+});
+
+it("reports bounded snapshot failures separately from layout readiness", async () => {
+  const f = fixture();
+  f.reply({ ...f.result, type: "terax:graphx:capture-error", reason: "styles" } as typeof f.result);
+  await expect(f.pending).rejects.toThrow(/style limit/);
+});
+
+it("only reports a live render and ignores cleanup of an older frame", () => {
+  const first = { token: "first", documentId: "doc", revision: 1 };
+  expect(renderedGraphRevision("doc")).toBeNull();
+  const retire = recordGraphRender(first);
+  expect(renderedGraphRevision("doc")).toBe(1);
+  const close = recordGraphRender({ ...first, token: "second", revision: 4 });
+  retire();
+  expect(renderedGraphRevision("doc")).toBe(4);
+  expect(renderedGraphRevision("other")).toBeNull();
+  close();
+  expect(renderedGraphRevision("doc")).toBeNull();
 });

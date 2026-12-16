@@ -267,6 +267,10 @@ export const MCP_GROUPS: readonly GroupSpec[] = [
         summary:
           "Add shapes, text, arrows, frames, images and GraphX components, restyle, move, connect, delete, group, frame and reorder a drawing's elements in one step; returns the ids created, updated and deleted.",
       },
+      patch_graphx: {
+        command: "graphx.patch",
+        summary: "Edit selected GraphX nodes by id with a revision-checked JSON patch.",
+      },
       update_graphx: {
         command: "graphx.update",
         summary: "Update the same GraphX document using its expected revision.",

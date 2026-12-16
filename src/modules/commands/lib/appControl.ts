@@ -2,6 +2,8 @@ import {
   type GraphOrigin,
   toGraphDocument,
 } from "@/modules/graphx/lib/converted";
+import { patchGraphSource } from "@/modules/graphx/lib/document";
+import { renderedGraphRevision } from "@/modules/graphx/lib/frameCapture";
 import { sharedGraphConverter } from "@/modules/graphx/lib/converter";
 import { chatHandlers } from "@/modules/remote/lib/companionHandlers";
 import { remoteNative } from "@/modules/remote/lib/native";
@@ -104,7 +106,7 @@ export type AppHost = {
     documentId: string,
     revision: number,
     source: string,
-    origin: GraphOrigin,
+    origin?: GraphOrigin,
   ) => GraphTab;
   readGraph: (graphId: string) => GraphTab;
 };
@@ -530,6 +532,20 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
       };
     },
 
+    "graphx.patch": ({ graphId, documentId, expectedRevision, patch }) => {
+      const current = host.readGraph(graphId);
+      if (current.documentId !== documentId || current.revision !== expectedRevision)
+        fail("GraphX revision or document changed. Read the current graph before patching.");
+      const source = patchGraphSource(current.source, patch);
+      const tab = host.updateGraph(graphId, documentId, expectedRevision, source);
+      return {
+        tabId: tab.id,
+        graphId,
+        revision: tab.revision,
+        renderedRevision: renderedGraphRevision(tab.documentId),
+      };
+    },
+
     "graphx.applyText": async ({
       graphId,
       documentId,
@@ -554,6 +570,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
         tabId: tab.id,
         graphId,
         revision: tab.revision,
+        renderedRevision: renderedGraphRevision(tab.documentId),
         nodes: result.nodes,
         edges: result.edges,
         warnings: result.warnings,

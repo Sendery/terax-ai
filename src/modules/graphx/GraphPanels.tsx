@@ -7,7 +7,6 @@ import {
   type GraphOrigin,
   type GraphOriginFormat,
   originFormatOf,
-  STARTER_TEXT,
   toGraphDocument,
 } from "@/modules/graphx/lib/converted";
 import { useGraphConverter } from "@/modules/graphx/lib/converter";
@@ -19,10 +18,11 @@ import {
   type GraphPlacement,
   parseGraphSource,
 } from "@/modules/graphx/lib/document";
+import { type GraphEdits, panelDraft, type SourceFormat, storedText } from "@/modules/graphx/lib/panelDraft";
 import { visibleGraph } from "@/modules/graphx/lib/presentation";
 import type { GraphTab, Tab } from "@/modules/tabs";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export type GraphPanelProps = {
   tabs: Tab[];
@@ -59,56 +59,95 @@ function GraphPanel({
   onSetView: GraphPanelProps["onSetView"];
 }) {
   const viewMode = resolveViewMode(tab);
-  const [draft, setDraft] = useState(tab.source);
-  // What the editor shows: the JSON itself, or the Mermaid or PlantUML it is converted from.
-  const [format, setFormat] = useState<"json" | GraphOriginFormat>(
-    tab.origin?.format ?? "json",
-  );
-  const [texts, setTexts] = useState<Record<GraphOriginFormat, string>>(() => ({
-    ...STARTER_TEXT,
-    ...(tab.origin && { [tab.origin.format]: tab.origin.text }),
-  }));
-  const text = format === "json" ? "" : texts[format];
-  const [conversion, setConversion] = useState<GraphConversion | null>(null);
+  const { revision } = tab;
+  const [selection, select] = useState<{ format: SourceFormat; revision: number }>();
+  const [edits, setEdits] = useState<GraphEdits>({});
+  const [recovery, setRecovery] = useState<GraphEdits>({});
+  const { format, draft, text, dirty, stale } = panelDraft(tab, selection, edits);
+  const [error, setError] = useState("");
+  if (stale.length) {
+    const current = { ...edits };
+    const previous = { ...recovery };
+    for (const key of stale) {
+      previous[key] = current[key];
+      delete current[key];
+    }
+    setEdits(current);
+    setRecovery(previous);
+    setError("");
+  }
+  const importGeneration = useRef(0);
+  const activeImport = useRef<{ revision: number; format: SourceFormat } | null>(null);
+  useLayoutEffect(() => {
+    const generation = { revision, format };
+    activeImport.current = generation;
+    return () => {
+      activeImport.current = null;
+    };
+  }, [revision, format]);
+  const readImport = async (file: File) => {
+    const owner = activeImport.current;
+    const generation = ++importGeneration.current;
+    const current = () => owner === activeImport.current && generation === importGeneration.current;
+    try {
+      const value = await file.text();
+      return current() ? value : null;
+    } catch {
+      if (current()) setError("Could not read file");
+      return null;
+    }
+  };
+  const edit = (key: SourceFormat, value: string) => {
+    importGeneration.current++;
+    setEdits((prev) => {
+      const next = { ...prev };
+      if (value === storedText(tab, key)) delete next[key];
+      else next[key] = { revision, value };
+      return next;
+    });
+  };
+  const title = tab.customTitle ?? tab.title;
+  const [converted, setConverted] = useState<{
+    revision: number;
+    format: GraphOriginFormat;
+    text: string;
+    title: string;
+    result: GraphConversion;
+  }>();
+  const conversion = converted?.revision === revision && converted.format === format &&
+    converted.text === text && converted.title === title ? converted.result : null;
   const converter = useGraphConverter();
   // biome-ignore lint/correctness/useExhaustiveDependencies: converter() is the same converter for the panel's lifetime.
   useEffect(() => {
     if (format === "json" || !visible) return;
     let live = true;
     const timer = setTimeout(() => {
-      void converter()
-        .convert(format, text, tab.customTitle ?? tab.title)
-        .then((result) => {
-          if (live) setConversion(toGraphDocument(result, tab.customTitle ?? tab.title));
+      void converter().convert(format, text, title).then((result) => {
+        if (live) setConverted({
+          revision, format, text, title, result: toGraphDocument(result, title),
         });
+      });
     }, 400);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [format, text, visible, tab.customTitle, tab.title]);
-  const previewSource =
-    format === "json" ? draft : conversion?.ok ? conversion.source : null;
-  const [preview, setPreview] = useState({
-    source: tab.source, documentId: tab.documentId, revision: tab.revision,
-  });
+  }, [format, text, visible, title, revision]);
+
+  const previewSource = format === "json" ? draft : conversion?.ok ? conversion.source : null;
+  const [preview, setPreview] = useState<{
+    revision: number; format: SourceFormat; source: string;
+  }>();
   useEffect(() => {
-    if (!visible || viewMode === "raw" || previewSource === null) return;
-    const timer = setTimeout(() => setPreview({
-      source: previewSource, documentId: tab.documentId, revision: tab.revision,
-    }), 300);
-    return () => clearTimeout(timer);
-  }, [previewSource, visible, viewMode, tab.documentId, tab.revision]);
-  const [baseRevision, setBaseRevision] = useState(tab.revision);
-  const sourceBase = useRef(tab.source);
-  useEffect(() => {
-    if (draft === sourceBase.current) {
-      setDraft(tab.source);
-      setBaseRevision(tab.revision);
+    if (!dirty || conversion?.ok === false) {
+      setPreview(undefined);
+      return;
     }
-    sourceBase.current = tab.source;
-  }, [tab.source, tab.revision, draft]);
-  const [error, setError] = useState("");
+    if (!visible || viewMode === "raw" || previewSource === null) return;
+    const timer = setTimeout(() => setPreview({ revision, format, source: previewSource }), 300);
+    return () => clearTimeout(timer);
+  }, [dirty, visible, viewMode, previewSource, revision, format, conversion?.ok]);
+  const showingDraft = dirty && preview?.revision === revision && preview.format === format;
   const [drag, setDrag] = useState<GraphTab["panel"]>();
   const container = useRef<HTMLElement>(null);
   const cancelDrag = useRef<(() => void) | null>(null);
@@ -117,8 +156,7 @@ function GraphPanel({
   const panel = drag ?? tab.panel ?? { x: 40, y: 40, width: 560, height: 440 };
   const floating = !full && tab.placement === "floating";
   const reload = () => {
-    setDraft(tab.source);
-    setBaseRevision(tab.revision);
+    edit("json", tab.source);
     setError("");
   };
   const move = (
@@ -210,10 +248,8 @@ function GraphPanel({
   const applyText = () => {
     if (format === "json" || !conversion?.ok) return;
     try {
-      const next = onUpdate(tab.graphId, tab.documentId, baseRevision, conversion.source, { format, text });
-      setBaseRevision(next.revision);
-      setDraft(conversion.source);
-      sourceBase.current = conversion.source;
+      onUpdate(tab.graphId, tab.documentId, revision, conversion.source, { format, text });
+      edit(format, storedText(tab, format));
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Update failed");
@@ -229,8 +265,7 @@ function GraphPanel({
           aria-selected={format === item}
           className={`rounded px-2 py-1 ${format === item ? "bg-accent font-medium" : "hover:bg-accent"}`}
           onClick={() => {
-            setFormat(item);
-            setConversion(null);
+            select({ format: item, revision });
           }}
         >
           {item === "json" ? "JSON" : item === "mermaid" ? "Mermaid" : "PlantUML"}
@@ -246,7 +281,7 @@ function GraphPanel({
       <GraphTextEditor
         format={format}
         text={text}
-        onChange={(next) => setTexts((curr) => ({ ...curr, [format]: next }))}
+        onChange={(next) => edit(format, next)}
       />
       <div className="mt-1 max-h-24 shrink-0 overflow-y-auto text-xs" role="status">
         {!conversion ? (
@@ -293,11 +328,11 @@ function GraphPanel({
                 setError("Mermaid and PlantUML sources are limited to 48 KiB");
                 return;
               }
-              const next = await file.text();
+              const next = await readImport(file);
+              if (next === null) return;
               const kind = originFormatOf(file.name) ?? (/^\s*@start/m.test(next) ? "plantuml" : format);
-              setTexts((curr) => ({ ...curr, [kind]: next }));
-              setFormat(kind);
-              setConversion(null);
+              edit(kind, next);
+              select({ format: kind, revision });
               setError("");
             }}
           />
@@ -312,20 +347,20 @@ function GraphPanel({
 
     <div className="flex h-full min-h-0 flex-col p-2">
       {formatBar}
-      <GraphJsonEditor source={draft} onChange={setDraft} />
+      <GraphJsonEditor source={draft} onChange={(next) => edit("json", next)} />
       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
         <button
           type="button"
           className="rounded bg-primary px-2 py-1 text-primary-foreground"
           onClick={() => {
             try {
-              const next = onUpdate(
+              onUpdate(
                 tab.graphId,
                 tab.documentId,
-                baseRevision,
+                revision,
                 draft,
               );
-              setBaseRevision(next.revision);
+              edit("json", tab.source);
               setError("");
             } catch (e) {
               setError(e instanceof Error ? e.message : "Update failed");
@@ -356,9 +391,10 @@ function GraphPanel({
                 return;
               }
               try {
-                const source = await file.text();
+                const source = await readImport(file);
+                if (source === null) return;
                 parseGraphSource(source);
-                setDraft(source);
+                edit("json", source);
                 setError("");
               } catch (err) {
                 setError(
@@ -412,7 +448,7 @@ function GraphPanel({
           <option value="right">Dock right</option>
           <option value="floating">Float</option>
         </select>
-        {(format === "json" ? draft !== tab.source : text !== tab.origin?.text) && <span role="status" className="text-[11px] text-muted-foreground">Unsaved preview</span>}
+        {dirty && <span role="status" className="text-[11px] text-muted-foreground">Unsaved preview</span>}
         <ViewModeToggle mode={viewMode} onChange={(mode) => onSetView(tab.id, mode)} />
         <button
           type="button"
@@ -432,7 +468,28 @@ function GraphPanel({
           {error}
         </p>
       )}
-      <RenderableLayout mode={viewMode} raw={raw} rendered={visible && <GraphSourcePreview source={preview.source} document={preview} />} />
+      {formats.map((key) => {
+        const saved = recovery[key];
+        if (!saved) return null;
+        return (
+          <div key={key} role="status" className="flex items-center gap-2 px-3 py-1 text-xs">
+            Unsaved {key} draft from revision {saved.revision}
+            <button type="button" className="underline" onClick={() =>
+              void writeText(saved.value).catch(() => setError("Could not copy draft"))
+            }>Copy draft</button>
+            <button type="button" className="underline" onClick={() =>
+              setRecovery((prev) => ({ ...prev, [key]: undefined }))
+            }>Discard draft</button>
+          </div>
+        );
+      })}
+      <RenderableLayout
+        mode={viewMode}
+        raw={raw}
+        rendered={visible && (showingDraft
+          ? <GraphSourcePreview source={preview.source} />
+          : <GraphSourcePreview source={tab.source} document={tab} />)}
+      />
       {!full && (
         <button
           type="button"
@@ -499,7 +556,7 @@ export function GraphPanels({
         .filter((t): t is GraphTab => t.kind === "graphx")
         .map((tab) => (
           <GraphPanel
-            key={tab.id}
+            key={tab.documentId}
             tab={tab}
             visible={current?.id === tab.id}
             full={activeTab?.kind === "graphx"}

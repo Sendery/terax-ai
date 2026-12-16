@@ -8,6 +8,20 @@ export type GraphFrameOwner = {
   documentId: string;
   revision: number;
 };
+const renderedFrames = new Map<string, GraphFrameOwner>();
+
+export function recordGraphRender(owner: GraphFrameOwner) {
+  renderedFrames.set(owner.documentId, owner);
+  return () => {
+    if (renderedFrames.get(owner.documentId) === owner)
+      renderedFrames.delete(owner.documentId);
+  };
+}
+
+export function renderedGraphRevision(documentId: string): number | null {
+  return renderedFrames.get(documentId)?.revision ?? null;
+}
+
 export type GraphRenderReceipt = {
   styled: true;
   nodes: number;
@@ -30,6 +44,17 @@ export function graphRenderReceipt(value: unknown): GraphRenderReceipt | null {
   if (!(item.width as number) || !(item.height as number)) return null;
   return item as GraphRenderReceipt;
 }
+
+const captureErrors = new Map([
+  ["layout", "Wait for layout to finish and retry."],
+  ["busy", "Another capture is in progress."],
+  ["size", "Frame dimensions exceed the capture limit."],
+  ["nodes", "Graph exceeds the element limit."],
+  ["styles", "Graph exceeds the style limit."],
+  ["markup", "Graph exceeds the markup limit."],
+  ["bytes", "PNG exceeds the size limit."],
+  ["retired", "Frame changed during capture."],
+]);
 
 export function requestGraphCapture(
   frame: HTMLIFrameElement,
@@ -74,9 +99,12 @@ export function requestGraphCapture(
       cleanup();
       try {
         assertCaptureCurrent(scope);
+        if (data.type === "terax:graphx:capture-error") {
+          const reason = captureErrors.get(data.reason) ?? "Could not rasterize the graph.";
+          throw new Error(`Graph capture is unavailable. ${reason}`);
+        }
         if (
           frame.contentWindow !== target ||
-          data.type === "terax:graphx:capture-error" ||
           data.width !== width ||
           data.height !== height ||
           !graphRenderReceipt(data.receipt) ||
@@ -85,7 +113,7 @@ export function requestGraphCapture(
           !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(data.png)
         )
           throw new Error(
-            "Graph capture is unavailable. Wait for layout to finish and retry.",
+            "Graph capture is unavailable. Frame size or snapshot is invalid.",
           );
         resolve(data.png);
       } catch (error) {

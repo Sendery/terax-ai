@@ -1037,7 +1037,7 @@ A catalog update is complete when each candidate is promoted, merged, deferred w
 - **Trigger:** a sandboxed frame is visible over a native canvas during in-app capture.
 - **Failure mode:** cloning the parent DOM produces blank frame pixels; compositing the native canvas afterward can also erase the parent toolbar. Accessibility may expose a rendered SVG as one image rather than individual nodes.
 - **Prevention:** use a fixed bounded snapshot protocol in the trusted frame, with actual frame identity, session token, document incarnation/revision and request id. Keep capture scope/privacy checks through persistence, refuse unavailable pixels, and include parent panels plus their frame snapshots in foreground restoration.
-- **Verification:** test cancellation, retirement, privacy and stale replies; use actual system WebKit PNGs and the real compositor to check graph/panel/menu ordering above synthetic native pixels. Use actual SVG geometry receipts and captured pixels, not missing descendant accessibility labels, as render evidence.
+- **Verification:** test cancellation, retirement, privacy and stale replies; include a many-node SVG because copying every computed layout property per path can exceed the style budget. Use actual system WebKit PNGs and the real compositor to check graph/panel/menu ordering above synthetic native pixels. Use actual SVG geometry receipts and captured pixels, not missing descendant accessibility labels, as render evidence.
 
 ### CLI runners must preserve selected agent instructions
 
@@ -1072,7 +1072,7 @@ A catalog update is complete when each candidate is promoted, merged, deferred w
 
 - **Trigger:** adding Raw / Rendered / Side by side views to a file or revisioned document.
 - **Failure mode:** changing tab kinds/remounting the editor loses drafts and selection; rereading disk previews stale text. Debouncing source while taking current metadata can label old graph pixels with a new revision.
-- **Prevention:** keep a single file buffer and stable editor location, conditionally mount only renderers, and debounce source plus document identity together. Keep dirty metadata, rename targets and location-reveal behavior aligned for legacy tab kinds. Scope resizable panel IDs with useId: the library exposes them as DOM IDs, so repeated generic IDs break multi-document accessibility. Guard asynchronous save/reload completion by document generation and edit revision.
+- **Prevention:** keep a single file buffer and stable editor location, conditionally mount only renderers, and scope pending conversions, format selection and drafts to their base revision. Render saved JSON directly on replacement and keep unsaved previews off the saved receipt identity. Keep dirty metadata, rename targets and location-reveal behavior aligned for legacy tab kinds. Scope resizable panel IDs with useId: the library exposes them as DOM IDs, so repeated generic IDs break multi-document accessibility. Guard asynchronous save/reload completion by document generation and edit revision.
 - **Verification:** mode and persistence round-trips, dirty Markdown reopen/rename, save/edit and reload/edit/path races, raw renderer-unmount tests and existing revision/capture invariants. Real selection, resize and WebKit appearance remain separate acceptance.
 
 ### Static HTML isolation also needs navigation removal and bounded parsing

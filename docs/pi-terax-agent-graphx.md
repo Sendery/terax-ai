@@ -96,10 +96,11 @@ Call `app.commands` first for the running version's exact schemas.
 | `graphx.open` | `source` JSON text; optional stable `graphId` | Creates a graph or focuses the existing id without replacing its data; returns tabId, graphId, documentId, revision, placement and created |
 | `graphx.read` | `graphId` | Explicit source read with documentId, revision and placement |
 | `graphx.update` | `graphId`, `documentId`, `expectedRevision`, `source` | Replaces only the same document incarnation at the expected revision; returns the next revision |
+| `graphx.patch` | `graphId`, `documentId`, `expectedRevision`, `patch` | Updates existing nodes by id, optionally adding lanes in the same revision. See [patch examples](pi-terax.md). |
 | `graphx.place` | `graphId`, `placement` | tab, left, right or floating; preserves document identity |
 
 For Pi, use `terax_call` with these command ids. For MCP, use `terax_open_view` actions
-`open_graphx`, `update_graphx`, `place_graphx`; explicit reads use
+`open_graphx`, `patch_graphx`, `update_graphx`, `place_graphx`; explicit reads use
 `terax_inspect` action `read_graphx`. The built-in manager uses
 `terax_app_command` with the same command ids.
 
@@ -249,6 +250,13 @@ and visible SVG geometry are valid. The receipt follows the visible graph or
 flow SVG. Default unstyled 300-by-150 SVGs cannot claim successful readiness. Individual node labels need not
 appear as separate accessibility objects: the GraphX SVG has an image role.
 The receipt confirms geometry, while PNG inspection confirms visible content.
+
+For a particular saved revision, show the graph in Rendered or Side by side and
+compare `renderedRevision` with `revision` in `read_graphx`. The update response
+reports the frame at the moment of the write, which can still be the previous
+revision. A null value means no saved frame has confirmed layout. Once the two
+numbers match, capture the pane. Run `node scripts/check-graphx-capture.mjs --revisions`
+for the four-revision WebKit regression with 17 tables, 19 edges and six lanes.
 
 On macOS, run `node scripts/check-graphx-capture.mjs` from the repository root
 with existing project dependencies and Swift SDK. It bundles only the rasterizer
