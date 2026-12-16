@@ -76,7 +76,10 @@
       entity.lane = lane;
       lanes.set(lane, { id: lane, label: lane });
     }
-    if (lanes.size) spec.lanes = [...lanes.values()];
+    if (lanes.size) {
+      spec.lanes = [...lanes.values()];
+      if (spec.initialDepth === 0) spec.initialDepth = 1;
+    }
     for (const node of nodes) {
       const group = assigned.get(node.id) ?? "default";
       Object.assign(node, classes.get(group), inline.get(node.id));

@@ -392,11 +392,13 @@ export function patchGraphSource(source: string, patch: string): string {
   const graph = JSON.parse(source) as GraphSpec;
   const nodes = new Map(graph.nodes.map((item) => [item.id, item]));
   const lanes = new Set(graph.lanes?.map((item) => item.id));
+  const flat = !lanes.size && graph.initialDepth === 0 && !graph.nodes.some((item) => item.parent);
   for (const lane of parsed.data.lanes ?? []) {
     if (nodes.has(lane.id) || lanes.has(lane.id))
       throw new Error(`Duplicate GraphX lane id: ${lane.id}`);
     lanes.add(lane.id);
-    (graph.lanes ??= []).push(lane);
+    graph.lanes ??= [];
+    graph.lanes.push(lane);
   }
   const changed = new Set<string>();
   for (const { id, ...fields } of parsed.data.nodes) {
@@ -409,6 +411,7 @@ export function patchGraphSource(source: string, patch: string): string {
       else Object.assign(target, { [key]: value });
     }
   }
+  if (flat && lanes.size) graph.initialDepth = 1;
   const pretty = JSON.stringify(graph, null, 2);
   const next = new TextEncoder().encode(pretty).length <= MAX_GRAPH_BYTES
     ? pretty : JSON.stringify(graph);
