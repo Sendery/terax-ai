@@ -268,6 +268,8 @@ let app=NSApplication.shared
 app.setActivationPolicy(.prohibited)
 let handler=Handler()
 let config=WKWebViewConfiguration()
+// The fixture is never shown. Keep its debounce timers running while offscreen.
+if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .none }
 config.websiteDataStore = .nonPersistent()
 config.setURLSchemeHandler(handler,forURLScheme:"tauri")
 config.userContentController.add(handler,name:"diagnostic")
