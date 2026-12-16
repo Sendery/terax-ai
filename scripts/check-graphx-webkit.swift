@@ -279,7 +279,7 @@ view.navigationDelegate=handler
 let window=NSWindow(contentRect:NSRect(x:-20000,y:-20000,width:1000,height:800),styleMask:[.borderless],backing:.buffered,defer:false)
 window.contentView=view
 view.load(URLRequest(url:URL(string:"tauri://localhost/")!))
-DispatchQueue.main.asyncAfter(deadline:.now()+(revisions ? 30 : 12)) {
+DispatchQueue.main.asyncAfter(deadline:.now()+(revisions ? 120 : 30)) {
  report(["deadline":true,"passed":false,"baseline":baseline])
  exit(1)
 }

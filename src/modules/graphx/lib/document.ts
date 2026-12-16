@@ -32,6 +32,7 @@ const arrow = z.enum([
   "zero-many",
   "line",
 ]);
+const metric = z.number().finite().min(-1e9).max(1e9);
 const node = z.strictObject({
   id,
   label,
@@ -45,8 +46,25 @@ const node = z.strictObject({
   color: color.optional(),
   fill: color.optional(),
   textColor: color.optional(),
+  icon: id.optional(),
+  iconSize: z.number().int().min(12).max(120).optional(),
+  iconColor: color.optional(),
+  iconEffect: z
+    .enum(["none", "orbit", "spark", "pulse", "sonar", "comet", "prism", "signal"])
+    .optional(),
+  finish: z
+    .enum(["flat", "3d", "sunken", "handwritten", "wireframe", "glass", "circuit"])
+    .optional(),
   shape: z
     .enum([
+      "chevron",
+      "envelope",
+      "callout",
+      "quote",
+      "emblem",
+      "dial",
+      "bullet",
+      "diverging",
       "rect",
       "rounded",
       "terminal",
@@ -125,7 +143,16 @@ const node = z.strictObject({
     })
     .optional(),
   score: z.number().finite().min(-1000).max(1000).optional(),
-  value: z.union([label, z.number().finite().min(-1e9).max(1e9)]).optional(),
+  value: z.union([label, metric]).optional(),
+  min: metric.optional(),
+  max: metric.optional(),
+  target: metric.optional(),
+  unit: label.optional(),
+  decimals: z.number().int().min(0).max(6).optional(),
+  parts: z
+    .array(z.strictObject({ label, value: metric, color: color.optional() }))
+    .max(40)
+    .optional(),
   badge: label.optional(),
   avatar: label.optional(),
   head: label.optional(),
