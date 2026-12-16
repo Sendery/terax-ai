@@ -138,3 +138,9 @@ it("rejects an unstyled default-size SVG even when it contains graph geometry", 
     }),
   ).toBeNull();
 });
+
+it("reports bounded snapshot failures separately from layout readiness", async () => {
+  const f = fixture();
+  f.reply({ ...f.result, type: "terax:graphx:capture-error", reason: "styles" });
+  await expect(f.pending).rejects.toThrow(/style limit/);
+});
