@@ -96,10 +96,11 @@ Call `app.commands` first for the running version's exact schemas.
 | `graphx.open` | `source` JSON text; optional stable `graphId` | Creates a graph or focuses the existing id without replacing its data; returns tabId, graphId, documentId, revision, placement and created |
 | `graphx.read` | `graphId` | Explicit source read with documentId, revision and placement |
 | `graphx.update` | `graphId`, `documentId`, `expectedRevision`, `source` | Replaces only the same document incarnation at the expected revision; returns the next revision |
+| `graphx.patch` | `graphId`, `documentId`, `expectedRevision`, `patch` | Updates existing nodes by id, optionally adding lanes in the same revision. See [patch examples](pi-terax.md). |
 | `graphx.place` | `graphId`, `placement` | tab, left, right or floating; preserves document identity |
 
 For Pi, use `terax_call` with these command ids. For MCP, use `terax_open_view` actions
-`open_graphx`, `update_graphx`, `place_graphx`; explicit reads use
+`open_graphx`, `patch_graphx`, `update_graphx`, `place_graphx`; explicit reads use
 `terax_inspect` action `read_graphx`. The built-in manager uses
 `terax_app_command` with the same command ids.
 

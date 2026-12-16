@@ -102,7 +102,7 @@ offers validated custom action data from workspace `.terax/pi-terax-commands.jso
 approval policy. See `docs/pi-terax-agent-graphx.md` for the user workflow and starter config.
 
 `modules/graphx/` owns bounded JSON validation, persistent `graphx` tabs, revision/incarnation
-checks and movable in-window panels. `graphx.open/read/update/place` share the registry,
+checks and movable in-window panels. `graphx.open/read/update/patch/place` share the registry,
 Pi allowlists and generated MCP surface. A dock reserves terminal workspace width; hidden
 graphs mount no engine. Each visible document revision runs the pinned offline GraphX/ELK
 bundle in an opaque sandbox iframe with a restrictive CSP; graph JSON cannot supply HTML,

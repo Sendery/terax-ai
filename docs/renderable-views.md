@@ -35,6 +35,8 @@ The GraphX panel's editor has three sources: **JSON**, **Mermaid** and **PlantUM
 
 When an agent replaces the graph, the panel follows the new revision. A text update selects the new Mermaid or PlantUML source. A JSON replacement selects JSON. The canvas draws the saved JSON directly. The most recent displaced draft of each format stays available through **Copy draft** or **Discard draft** until the tab closes.
 
+Mermaid flowcharts keep `subgraph` groups. To group ER tables into lanes, add a separate comment per table such as `%% @gx USER {"lane":"buyers"}`. Use strict JSON for the annotation and a lane id distinct from the entity ids, starting with a letter and containing up to 64 letters, digits, underscores or hyphens. Tables with the same lane id share a group.
+
 In Mermaid `erDiagram`, use `classDef core fill:#eee,stroke:#127abc,color:#111` and `class USER,ORDER core` to style tables. A direct `style ORDER stroke:#abc` overrides the class stroke. Terax maps three- or six-digit hex values for fill, stroke and text to `fill`, `color` and `textColor`. Other CSS declarations are ignored. GraphX uses `color` for the table border and header tint. An explicit `fill` overrides the tint.
 
 The **?** button lists what GraphX reads beyond plain Mermaid: `id@{ ... }` keys in flowcharts and block diagrams, `%% @gx` lines for every diagram type (data, blocks, KPIs, effects, owners, tours), edge keys, and what the PlantUML converter keeps and ignores.

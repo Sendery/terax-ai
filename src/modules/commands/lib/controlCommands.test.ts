@@ -67,6 +67,18 @@ function handlers(): ControlHandlers {
 }
 
 describe("control command validation", () => {
+  it("requires a revision and a bounded JSON string for graphx.patch", () => {
+    const payload = {
+      graphId: "orders",
+      documentId: "00000000-0000-4000-8000-000000000001",
+      expectedRevision: 4,
+      patch: '{"nodes":[{"id":"A","color":"#08c"}]}',
+    };
+    expect(validateControlPayload("graphx.patch", payload)).toEqual({ ok: true, value: payload });
+    for (const change of [{ expectedRevision: 0 }, { patch: {} }, { patch: "a".repeat(49153) }])
+      expect(validateControlPayload("graphx.patch", { ...payload, ...change }).ok).toBe(false);
+  });
+
   it("accepts a well-formed payload and keeps only declared fields", () => {
     expect(validateControlPayload("terminal.read", { leafId: 4, lines: 50 })).toEqual({
       ok: true,
