@@ -128,9 +128,20 @@
     }
   };
   const cancelCapture = () => { capture?.cancel(); capture = null; };
+  // Geometry is already on the SVG elements. Inlining all WebKit layout
+  // properties per path exhausts the snapshot budget on ordinary ER diagrams.
+  const svgPaint = [
+    "display", "visibility", "opacity", "overflow", "color", "fill", "fill-opacity", "fill-rule",
+    "stroke", "stroke-opacity", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+    "stroke-dasharray", "stroke-dashoffset", "paint-order", "vector-effect", "shape-rendering",
+    "font-family", "font-size", "font-weight", "font-style", "font-variant", "letter-spacing",
+    "text-anchor", "text-decoration", "text-rendering", "dominant-baseline", "alignment-baseline",
+    "white-space", "transform", "transform-origin", "transform-box", "clip-path", "clip-rule",
+    "filter", "mask", "marker-start", "marker-mid", "marker-end", "stop-color", "stop-opacity",
+  ];
   async function snapshot(requestId) {
     if (!rendered || capture || typeof requestId !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(requestId)) {
-      reply("terax:graphx:capture-error", { requestId }); return;
+      reply("terax:graphx:capture-error", { requestId, reason: rendered ? "busy" : "layout" }); return;
     }
     const own = generation, width = innerWidth, height = innerHeight;
     let image = null, canvas = null, stopped = false;
@@ -145,9 +156,12 @@
       for (let i = 0; i < sources.length; i++) {
         const source = sources[i], target = clones[i], style = getComputedStyle(source);
         let css = "";
-        for (const property of style) {
-          if (property === "cursor" || property === "pointer-events") continue;
-          css += property + ":" + style.getPropertyValue(property) + ";";
+        const properties = source instanceof SVGElement && source.ownerSVGElement ? svgPaint : style;
+        for (let j = 0; j < properties.length; j++) {
+          const property = properties[j];
+          if (property === "cursor" || property === "pointer-events" || property.startsWith("--")) continue;
+          const value = style.getPropertyValue(property);
+          if (value) css += property + ":" + value + ";";
         }
         styleBytes += css.length;
         if (styleBytes > 6 * 1024 * 1024) throw Error("styles");
@@ -173,8 +187,10 @@
       const png = canvas.toDataURL("image/png");
       if (png.length > 12 * 1024 * 1024) throw Error("bytes");
       reply("terax:graphx:captured", { requestId, png, width, height, receipt: receipt() });
-    } catch {
-      if (!stopped && generation === own) reply("terax:graphx:capture-error", { requestId });
+    } catch (error) {
+      const known = ["size", "nodes", "styles", "markup", "image", "retired", "canvas", "bytes"];
+      const reason = known.includes(error?.message) ? error.message : "snapshot";
+      if (!stopped && generation === own) reply("terax:graphx:capture-error", { requestId, reason });
     } finally {
       if (image) { image.onload = null; image.onerror = null; image.src = ""; }
       if (canvas) canvas.width = canvas.height = 0;
