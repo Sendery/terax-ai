@@ -126,8 +126,10 @@ pans with a finger, zooms with two, a double tap or the header's buttons, and
 fits the screen at first; a GraphX tab, converted from Mermaid or PlantUML or
 not, in the desktop's own GraphX frame (`/graphx/index.html`, sandboxed
 without same-origin), which pans and zooms it itself. The view asks every 3
-seconds whether the tab changed and redraws only then; a tab closed on the
-desktop says so. Nothing is edited from the phone: the drawing is edited on
+seconds whether the tab changed and redraws when the GraphX document ID
+or revision changes. It shows saved JSON. Local draft recovery and the
+desktop render acknowledgement belong to the editing window. A tab closed
+on the desktop says so. Nothing is edited from the phone: the drawing is edited on
 the desktop and its window, detached or not. A drawing opened from New tab
 shows here at once, empty until something is drawn on the desktop.
 

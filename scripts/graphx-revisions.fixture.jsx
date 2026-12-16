@@ -3,6 +3,7 @@ import { GraphPanels } from "@/modules/graphx/GraphPanels";
 import { findGraph, replaceGraph } from "@/modules/graphx/lib/document";
 import { toGraphDocument } from "@/modules/graphx/lib/converted";
 import { sharedGraphConverter } from "@/modules/graphx/lib/converter";
+import { renderedGraphRevision } from "@/modules/graphx/lib/frameCapture";
 import { prepareFrameCapture } from "@/modules/capture/lib/frameCapture";
 
 const report = (message) => window.webkit.messageHandlers.diagnostic.postMessage(message);
@@ -26,6 +27,7 @@ async function show(source, origin, nodes) {
   const receipt = "GraphX rendered revision " + tab.revision + ": ";
   for (let i = 0; i < 50 && !document.body.textContent.includes(receipt); i++) await wait(40);
   check(document.body.textContent.includes(receipt + nodes + " nodes"), receipt + nodes);
+  check(renderedGraphRevision(documentId) === tab.revision, "acknowledged " + tab.revision);
   const editor = document.querySelector(".cm-content");
   check(editor?.textContent.includes(origin ? "owns" + nodes : "lane0"), "editor " + tab.revision);
 }

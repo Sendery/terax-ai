@@ -34,6 +34,39 @@
     return { styled, nodes: host.querySelectorAll(".gx-node").length, paths: host.querySelectorAll("svg path").length,
       width: Math.round(rect.width), height: Math.round(rect.height) };
   };
+  // The bundled ER converter skips style, class and classDef. Keep only the
+  // three GraphX color fields, never Mermaid CSS, selectors or URLs.
+  const applyErColors = (source, nodes) => {
+    const lines = source.replace(/^\s*---\r?\n[\s\S]*?\n---[ \t]*(?:\r?\n|$)/, "")
+      .split(/\r?\n/).map(line => line.split("%%", 1)[0].trim()).filter(Boolean);
+    if (!/^erDiagram\b/.test(lines[0])) return;
+    const colors = declarations => {
+      const result = {};
+      for (const part of declarations.split(/[,;]/)) {
+        const match = /^(fill|stroke|color)\s*:\s*(#[\da-f]{3}(?:[\da-f]{3})?)$/i.exec(part.trim());
+        if (!match) continue;
+        const key = match[1].toLowerCase();
+        result[key === "stroke" ? "color" : key === "color" ? "textColor" : "fill"] = match[2];
+      }
+      return result;
+    };
+    const classes = new Map(), assigned = new Map(), inline = new Map();
+    for (const line of lines) {
+      const rule = /^(classDef|class|style)\s+([\w$,-]+)\s+(.+)$/.exec(line);
+      if (!rule) continue;
+      const [, kind, ids, value] = rule;
+      const paint = kind === "class" ? null : colors(value);
+      for (const id of ids.split(",")) {
+        if (kind === "classDef") classes.set(id, paint);
+        else if (kind === "class") assigned.set(id, value.replace(/;$/, "").trim());
+        else inline.set(id, { ...inline.get(id), ...paint });
+      }
+    }
+    for (const node of nodes) {
+      const group = assigned.get(node.id) ?? "default";
+      Object.assign(node, classes.get(group), inline.get(node.id));
+    }
+  };
   // Mermaid source is converted here, inside the sandbox, by the bundled GraphX converter.
   // Node links (Mermaid click/link URLs) and generated member HTML are dropped: graph
   // content never supplies external links or markup. Class and ER members stay as rows.
@@ -42,6 +75,7 @@
     if (typeof source !== "string" || !source.trim() || source.length > MAX_MERMAID_CHARS) throw Error("mermaid");
     const result = GraphX.fromMermaid(source, { lang: "en" });
     const spec = result.spec;
+    applyErColors(source, spec.nodes);
     for (const node of spec.nodes) { delete node.links; delete node.details_html; }
     if (typeof title === "string" && title.trim() && spec.title === "Diagram") spec.title = title.slice(0, 80);
     const warnings = (Array.isArray(result.warnings) ? result.warnings : []).slice(0, 20).map(item => String(item).slice(0, 200));

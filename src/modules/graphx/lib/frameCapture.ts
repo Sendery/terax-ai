@@ -8,6 +8,20 @@ export type GraphFrameOwner = {
   documentId: string;
   revision: number;
 };
+const renderedFrames = new Map<string, GraphFrameOwner>();
+
+export function recordGraphRender(owner: GraphFrameOwner) {
+  renderedFrames.set(owner.documentId, owner);
+  return () => {
+    if (renderedFrames.get(owner.documentId) === owner)
+      renderedFrames.delete(owner.documentId);
+  };
+}
+
+export function renderedGraphRevision(documentId: string): number | null {
+  return renderedFrames.get(documentId)?.revision ?? null;
+}
+
 export type GraphRenderReceipt = {
   styled: true;
   nodes: number;

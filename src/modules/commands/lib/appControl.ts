@@ -2,6 +2,7 @@ import {
   type GraphOrigin,
   toGraphDocument,
 } from "@/modules/graphx/lib/converted";
+import { renderedGraphRevision } from "@/modules/graphx/lib/frameCapture";
 import { sharedGraphConverter } from "@/modules/graphx/lib/converter";
 import { chatHandlers } from "@/modules/remote/lib/companionHandlers";
 import { remoteNative } from "@/modules/remote/lib/native";
@@ -554,6 +555,7 @@ export function createAppCommands(host: AppHost): AppCommandHandlers {
         tabId: tab.id,
         graphId,
         revision: tab.revision,
+        renderedRevision: renderedGraphRevision(tab.documentId),
         nodes: result.nodes,
         edges: result.edges,
         warnings: result.warnings,

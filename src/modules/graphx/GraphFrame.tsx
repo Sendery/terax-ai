@@ -1,6 +1,7 @@
 import { registerFrameCaptureProvider } from "@/modules/capture/lib/frameCapture";
 import {
   graphRenderReceipt,
+  recordGraphRender,
   requestGraphCapture,
 } from "@/modules/graphx/lib/frameCapture";
 import { parseGraphSource } from "@/modules/graphx/lib/document";
@@ -51,6 +52,7 @@ function GraphFrameSession({
     mermaidCallbacks.current = { onMermaidError, onMermaidWarnings };
   }, [onMermaidError, onMermaidWarnings]);
   useEffect(() => {
+    let retire: (() => void) | undefined;
     const timeout = window.setTimeout(() => {
       const message = "GraphX is taking longer than expected.";
       setState(message);
@@ -72,6 +74,7 @@ function GraphFrameSession({
         const geometry = graphRenderReceipt(event.data.receipt);
         if (!geometry) return;
         window.clearTimeout(timeout);
+        retire = recordGraphRender({ token, documentId: tab.documentId, revision: tab.revision });
         setState("");
         setReceipt(
           `GraphX rendered revision ${tab.revision}: ${geometry.nodes} nodes, ${geometry.paths} paths, ${geometry.width} by ${geometry.height} pixels.`,
@@ -108,6 +111,7 @@ function GraphFrameSession({
     );
     return () => {
       window.clearTimeout(timeout);
+      retire?.();
       window.removeEventListener("message", receive);
     };
   }, [token, tab.revision, tab.documentId, mermaid]);

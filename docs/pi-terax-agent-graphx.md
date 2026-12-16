@@ -250,6 +250,13 @@ flow SVG. Default unstyled 300-by-150 SVGs cannot claim successful readiness. In
 appear as separate accessibility objects: the GraphX SVG has an image role.
 The receipt confirms geometry, while PNG inspection confirms visible content.
 
+For a particular saved revision, show the graph in Rendered or Side by side and
+compare `renderedRevision` with `revision` in `read_graphx`. The update response
+reports the frame at the moment of the write, which can still be the previous
+revision. A null value means no saved frame has confirmed layout. Once the two
+numbers match, capture the pane. Run `node scripts/check-graphx-capture.mjs --revisions`
+for the four-revision WebKit regression with 17 tables, 19 edges and six lanes.
+
 On macOS, run `node scripts/check-graphx-capture.mjs` from the repository root
 with existing project dependencies and Swift SDK. It bundles only the rasterizer
 test fixture, then runs an owned, unshown system WKWebView. The fixture checks
