@@ -22,7 +22,7 @@ import { type GraphEdits, panelDraft, type SourceFormat, storedText } from "@/mo
 import { visibleGraph } from "@/modules/graphx/lib/presentation";
 import type { GraphTab, Tab } from "@/modules/tabs";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export type GraphPanelProps = {
   tabs: Tab[];
@@ -76,7 +76,29 @@ function GraphPanel({
     setRecovery(previous);
     setError("");
   }
+  const importGeneration = useRef(0);
+  const activeImport = useRef<{ revision: number; format: SourceFormat } | null>(null);
+  useLayoutEffect(() => {
+    const generation = { revision, format };
+    activeImport.current = generation;
+    return () => {
+      activeImport.current = null;
+    };
+  }, [revision, format]);
+  const readImport = async (file: File) => {
+    const owner = activeImport.current;
+    const generation = ++importGeneration.current;
+    const current = () => owner === activeImport.current && generation === importGeneration.current;
+    try {
+      const value = await file.text();
+      return current() ? value : null;
+    } catch {
+      if (current()) setError("Could not read file");
+      return null;
+    }
+  };
   const edit = (key: SourceFormat, value: string) => {
+    importGeneration.current++;
     setEdits((prev) => {
       const next = { ...prev };
       if (value === storedText(tab, key)) delete next[key];
@@ -117,10 +139,14 @@ function GraphPanel({
     revision: number; format: SourceFormat; source: string;
   }>();
   useEffect(() => {
-    if (!dirty || !visible || viewMode === "raw" || previewSource === null) return;
+    if (!dirty || conversion?.ok === false) {
+      setPreview(undefined);
+      return;
+    }
+    if (!visible || viewMode === "raw" || previewSource === null) return;
     const timer = setTimeout(() => setPreview({ revision, format, source: previewSource }), 300);
     return () => clearTimeout(timer);
-  }, [dirty, visible, viewMode, previewSource, revision, format]);
+  }, [dirty, visible, viewMode, previewSource, revision, format, conversion?.ok]);
   const showingDraft = dirty && preview?.revision === revision && preview.format === format;
   const [drag, setDrag] = useState<GraphTab["panel"]>();
   const container = useRef<HTMLElement>(null);
@@ -302,7 +328,8 @@ function GraphPanel({
                 setError("Mermaid and PlantUML sources are limited to 48 KiB");
                 return;
               }
-              const next = await file.text();
+              const next = await readImport(file);
+              if (next === null) return;
               const kind = originFormatOf(file.name) ?? (/^\s*@start/m.test(next) ? "plantuml" : format);
               edit(kind, next);
               select({ format: kind, revision });
@@ -364,7 +391,8 @@ function GraphPanel({
                 return;
               }
               try {
-                const source = await file.text();
+                const source = await readImport(file);
+                if (source === null) return;
                 parseGraphSource(source);
                 edit("json", source);
                 setError("");

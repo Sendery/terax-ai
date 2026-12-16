@@ -61,7 +61,23 @@ async function run() {
   const table = await inspected;
   check(table.tint && table.inside && table.lanes === 6, "table color and lane");
   const lease = await prepareFrameCapture(frame, { signal: new AbortController().signal, current: () => true });
-  check(lease.current() && lease.snapshot.length > 1000, "capture");
+  const image = new Image();
+  image.src = lease.snapshot;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d");
+  context.drawImage(image, 0, 0);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  let green = 0, orange = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const [r, g, b, a] = pixels.subarray(i, i + 4);
+    if (a < 128) continue;
+    if (g > r + 12 && g > b + 3) green++;
+    if (r > g + 12 && g > b + 3) orange++;
+  }
+  check(lease.current() && green > 50 && orange > 10, "capture includes colored tables");
   report({ kind: "snapshot", revision: 4, png: lease.snapshot });
   lease.dispose();
 }

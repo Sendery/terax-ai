@@ -151,8 +151,10 @@ let diagnostics = """
    const a=node?.querySelector('.gx-card')?.getBoundingClientRect();
    const b=lane?.querySelector('.gx-gbox')?.getBoundingClientRect();
    const inside=a&&b&&a.left>=b.left-1&&a.right<=b.right+1&&a.top>=b.top-1&&a.bottom<=b.bottom+1;
-   const tint=node&&getComputedStyle(node).getPropertyValue('--gx-c').trim()==='#cc4400'&&
-     getComputedStyle(node.querySelector('.gx-shhead')).fill!==getComputedStyle(node.querySelector('.gx-card')).fill;
+   const header=node?.querySelector('.gx-shhead');
+   const other=document.querySelector('.gx-node.fam-table[data-id="N1"] .gx-shhead');
+   const tint=header&&other&&getComputedStyle(node).getPropertyValue('--gx-c').trim()==='#cc4400'&&
+     getComputedStyle(header).fill!==getComputedStyle(other).fill;
    parent.postMessage({type:'test:table',inside,tint,lanes:lanes.length},'*');
   }
   if(e.data?.type==='terax:graphx:capture')
