@@ -1061,6 +1061,88 @@ export const GRAPHX_SHAPES: readonly GraphxShape[] = [
     ),
   },
   {
+    id: "chevron",
+    label: "Chevron",
+    description: "A step in a process.",
+    group: "flow",
+    geometry: drawn(180, 64, (w, h) =>
+      `M0,0H${w - 16}L${w},${h / 2}L${w - 16},${h}H0L16,${h / 2}Z`),
+  },
+  {
+    id: "envelope",
+    label: "Envelope",
+    description: "A message or notification.",
+    group: "flow",
+    geometry: box(160, 80, {
+      label: "bottom",
+      details: (w, h) => `M0,0L${w / 2},${h / 2}L${w},0`,
+    }),
+  },
+  {
+    id: "callout",
+    label: "Callout",
+    description: "An annotation with a highlighted edge.",
+    group: "basic",
+    geometry: box(200, 80, { solid: (_, h) => R(0, 0, 5, h, 2) }),
+  },
+  {
+    id: "quote",
+    label: "Quote",
+    description: "A quotation with attribution.",
+    group: "basic",
+    geometry: box(200, 80, {
+      rounded: true,
+      details: () => "M18,10L12,18V24H18V18H12M30,10L24,18V24H30V18H24",
+    }),
+  },
+  {
+    id: "emblem",
+    label: "Emblem",
+    description: "An icon above a caption.",
+    group: "basic",
+    geometry: figure(120, 100, {
+      details: (w) => E(w / 2, 36, 32),
+      solid: (w) => E(w / 2, 36, 16),
+    }),
+  },
+  {
+    id: "dial",
+    label: "Dial",
+    description: "A reading on a circular scale.",
+    group: "data",
+    geometry: box(160, 120, {
+      rounded: true,
+      label: "top",
+      details: (w, h) =>
+        `M${w / 2 - 40},${h - 24}a40,40 0 1 1 80,0M${w / 2},${h - 24}l24,-24`,
+    }),
+  },
+  {
+    id: "bullet",
+    label: "Bullet chart",
+    description: "A measurement against a target.",
+    group: "data",
+    geometry: box(220, 80, {
+      rounded: true,
+      label: "top",
+      solid: (w, h) => R(16, h - 30, w * 0.6, 12, 2),
+      details: (w, h) => `M${w * 0.8},${h - 36}v24`,
+    }),
+  },
+  {
+    id: "diverging",
+    label: "Diverging bars",
+    description: "Positive and negative values around zero.",
+    group: "data",
+    geometry: box(240, 120, {
+      rounded: true,
+      label: "top",
+      details: (w, h) => `M${w / 2},36V${h - 10}`,
+      solid: (w) =>
+        R(w / 2, 44, 60, 12, 2) + R(w / 2 - 40, 64, 40, 12, 2) + R(w / 2, 84, 36, 12, 2),
+    }),
+  },
+  {
     id: "kpi",
     label: "KPI",
     description: "Key figure card: value, change and trend.",
