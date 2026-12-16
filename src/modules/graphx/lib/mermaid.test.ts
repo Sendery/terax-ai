@@ -643,3 +643,18 @@ describe("frame layout for drawings", () => {
       expect((await ask("r", spec)).map((r) => r.type)).toEqual(["terax:graphx:layout-error"]);
   });
 });
+
+it("groups ER tables into named lanes without changing relationships", async () => {
+  const s = await spec([
+    "erDiagram",
+    "  USER ||--o{ ORDER : places",
+    '  %% @gx USER {"lane":"buyers"}',
+    '  %% @gx ORDER {"lane":"sales"}',
+    "  classDef core stroke:#abc",
+    "  class USER core",
+  ].join("\n"));
+  expect(s.lanes).toEqual([{ id: "buyers", label: "buyers" }, { id: "sales", label: "sales" }]);
+  expect(node(s, "USER")).toMatchObject({ shape: "table", color: "#abc", lane: "buyers" });
+  expect(node(s, "ORDER").lane).toBe("sales");
+  expect(s.edges).toHaveLength(1);
+});
