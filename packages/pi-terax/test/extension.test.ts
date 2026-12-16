@@ -578,7 +578,7 @@ describe("Pi extension", () => {
 
 
 it("exposes persistent GraphX control commands", () => {
-  for (const id of ["graphx.open","graphx.read","graphx.update","graphx.place"]) {
+  for (const id of ["graphx.open","graphx.read","graphx.update","graphx.patch","graphx.place"]) {
     expect(isTeraxCommandId(id)).toBe(true);
     expect(TERAX_COMMAND_IDS).toContain(id);
   }

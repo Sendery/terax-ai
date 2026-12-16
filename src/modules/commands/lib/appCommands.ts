@@ -57,6 +57,7 @@ export const APP_COMMAND_IDS = [
   "sketch.recording",
   "graphx.convert",
   "graphx.applyText",
+  "graphx.patch",
   "theme.list",
   "theme.set",
   "remote.status",
@@ -128,6 +129,12 @@ export type AppCommandPayloads = {
     expectedRevision: number;
     format: GraphTextFormat;
     text: string;
+  };
+  "graphx.patch": {
+    graphId: string;
+    documentId: string;
+    expectedRevision: number;
+    patch: string;
   };
   "theme.list": undefined;
   "theme.set": {
@@ -265,6 +272,36 @@ const GRAPH_FORMAT = {
   description: "Language of text.",
   values: GRAPH_TEXT_FORMATS,
 } as const;
+
+const GRAPH_OWNER_PARAMS = [
+  {
+    name: "graphId",
+    type: "string",
+    required: true,
+    description: "Stable GraphX document key.",
+    maxLength: 64,
+    nonEmpty: true,
+    typed: true,
+  },
+  {
+    name: "documentId",
+    type: "string",
+    required: true,
+    description:
+      "Document incarnation returned by graphx.read or graphx.open.",
+    maxLength: 64,
+    nonEmpty: true,
+    typed: true,
+  },
+  {
+    name: "expectedRevision",
+    type: "integer",
+    required: true,
+    description:
+      "Current revision returned by graphx.read, graphx.open or the last successful update.",
+    min: 1,
+  },
+] as const;
 
 const SESSION_ID = {
   name: "sessionId",
@@ -526,7 +563,7 @@ export const APP_COMMAND_SPECS = {
   },
   "graphx.convert": {
     description:
-      "Convert Mermaid or PlantUML to GraphX with the engine's own converter and open it in a GraphX tab that remembers the text, so the GraphX editor offers it again. An existing graphId is focused without replacing it; use graphx.applyText for that. Returns ids, revision, node and edge counts, warnings and what was left out.",
+      "Convert Mermaid or PlantUML to GraphX with the engine's own converter and open it in a GraphX tab that remembers the text, so the GraphX editor offers it again. An existing graphId is focused without replacing it; use graphx.applyText for that. ER supports hex style and classDef with class, and groups tables via %% @gx USER {\"lane\":\"buyers\"}. Returns ids, revision, node and edge counts, warnings and what was left out.",
     params: [
       GRAPH_FORMAT,
       GRAPH_TEXT,
@@ -555,37 +592,27 @@ export const APP_COMMAND_SPECS = {
   },
   "graphx.applyText": {
     description:
-      "Convert Mermaid or PlantUML and replace an existing GraphX document with the result, keeping the text with it, as the GraphX editor's Apply as GraphX does. Refused unless documentId and expectedRevision match the current document.",
+      "Convert Mermaid or PlantUML and replace an existing GraphX document with the result, keeping the text with it, as the GraphX editor's Apply as GraphX does. Refused unless documentId and expectedRevision match the current document. Returns revision and renderedRevision.",
     params: [
-      {
-        name: "graphId",
-        type: "string",
-        required: true,
-        description: "Stable GraphX document key.",
-        maxLength: 64,
-        nonEmpty: true,
-        typed: true,
-      },
-      {
-        name: "documentId",
-        type: "string",
-        required: true,
-        description:
-          "Document incarnation returned by graphx.read or graphx.open.",
-        maxLength: 64,
-        nonEmpty: true,
-        typed: true,
-      },
-      {
-        name: "expectedRevision",
-        type: "integer",
-        required: true,
-        description:
-          "Current revision returned by graphx.read, graphx.open or the last successful update.",
-        min: 1,
-      },
+      ...GRAPH_OWNER_PARAMS,
       GRAPH_FORMAT,
       GRAPH_TEXT,
+    ],
+  },
+  "graphx.patch": {
+    description:
+      "Atomically edit selected nodes by id. Requires documentId and expectedRevision. Keeps other fields, switches the editor to JSON and clears the old text origin. Returns revision and renderedRevision (null until confirmed).",
+    params: [
+      ...GRAPH_OWNER_PARAMS,
+      {
+        name: "patch",
+        type: "string",
+        required: true,
+        description:
+          'JSON text up to 48 KiB, e.g. {"nodes":[{"id":"A","color":"#08c","lane":"sales"}],"lanes":[{"id":"sales","label":"Sales"}]}. Supply only changed node fields, such as label, rows, color, fill, textColor or lane. Use null to clear a color or lane. Only include lanes to add new ones.',
+        maxLength: DIAGRAM_TEXT_MAX_CHARS,
+        nonEmpty: true,
+      },
     ],
   },
   "theme.list": {

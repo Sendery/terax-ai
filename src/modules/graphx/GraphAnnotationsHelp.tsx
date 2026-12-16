@@ -69,6 +69,10 @@ const STRUCTURED: readonly Row[] = [
     "Everything above plus blocks, metrics, parts, notes, files, a GraphX shape (kpi, gauge, donut, table...), rows, span, score, badge, avatar, fill, textColor, frame.",
   ],
   [
+    "ER diagram lanes",
+    'Group tables with one strict JSON comment per entity, such as %% @gx USER {"lane":"buyers"}. Use a short identifier distinct from entity ids.',
+  ],
+  [
     "Ignored at the root",
     "levels, layout, theme, icons, collapsed, minimap, direction, lanes, initialView: edit the JSON for those.",
   ],

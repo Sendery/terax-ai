@@ -610,7 +610,7 @@ const COMMAND_SCHEMAS: Record<CommandId, CommandSchema> = {
   "graphx.update": {
     id: "graphx.update",
     description:
-      "Atomically replace graph JSON only if expectedRevision matches; stale writers cannot overwrite a newer graph. Returns the new revision.",
+      "Atomically replace graph JSON only if expectedRevision matches; stale writers cannot overwrite a newer graph. Returns the stored revision and renderedRevision (last visible confirmation or null).",
     params: [
       {
         name: "graphId",

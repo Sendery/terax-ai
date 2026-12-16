@@ -934,6 +934,7 @@ describe("command registry", () => {
       "sketch.recording",
       "graphx.convert",
       "graphx.applyText",
+      "graphx.patch",
       "theme.list",
       "theme.set",
       "remote.status",

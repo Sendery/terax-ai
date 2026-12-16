@@ -76,6 +76,7 @@ export const TAB_KINDS: Readonly<Record<Tab["kind"], Area>> = {
       "graphx.place",
       "graphx.convert",
       "graphx.applyText",
+      "graphx.patch",
     ],
   },
   sketch: {
@@ -354,7 +355,7 @@ export const RECIPES: readonly Recipe[] = [
   {
     task: "Turn Mermaid or PlantUML into an interactive GraphX diagram",
     steps:
-      "graphx.convert with format and text opens a GraphX tab that keeps the text; to change it, graphx.read for documentId and revision, then graphx.applyText.",
+      "graphx.convert with format and text opens a GraphX tab that keeps the text; to change it, graphx.read for documentId and revision, then graphx.applyText. To edit only selected node fields, use graphx.patch with a JSON patch instead.",
     commands: ["graphx.convert", "graphx.read", "graphx.applyText"],
   },
   {

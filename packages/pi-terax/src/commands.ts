@@ -134,6 +134,7 @@ export const TERAX_COMMAND_IDS = [
   "sketch.recording",
   "graphx.convert",
   "graphx.applyText",
+  "graphx.patch",
   "theme.list",
   "theme.set",
   "remote.status",

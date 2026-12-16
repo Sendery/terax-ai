@@ -36,7 +36,8 @@
   };
   // The bundled ER converter skips style, class and classDef. Keep only the
   // three GraphX color fields, never Mermaid CSS, selectors or URLs.
-  const applyErColors = (source, nodes) => {
+  const applyErStyles = (source, spec) => {
+    const nodes = spec.nodes;
     const lines = source.replace(/^\s*---\r?\n[\s\S]*?\n---[ \t]*(?:\r?\n|$)/, "")
       .split(/\r?\n/).map(line => line.split("%%", 1)[0].trim()).filter(Boolean);
     if (!/^erDiagram\b/.test(lines[0])) return;
@@ -62,6 +63,20 @@
         else inline.set(id, { ...inline.get(id), ...paint });
       }
     }
+    const entities = new Map(nodes.map(node => [node.id, node]));
+    const lanes = new Map();
+    for (const line of source.split(/\r?\n/)) {
+      const match = /^\s*%%\s*@gx\s+(\S+)\s+(\{.*\})\s*$/.exec(line);
+      if (!match) continue;
+      const entity = entities.get(match[1]);
+      if (!entity) continue;
+      let lane;
+      try { lane = JSON.parse(match[2])?.lane; } catch { continue; }
+      if (typeof lane !== "string" || !/^[A-Za-z][\w-]{0,63}$/.test(lane) || entities.has(lane)) continue;
+      entity.lane = lane;
+      lanes.set(lane, { id: lane, label: lane });
+    }
+    if (lanes.size) spec.lanes = [...lanes.values()];
     for (const node of nodes) {
       const group = assigned.get(node.id) ?? "default";
       Object.assign(node, classes.get(group), inline.get(node.id));
@@ -75,7 +90,7 @@
     if (typeof source !== "string" || !source.trim() || source.length > MAX_MERMAID_CHARS) throw Error("mermaid");
     const result = GraphX.fromMermaid(source, { lang: "en" });
     const spec = result.spec;
-    applyErColors(source, spec.nodes);
+    applyErStyles(source, spec);
     for (const node of spec.nodes) { delete node.links; delete node.details_html; }
     if (typeof title === "string" && title.trim() && spec.title === "Diagram") spec.title = title.slice(0, 80);
     const warnings = (Array.isArray(result.warnings) ? result.warnings : []).slice(0, 20).map(item => String(item).slice(0, 200));

@@ -365,6 +365,57 @@ export function parseGraphSource(source: string): GraphSpec {
   }
   return graph;
 }
+const patchId = z.string().min(1).max(64);
+const nodeEdit = node.partial().extend({
+  id: patchId,
+  lane: patchId.nullish(),
+  color: color.nullish(),
+  fill: color.nullish(),
+  textColor: color.nullish(),
+});
+const graphPatch = z.strictObject({
+  nodes: z.array(nodeEdit).min(1).max(300),
+  lanes: z.array(z.strictObject({
+    id, label, subtitle: label.optional(), color: color.optional(),
+  })).max(30).optional(),
+});
+
+export function patchGraphSource(source: string, patch: string): string {
+  if (patch.length > MAX_GRAPH_BYTES || new TextEncoder().encode(patch).length > MAX_GRAPH_BYTES)
+    throw new Error("GraphX patch exceeds 48 KiB");
+  const parsed = graphPatch.safeParse(JSON.parse(patch));
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new Error(`Invalid GraphX patch ${issue.path.join(".")}: ${issue.message}`);
+  }
+  // Patch a fresh copy of the stored data, retaining converter-only fields.
+  const graph = JSON.parse(source) as GraphSpec;
+  const nodes = new Map(graph.nodes.map((item) => [item.id, item]));
+  const lanes = new Set(graph.lanes?.map((item) => item.id));
+  for (const lane of parsed.data.lanes ?? []) {
+    if (nodes.has(lane.id) || lanes.has(lane.id))
+      throw new Error(`Duplicate GraphX lane id: ${lane.id}`);
+    lanes.add(lane.id);
+    (graph.lanes ??= []).push(lane);
+  }
+  const changed = new Set<string>();
+  for (const { id, ...fields } of parsed.data.nodes) {
+    const target = nodes.get(id);
+    if (!target || changed.has(id) || !Object.keys(fields).length)
+      throw new Error(`Missing, duplicate or empty GraphX node edit: ${id}`);
+    changed.add(id);
+    for (const [key, value] of Object.entries(fields)) {
+      if (value === null) delete target[key as keyof typeof target];
+      else Object.assign(target, { [key]: value });
+    }
+  }
+  const pretty = JSON.stringify(graph, null, 2);
+  const next = new TextEncoder().encode(pretty).length <= MAX_GRAPH_BYTES
+    ? pretty : JSON.stringify(graph);
+  parseGraphSource(next);
+  return next;
+}
+
 export function findGraph(tabs: readonly Tab[], graphId: string): GraphTab {
   const matches = tabs.filter(
     (t): t is GraphTab => t.kind === "graphx" && t.graphId === graphId,
